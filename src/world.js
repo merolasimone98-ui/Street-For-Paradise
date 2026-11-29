@@ -5,6 +5,7 @@ import { seededRandom } from './birthdata.js';
 import { buildLandmark, CITY_STYLE } from './landmarks.js';
 import { tr } from './i18n.js';
 import { makeFountain, makeShrine } from './sacred.js';
+import { stadiumFor } from './stadiums.js';
 
 export const BLOCK = 44;
 export const ROAD = 14;
@@ -29,6 +30,24 @@ const MAX_ATMS = 3;
  * Il terreno viene spianato sotto la piazza e lungo la strada d'accesso (vedi terrainHeight).
  */
 export const PLAZA = { x: -(GRID * CELL) / 2 + 4 * CELL, z: -((GRID * CELL) / 2 + RINGS * CELL) - 128, half: 92 };
+
+/**
+ * Cittadella dello Sport: a sud della città, in campagna, collegata alla strada nord-sud x = SPORTS_PARK.x.
+ * Stadio da calcio (nome reale della città) a ovest, Centro Polisportivo a est. Terreno spianato come la piazza.
+ */
+export const SPORTS_PARK = { x: -(GRID * CELL) / 2 + 4 * CELL, z: (GRID * CELL) / 2 + RINGS * CELL + 120, hx: 112, hz: 82 };
+
+/** 1 dentro la Cittadella dello Sport e sulla sua strada d'accesso, 0 lontano. */
+function sportsMask(x, z) {
+  const urbanEdge = (GRID * CELL) / 2 + RINGS * CELL;
+  const S = SPORTS_PARK;
+  const dx = Math.max(0, Math.abs(x - S.x) - S.hx);
+  const dz = Math.max(0, Math.abs(z - S.z) - S.hz);
+  const park = 1 - THREE.MathUtils.smoothstep(Math.hypot(dx, dz), 2, 30);
+  let road = 0;
+  if (z > urbanEdge - 15 && z < S.z) road = 1 - THREE.MathUtils.smoothstep(Math.abs(x - S.x), 10, 26);
+  return Math.max(park, road);
+}
 
 /** 1 dentro piazza e strada d'accesso, 0 lontano (bordo sfumato). */
 function plazaMask(x, z) {
@@ -63,7 +82,7 @@ export function terrainHeight(x, z) {
   const r = Math.max(Math.abs(x), Math.abs(z));
   if (r > PLAY_EDGE - 20) h += THREE.MathUtils.smoothstep(r, PLAY_EDGE - 20, PLAY_EDGE + 500) * (90 + 220 * terrainNoise(x * 0.6 + 300, z * 0.6 - 200));
   // Piazza del Monumento e strada d'accesso in piano
-  if (r < PLAY_EDGE) h *= 1 - plazaMask(x, z);
+  if (r < PLAY_EDGE) h *= 1 - Math.max(plazaMask(x, z), sportsMask(x, z));
   return h;
 }
 const TILE_W = 16; // metri coperti da una ripetizione della texture di facciata
@@ -76,6 +95,7 @@ export const DISTRICTS = {
   poor: { id: 'poor', name: 'Periferia', style: 'brick', minH: 9, maxH: 22, lots: [2, 3], sidewalk: 0x7f7b73, trees: false },
   suburb: { id: 'suburb', name: 'Quartiere residenziale', style: 'house', minH: 6, maxH: 8, lots: [2, 2], sidewalk: 0xb8b3a8, trees: true },
   villas: { id: 'villas', name: 'Zona villette', style: 'house', minH: 6, maxH: 8, lots: [2, 2], sidewalk: 0xc2bdb2, trees: true },
+  sport: { id: 'sport', name: 'Cittadella dello Sport', style: 'none', minH: 0, maxH: 0, lots: [0, 0], sidewalk: 0xb9b6ae, trees: false },
   country: { id: 'country', name: 'Campagna e colline', style: 'none', minH: 0, maxH: 0, lots: [0, 0], sidewalk: 0x8f8b83, trees: false },
   plaza: { id: 'plaza', name: 'Piazza del Monumento', style: 'none', minH: 0, maxH: 0, lots: [0, 0], sidewalk: 0xb9ad97, trees: true },
 };
@@ -105,6 +125,10 @@ export const BUILDING_TYPES = {
   homegarage: { name: 'Garage di casa', sign: null, w: 4.4, d: 1 },
   barber: { name: 'Salone di bellezza', sign: '✂ BARBIERE', signColor: '#ff9ad5', signBg: 'rgba(30,10,24,0.95)', w: 11, d: 9 },
   helmets: { name: 'Caschi & Moto Store', sign: 'CASCHI · MOTO', signColor: '#ffd24a', signBg: 'rgba(20,16,6,0.95)', w: 12, d: 10 },
+  sports: { name: 'Centro Polisportivo', sign: 'CENTRO POLISPORTIVO', signColor: '#5cc8ff', signBg: 'rgba(8,24,48,0.95)', w: 56, d: 40 },
+  stadium: { name: 'Stadio', sign: null, w: 92, d: 72 },
+  dance: { name: 'Scuola di Danza', sign: 'SCUOLA DI DANZA', signColor: '#ff9ad5', signBg: 'rgba(40,12,30,0.95)', w: 14, d: 11 },
+  music: { name: 'Laboratorio Musicale', sign: '♫ LAB. MUSICALE', signColor: '#ffd27a', signBg: 'rgba(20,14,8,0.95)', w: 13, d: 10 },
 };
 
 /** Icone/colori per minimappa e mappa grande. */
@@ -117,6 +141,8 @@ export const MAP_ICONS = {
   cathedral: { color: '#fff3c4', letter: '✝' }, chapel: { color: '#ffffff', letter: '†' }, house: { color: '#9be37a', letter: '⌂' },
   workshop: { color: '#ffb347', letter: 'O' }, homegarage: { color: '#f0b43c', letter: 'G' },
   monument: { color: '#e8d9b0', letter: '★' }, barber: { color: '#ff9ad5', letter: '✂' }, helmets: { color: '#ffd24a', letter: 'K' },
+  sports: { color: '#5cc8ff', letter: '◎' }, stadium: { color: '#7dff9a', letter: '⚽' },
+  dance: { color: '#ff9ad5', letter: '✦' }, music: { color: '#ffd27a', letter: '♫' },
   fountain: { color: '#7fd0ff', letter: '≈' }, madonna: { color: '#9fc4ff', letter: 'M' }, crucifix: { color: '#ffe2b0', letter: '✝' },
 };
 
@@ -454,6 +480,10 @@ export class CityWorld {
     this.buildTraffic();
     this.buildBarber();
     this.buildShopFront('helmets', 45);
+    // Scuola di danza e laboratorio musicale in centro, Cittadella dello Sport a sud (nessun uso del generatore della città)
+    this.buildShopFront('dance', 55);
+    this.buildShopFront('music', 70);
+    this.buildSportsPark();
     this.pickDealerSpots();
     this.buildSacredSites();
   }
@@ -745,6 +775,203 @@ export class CityWorld {
       this.addStaticBox(bx, SIDEWALK_H + 0.65, bz, 0.5, 0.65, 0.95);
     }
   }
+
+  /* ---------- Cittadella dello Sport: Stadio e Centro Polisportivo ---------- */
+  buildSportsPark() {
+    const S = SPORTS_PARK;
+    const stadium = stadiumFor(this.city.id);
+    // Piazzale in cemento a lastre
+    const c = makeCanvas(512, 512);
+    const g = c.getContext('2d');
+    g.fillStyle = '#b4b1a9';
+    g.fillRect(0, 0, 512, 512);
+    for (let y = 0; y < 512; y += 64) for (let x = 0; x < 512; x += 64) {
+      const k = 0.92 + ((x * 3 + y * 7) % 13) / 100;
+      g.fillStyle = `rgb(${Math.round(186 * k)},${Math.round(182 * k)},${Math.round(172 * k)})`;
+      g.fillRect(x + 2, y + 2, 60, 60);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(S.hx / 10, S.hz / 10);
+    tex.anisotropy = 8;
+    const paving = new THREE.Mesh(new THREE.PlaneGeometry(S.hx * 2, S.hz * 2), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85 }));
+    paving.rotation.x = -Math.PI / 2;
+    paving.position.set(S.x, 0.04, S.z);
+    paving.receiveShadow = true;
+    this.root.add(paving);
+    // Strada d'accesso dalla città
+    const z0 = URBAN_HALF - 2, z1 = S.z - S.hz + 1;
+    const roadTex = asphaltTextures(seededRandom((this.seed ^ 0x5b0a7) >>> 0), 4);
+    const road = new THREE.Mesh(new THREE.PlaneGeometry(ROAD, z1 - z0), new THREE.MeshStandardMaterial({ map: roadTex.map, normalMap: roadTex.normalMap, roughnessMap: roadTex.roughnessMap, roughness: 1 }));
+    road.rotation.x = -Math.PI / 2;
+    road.position.set(S.x, 0.035, (z0 + z1) / 2);
+    road.receiveShadow = true;
+    this.root.add(road);
+    const ironMat = new THREE.MeshStandardMaterial({ color: 0x2c3036, roughness: 0.5, metalness: 0.6 });
+
+    /* --- Stadio: catino ellittico con facciata a costoloni, copertura e insegna con il nome reale --- */
+    const SX = S.x - 52, SZ = S.z + 10, A = 46, B = 34, H = 20;
+    const fc = makeCanvas(512, 256);
+    const fg = fc.getContext('2d');
+    fg.fillStyle = '#d9dcdf'; fg.fillRect(0, 0, 512, 256);
+    fg.fillStyle = '#2b3a55'; fg.fillRect(0, 70, 512, 50); fg.fillRect(0, 170, 512, 40);
+    for (let x = 0; x < 512; x += 32) { fg.fillStyle = '#eef0f2'; fg.fillRect(x, 0, 8, 256); }
+    const ftex = new THREE.CanvasTexture(fc);
+    ftex.colorSpace = THREE.SRGBColorSpace;
+    ftex.wrapS = THREE.RepeatWrapping;
+    ftex.repeat.set(10, 1);
+    const fe = makeCanvas(512, 256);
+    const feg = fe.getContext('2d');
+    feg.fillStyle = '#000'; feg.fillRect(0, 0, 512, 256);
+    feg.fillStyle = '#8fd0ff'; feg.fillRect(0, 74, 512, 42); feg.fillStyle = '#ffd9a0'; feg.fillRect(0, 174, 512, 32);
+    const fetex = new THREE.CanvasTexture(fe);
+    fetex.wrapS = THREE.RepeatWrapping;
+    fetex.repeat.set(10, 1);
+    const facadeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: ftex, emissive: 0xffffff, emissiveMap: fetex, emissiveIntensity: 0, roughness: 0.6, metalness: 0.2 });
+    this.windowMaterials.push(facadeMat);
+    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, H, 72, 1, true), facadeMat);
+    bowl.scale.set(A, 1, B);
+    bowl.position.set(SX, H / 2, SZ);
+    bowl.castShadow = bowl.receiveShadow = true;
+    this.root.add(bowl);
+    this.collidables.push(bowl);
+    const inner = new THREE.Mesh(new THREE.CylinderGeometry(0.97, 0.7, H - 1, 72, 1, true), new THREE.MeshStandardMaterial({ color: 0x5d6470, roughness: 0.9, side: THREE.BackSide }));
+    inner.scale.set(A, 1, B);
+    inner.position.set(SX, (H - 1) / 2, SZ);
+    this.root.add(inner);
+    const roof = new THREE.Mesh(new THREE.RingGeometry(0.72, 1.04, 72, 1), new THREE.MeshStandardMaterial({ color: 0xf4f6f8, roughness: 0.4, metalness: 0.3, side: THREE.DoubleSide }));
+    roof.rotation.x = -Math.PI / 2;
+    roof.scale.set(A, B, 1);
+    roof.position.set(SX, H + 0.2, SZ);
+    roof.castShadow = true;
+    this.root.add(roof);
+    const pitchCanvas = makeCanvas(64, 64);
+    const pg = pitchCanvas.getContext('2d');
+    for (let i = 0; i < 8; i++) { pg.fillStyle = i % 2 ? '#3f8f40' : '#367f37'; pg.fillRect(i * 8, 0, 8, 64); }
+    const pt = new THREE.CanvasTexture(pitchCanvas);
+    pt.colorSpace = THREE.SRGBColorSpace;
+    const pitch = new THREE.Mesh(new THREE.PlaneGeometry(A * 1.2, B * 1.1), new THREE.MeshStandardMaterial({ map: pt, roughness: 1 }));
+    pitch.rotation.x = -Math.PI / 2;
+    pitch.position.set(SX, 1.5, SZ);
+    this.root.add(pitch);
+    // Torri faro
+    const lampMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff6dd, emissiveIntensity: 1.8 });
+    for (const [ax, az] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const tx = SX + ax * A * 0.78, tz = SZ + az * B * 0.78;
+      const mast = new THREE.Mesh(new THREE.BoxGeometry(0.8, 30, 0.8), ironMat);
+      mast.position.set(tx, 15, tz);
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(5, 3, 0.4), lampMat);
+      panel.position.set(tx, 31, tz);
+      panel.lookAt(SX, 0, SZ);
+      this.root.add(mast, panel);
+    }
+    // Collider: anello di box lungo l'ellisse
+    for (let i = 0; i < 44; i++) {
+      const a = (i / 44) * Math.PI * 2;
+      this.addStaticBox(SX + Math.sin(a) * A, H / 2, SZ - Math.cos(a) * B, 3.6, H / 2, 3.6);
+    }
+    // Avancorpo d'ingresso con la porta e il nome reale dello stadio
+    const entW = 18, entD = 7, entH = 9;
+    const entZ = SZ - B - entD / 2 + 2;
+    const ent = new THREE.Mesh(new THREE.BoxGeometry(entW, entH, entD), new THREE.MeshStandardMaterial({ color: 0x2b3a55, roughness: 0.5, metalness: 0.3 }));
+    ent.position.set(SX, entH / 2, entZ);
+    ent.castShadow = ent.receiveShadow = true;
+    this.root.add(ent);
+    this.collidables.push(ent);
+    this.addStaticBox(SX, entH / 2, entZ, entW / 2, entH / 2, entD / 2);
+    const faceZ = entZ - entD / 2;
+    const nameMat = new THREE.MeshBasicMaterial({ map: signTexture(stadium.name.toUpperCase(), '#ffffff', 'rgba(16,22,40,0.96)'), toneMapped: false });
+    const nameSign = new THREE.Mesh(new THREE.PlaneGeometry(16, 2.6), nameMat);
+    nameSign.position.set(SX, entH - 2, faceZ - 0.08);
+    nameSign.rotation.y = Math.PI;
+    this.root.add(nameSign);
+    this.addDoor('stadium', SX, faceZ, { ...BUILDING_TYPES.stadium, name: stadium.name }, 2.6, -1);
+    this.mapData.buildings.push({ x: SX, z: SZ, w: A * 2, d: B * 2, district: 'church' });
+
+    /* --- Centro Polisportivo: edificio vetrato con tetto a volta e striscione degli sport --- */
+    const PX = S.x + 50, PZ = S.z + 12, PW = 56, PD = 40, PH = 12;
+    const gc = makeCanvas(512, 256);
+    const gg = gc.getContext('2d');
+    gg.fillStyle = '#e8eaee'; gg.fillRect(0, 0, 512, 256);
+    gg.fillStyle = '#3d6f9a'; gg.fillRect(0, 40, 512, 150);
+    for (let x = 0; x < 512; x += 64) { gg.fillStyle = '#d0d4da'; gg.fillRect(x, 40, 6, 150); }
+    gg.fillStyle = '#d0d4da'; gg.fillRect(0, 112, 512, 5);
+    const gtex = new THREE.CanvasTexture(gc);
+    gtex.colorSpace = THREE.SRGBColorSpace;
+    gtex.wrapS = THREE.RepeatWrapping;
+    gtex.repeat.set(6, 1);
+    const ge = makeCanvas(512, 256);
+    const geg = ge.getContext('2d');
+    geg.fillStyle = '#000'; geg.fillRect(0, 0, 512, 256);
+    geg.fillStyle = '#cfe8ff'; geg.fillRect(0, 44, 512, 140);
+    const getex = new THREE.CanvasTexture(ge);
+    getex.wrapS = THREE.RepeatWrapping;
+    getex.repeat.set(6, 1);
+    const hallMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: gtex, emissive: 0xffffff, emissiveMap: getex, emissiveIntensity: 0, roughness: 0.3, metalness: 0.4 });
+    this.windowMaterials.push(hallMat);
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0xc9ccd2, roughness: 0.6, metalness: 0.3 });
+    const hall = new THREE.Mesh(new THREE.BoxGeometry(PW, PH, PD), [hallMat, hallMat, roofMat, roofMat, hallMat, hallMat]);
+    hall.position.set(PX, PH / 2, PZ);
+    hall.castShadow = hall.receiveShadow = true;
+    this.root.add(hall);
+    this.collidables.push(hall);
+    this.addStaticBox(PX, PH / 2, PZ, PW / 2, PH / 2, PD / 2);
+    // Tetto a volta: mezzo cilindro con l'asse lungo X, schiacciato in altezza
+    const vault = new THREE.Mesh(new THREE.CylinderGeometry(PD / 2, PD / 2, PW - 2, 32, 1, false, 0, Math.PI), roofMat);
+    vault.rotation.z = Math.PI / 2;
+    vault.scale.set(0.22, 1, 1);
+    vault.position.set(PX, PH, PZ);
+    vault.castShadow = true;
+    this.root.add(vault);
+    const bc = makeCanvas(1024, 160);
+    const bg = bc.getContext('2d');
+    bg.fillStyle = '#123a6b'; bg.fillRect(0, 0, 1024, 160);
+    ['NUOTO', 'TENNIS', 'CALCETTO', 'BASKET', 'PALLAVOLO', 'SCHERMA'].forEach((t, i) => {
+      bg.fillStyle = '#ffd24a';
+      bg.font = '700 34px Oswald, Inter, sans-serif';
+      bg.textAlign = 'center';
+      bg.fillText(tr(t), (i + 0.5) * (1024 / 6), 94);
+    });
+    const btex = new THREE.CanvasTexture(bc);
+    btex.colorSpace = THREE.SRGBColorSpace;
+    const banner = new THREE.Mesh(new THREE.PlaneGeometry(36, 4.6), new THREE.MeshBasicMaterial({ map: btex, toneMapped: false }));
+    banner.position.set(PX, PH - 2.6, PZ - PD / 2 - 0.06);
+    banner.rotation.y = Math.PI;
+    this.root.add(banner);
+    this.addDoor('sports', PX, PZ - PD / 2, BUILDING_TYPES.sports, 2.6, -1);
+    this.mapData.buildings.push({ x: PX, z: PZ, w: PW, d: PD, district: 'middle' });
+
+    // Pennoni con le bandiere delle squadre della città all'ingresso del piazzale
+    const poleZ = S.z - S.hz + 6;
+    stadium.teams.forEach((t, i) => {
+      for (const side of [-1, 1]) {
+        const px = S.x + side * (12 + i * 7);
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 9, 8), ironMat);
+        pole.position.set(px, 4.5, poleZ);
+        const fcv = makeCanvas(64, 40);
+        const fcg = fcv.getContext('2d');
+        fcg.fillStyle = `#${t.c1.toString(16).padStart(6, '0')}`; fcg.fillRect(0, 0, 64, 40);
+        fcg.fillStyle = `#${t.c2.toString(16).padStart(6, '0')}`; fcg.fillRect(0, 15, 64, 10);
+        const ft = new THREE.CanvasTexture(fcv);
+        ft.colorSpace = THREE.SRGBColorSpace;
+        const flag = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.5), new THREE.MeshStandardMaterial({ map: ft, side: THREE.DoubleSide, roughness: 0.8 }));
+        flag.position.set(px + 1.25, 8.1, poleZ);
+        this.root.add(pole, flag);
+        this.addStaticBox(px, 2, poleZ, 0.15, 2, 0.15);
+      }
+    });
+    // Targa all'ingresso
+    const plate = new THREE.Mesh(new THREE.PlaneGeometry(8, 1.6), new THREE.MeshBasicMaterial({ map: signTexture(tr('CITTADELLA DELLO SPORT'), '#ffd24a', 'rgba(16,22,40,0.95)'), toneMapped: false }));
+    plate.position.set(S.x + 11, 2.6, poleZ + 2);
+    plate.rotation.y = Math.PI;
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.2, 2.6, 0.2), ironMat);
+    post.position.set(S.x + 11, 1.3, poleZ + 2.05);
+    this.root.add(plate, post);
+    this.addStaticBox(S.x + 11, 1.3, poleZ + 2.05, 0.1, 1.3, 0.1);
+    this.mapData.sportsPark = { x: S.x, z: S.z, hx: S.hx, hz: S.hz, roadZ0: z0, roadZ1: z1 };
+  }
+
 
   /* ---------- Piazza del Monumento ---------- */
   buildPlaza() {
@@ -1261,7 +1488,7 @@ export class CityWorld {
       const z = (rng() * 2 - 1) * (PLAY_EDGE - 15);
       if (Math.max(Math.abs(x), Math.abs(z)) < URBAN_HALF + 25) continue;
       if (Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.r + 8) continue;
-      if (plazaMask(x, z) > 0.01) continue; // niente alberi sulla piazza e sulla strada del monumento
+      if (plazaMask(x, z) > 0.01 || sportsMask(x, z) > 0.01) continue; // niente alberi su piazza, Cittadella dello Sport e strade d'accesso
       spots.push([x, z, rng() < 0.5]);
     }
     const trunkGeo = new THREE.CylinderGeometry(0.22, 0.32, 4, 6);
@@ -2089,6 +2316,7 @@ export class CityWorld {
   /* ---------- Query ---------- */
   getDistrictAt(x, z) {
     if (Math.abs(x - PLAZA.x) < PLAZA.half + 4 && Math.abs(z - PLAZA.z) < PLAZA.half + 4) return DISTRICTS.plaza;
+    if (Math.abs(x - SPORTS_PARK.x) < SPORTS_PARK.hx + 4 && Math.abs(z - SPORTS_PARK.z) < SPORTS_PARK.hz + 4) return DISTRICTS.sport;
     const r = Math.max(Math.abs(x), Math.abs(z));
     if (r > URBAN_HALF + 8) return DISTRICTS.country;
     if (Math.abs(x) > HALF + ROAD / 2 || Math.abs(z) > HALF + ROAD / 2) {

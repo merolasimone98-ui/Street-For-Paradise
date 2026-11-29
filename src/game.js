@@ -38,6 +38,8 @@ import { PrayerReader } from './prayers.js';
 import { Procession } from './procession.js';
 import { TaxiService } from './taxi.js';
 import { saintForLevel } from './saints.js';
+import { SportsCenter, stadiumFor } from './sports.js';
+import { ArtsStudio } from './arts.js';
 
 const LOOT_ITEMS = ['torcia', 'coperta', 'kit_pronto_soccorso', 'candela'];
 
@@ -60,7 +62,7 @@ const CHURCH_TYPES = ['church', 'cathedral', 'chapel'];
 const SURFACE_BY_DOOR = {
   home: 'wood', hospital: 'tile', market: 'tile', bank: 'marble', bar: 'wood', garage: 'asphalt', weapons: 'wood',
   clothing: 'wood', pharmacy: 'tile', restaurant: 'wood', pizzeria: 'tile', church: 'marble', police: 'tile',
-  cathedral: 'marble', chapel: 'marble', house: 'wood', workshop: 'asphalt', homegarage: 'asphalt', barber: 'tile', helmets: 'tile',
+  cathedral: 'marble', chapel: 'marble', house: 'wood', workshop: 'asphalt', homegarage: 'asphalt', barber: 'tile', helmets: 'tile', sports: 'tile', stadium: 'grass', dance: 'wood', music: 'wood',
 };
 
 export class Game {
@@ -335,6 +337,8 @@ export class Game {
   /** Una finestra/menu ha bisogno del cursore: si rilascia il Pointer Lock (il mondo continua a vivere). */
   openUi(kind) {
     this.openUis.add(kind);
+    // Gare, premiazioni e lezioni hanno la propria grafica: l'HUD del gioco si nasconde
+    if (kind === 'sport') $('hud').style.visibility = 'hidden';
     this.el.ctp.classList.add('hidden');
     if (!NON_BLOCKING_UI.has(kind)) {
       this.input.enabled = false;
@@ -351,6 +355,7 @@ export class Game {
    */
   closeUi(kind) {
     this.openUis.delete(kind);
+    if (kind === 'sport') $('hud').style.visibility = '';
     if (this.blockingUis() === 0) this.input.enabled = true;
     if (this.openUis.size === 0 && !this.locked && !this.disposed) {
       this.showClickToPlay('Clicca per riprendere', '');
@@ -535,6 +540,8 @@ export class Game {
     if (this.restaurant && running) this.restaurant.update(dt);
     if (!this.interior && running) this.npcs.update(dt, this.player.feet);
     if (this.workshop && running) this.workshop.update(dt);
+    if (this.sportsCenter) this.sportsCenter.update(running ? dt : 0);
+    if (this.arts) this.arts.update(running ? dt : 0);
     if (running) this.police.update(dt);
     this.vehicles.sync(dt);
     this.police.sync(dt);
@@ -585,6 +592,8 @@ export class Game {
     const eye = eyeOverride ?? 1.7 * this.player.mesh.userData.scale;
     this.rig.aim = !!this.player.aiming;
     this.rig.update(dt, mouse, focus, eye);
+    // Gare, premiazioni e lezioni guidano la camera (inquadrature cinematografiche)
+    if (this.cameraOverride) this.cameraOverride(dt, this.camera);
     // Zoom della mira
     const fov = this.settings.fov * (1 - 0.3 * (this.rig.aimBlend || 0));
     if (Math.abs(this.camera.fov - fov) > 0.05) {
@@ -1402,6 +1411,10 @@ export class Game {
         else if (st.auraLevel >= PARADISE_PREVIEW_LEVEL) this.paradisePreview();
         else this.toast(`La luce è ancora lontana: serve il Livello Aura ${PARADISE_PREVIEW_LEVEL} per intravederla e il ${PARADISE_LEVEL} per entrare (ora livello ${st.auraLevel}).`, 3800);
         break;
+      case 'sportsdesk': if (this.sportsCenter) this.sportsCenter.reception(); break;
+      case 'sport': if (this.sportsCenter) this.sportsCenter.reception(it.data.sports); break;
+      case 'dance': if (this.arts) this.arts.danceDesk(); break;
+      case 'music': if (this.arts) this.arts.musicDesk(); break;
       case 'police':
         this.dialogs.message('Stazione di Polizia', st.aura < 30
           ? 'Agente: «Ti teniamo d\'occhio. Rigare dritto conviene a tutti.»'
@@ -2259,6 +2272,10 @@ export class Game {
       this.workshop = null;
       if (onShift) this.toast('Sei uscito dall\'officina: turno terminato, ti sei tolto la tuta.', 2800);
     }
+    if (this.sportsCenter) { this.sportsCenter.dispose(); this.sportsCenter = null; }
+    if (this.arts) { this.arts.dispose(); this.arts = null; }
+    this.cameraOverride = null;
+    this.player.workState = null;
     if (this.player.pose !== 'auto') { this.player.setPose('auto'); this.player.setPhysicsEnabled(true); }
     this.interior.dispose();
     this.interior = null;
@@ -2532,6 +2549,8 @@ export class Game {
           houseTier: door.house ? door.house.tier : null, houseId: door.house ? door.house.id : null,
           // Domeniche e feste: chiese più affollate
           festive: dayInfo(this.today()).red,
+          // Stadio: nome reale e squadre della città
+          stadium: stadiumFor(this.city.id),
         },
       });
     } catch (e) {
@@ -2545,6 +2564,8 @@ export class Game {
     if (door.type === 'barber') setTimeout(() => audio.scissors(1.2), 600);
     if (door.type === 'restaurant' || door.type === 'pizzeria') this.restaurant = new RestaurantService(this, this.interior, door.type);
     if (door.type === 'workshop') this.workshop = new Workshop(this, this.interior);
+    if (door.type === 'sports' || door.type === 'stadium') this.sportsCenter = new SportsCenter(this, this.interior, door.type);
+    if (door.type === 'dance' || door.type === 'music') this.arts = new ArtsStudio(this, this.interior, door.type);
     this.player.aiming = false;
     this.setOutdoorVisible(false);
     if (door.type === 'homegarage') this.garage.activate();
@@ -2562,6 +2583,8 @@ export class Game {
     if (this.garage.inside) this.garage.deactivate();
     if (this.restaurant) { this.restaurant.dispose(); this.restaurant = null; }
     if (this.workshop) { this.workshop.dispose(); this.workshop = null; }
+    if (this.sportsCenter) { this.sportsCenter.dispose(); this.sportsCenter = null; }
+    if (this.arts) { this.arts.dispose(); this.arts = null; }
     this.interior.dispose();
     this.interior = null;
     this.currentDoor = null;

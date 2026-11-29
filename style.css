@@ -1024,3 +1024,115 @@ html:is([lang="de"], [lang="ru"]) .inv-tile .t-name { font-size: 0.92em; }
 /* Tuning */
 .tune-stats { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 8px 10px; margin: 4px 0 6px; background: rgba(255,255,255,0.05); border-radius: 6px; font-size: 12.5px; color: var(--muted); }
 .tune-stats b { color: var(--paper); font-family: var(--display); font-weight: 500; }
+
+/* =====================================================================
+   Sport, danza e musica (Blocco 7)
+   ===================================================================== */
+.sport-acts { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+.shop-row .shop-info span.muted { font-size: 11.5px; }
+.diff-grid, .instr-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.diff-card {
+  display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 14px 14px 12px;
+  background: rgba(255,255,255,0.04); border: 1px solid var(--panel-border); color: var(--paper);
+  font: 13px/1.4 var(--body); cursor: pointer; transition: border-color 0.15s, background 0.15s, transform 0.15s;
+}
+.diff-card b { font-family: var(--display); font-size: 20px; font-weight: 500; letter-spacing: 0.05em; color: var(--accent); }
+.diff-card span { color: var(--muted); }
+.diff-card:hover, .diff-card:focus-visible { border-color: var(--accent); background: rgba(240,180,60,0.08); outline: none; transform: translateY(-1px); }
+.res-list { display: grid; gap: 4px; margin-bottom: 12px; }
+.res-row { display: grid; grid-template-columns: 38px 1fr auto; gap: 10px; padding: 7px 10px; background: rgba(255,255,255,0.03); }
+.res-row span { color: var(--accent); font-family: var(--display); }
+.res-row i { font-style: normal; color: var(--muted); font-variant-numeric: tabular-nums; }
+.res-row.me { background: rgba(240,180,60,0.14); border-left: 3px solid var(--accent); }
+
+/* Minigiochi arcade a schermo intero */
+#arcade { position: fixed; inset: 0; z-index: 45; background: #0b0d12; display: grid; grid-template-rows: auto 1fr auto; }
+#arcade .arc-canvas { width: 100%; height: 100%; display: block; min-height: 0; grid-row: 2; }
+.arc-board {
+  grid-row: 1; justify-self: center; margin-top: 10px; display: flex; align-items: stretch;
+  background: rgba(8,10,14,0.92); border: 1px solid rgba(255,255,255,0.12); font-family: var(--display); z-index: 2; max-width: calc(100% - 24px);
+}
+.arc-team { display: flex; align-items: center; gap: 8px; padding: 6px 14px; font-size: 17px; letter-spacing: 0.04em; max-width: 34vw; }
+.arc-team b { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.arc-team i { width: 10px; align-self: stretch; display: block; flex: none; }
+.arc-score { display: flex; align-items: center; gap: 8px; padding: 6px 16px; background: var(--accent); color: var(--ink); font-size: 24px; }
+.arc-score b { font-weight: 600; min-width: 18px; text-align: center; }
+.arc-info { padding: 6px 12px; color: var(--muted); font: 600 13px var(--body); display: flex; align-items: center; border-left: 1px solid rgba(255,255,255,0.12); white-space: nowrap; }
+.arc-title { position: absolute; top: 62px; left: 50%; transform: translateX(-50%); font: 600 12px var(--body); letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+.arc-msg {
+  position: absolute; top: 40%; left: 50%; transform: translate(-50%, -50%); padding: 10px 26px; white-space: nowrap;
+  font-family: var(--display); font-size: clamp(34px, 6vw, 64px); letter-spacing: 0.06em; color: #fff;
+  text-shadow: 0 4px 24px rgba(0,0,0,0.7); pointer-events: none; animation: arcPop 0.35s var(--ease);
+}
+@keyframes arcPop { from { transform: translate(-50%, -50%) scale(1.4); opacity: 0; } to { transform: translate(-50%, -50%) scale(1); opacity: 1; } }
+.arc-help { grid-row: 3; text-align: center; padding: 8px 16px 12px; font-size: 12.5px; color: var(--muted); background: rgba(0,0,0,0.5); }
+.arc-help span { color: rgba(241,237,228,0.4); }
+
+/* HUD delle gare 3D */
+.sport-hud { position: fixed; inset: 0; z-index: 44; pointer-events: none; font-family: var(--body); }
+.sport-hud .sp-title {
+  position: absolute; top: 14px; left: 50%; transform: translateX(-50%); padding: 8px 18px; white-space: nowrap;
+  background: rgba(8,10,14,0.85); border: 1px solid rgba(255,255,255,0.12); font: 500 18px var(--display); letter-spacing: 0.06em;
+}
+.sport-hud .sp-big {
+  position: absolute; top: 38%; left: 50%; transform: translate(-50%, -50%); font: 500 clamp(26px, 4vw, 44px) var(--display);
+  color: #fff; text-shadow: 0 4px 24px rgba(0,0,0,0.8); text-align: center; letter-spacing: 0.04em;
+}
+.sport-hud .sp-big.count { font-size: clamp(70px, 12vw, 150px); color: var(--accent); }
+.sport-hud .sp-meter {
+  position: absolute; bottom: 34px; left: 50%; transform: translateX(-50%); width: min(460px, calc(100% - 32px));
+  display: grid; gap: 6px; text-align: center; padding: 10px 14px; background: rgba(8,10,14,0.82);
+}
+.sport-hud .sp-meter span { font: 600 13px var(--body); color: var(--accent); letter-spacing: 0.05em; }
+.sport-hud .sp-meter i { display: block; height: 10px; background: rgba(255,255,255,0.12); }
+.sport-hud .sp-meter i u { display: block; height: 100%; background: linear-gradient(90deg, #5cc8ff, #f0b43c); transition: width 0.1s linear; }
+.sport-hud .sp-meter b { font: 500 15px var(--display); }
+.sport-hud .sp-msg { position: absolute; top: 30%; left: 50%; transform: translateX(-50%); font: 500 clamp(28px, 5vw, 52px) var(--display); text-shadow: 0 4px 20px rgba(0,0,0,0.8); white-space: nowrap; }
+.sw-list { position: absolute; top: 110px; right: 16px; width: min(260px, 46vw); display: grid; gap: 3px; padding: 8px; background: rgba(8,10,14,0.78); }
+.sw-row { display: grid; grid-template-columns: 18px 1fr 54px; gap: 6px; align-items: center; font: 600 12px var(--body); }
+.sw-row i { display: block; height: 6px; background: rgba(255,255,255,0.1); }
+.sw-row i u { display: block; height: 100%; background: #5cc8ff; }
+.sw-row b { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+.sw-row.me span, .sw-row.me b { color: var(--accent); }
+.sw-row.me i u { background: var(--accent); }
+.bk-list { position: absolute; top: 110px; right: 16px; width: min(230px, 46vw); display: grid; gap: 3px; padding: 8px; background: rgba(8,10,14,0.78); }
+.bk-row { display: flex; justify-content: space-between; gap: 10px; font: 600 13px var(--body); }
+.bk-row b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bk-row.me { color: var(--accent); }
+.bk-meter {
+  position: absolute; bottom: 64px; left: 50%; transform: translateX(-50%); width: min(420px, calc(100% - 32px)); height: 26px;
+  background: linear-gradient(90deg, #8a1f2f, #c9781a 30%, #2f7a3a 41.5%, #2f7a3a 58.5%, #c9781a 70%, #8a1f2f);
+  border: 2px solid rgba(255,255,255,0.7); pointer-events: auto; cursor: pointer;
+}
+.bk-meter .z1 { position: absolute; left: 41.5%; width: 17%; top: 0; bottom: 0; border-left: 1px solid rgba(255,255,255,0.5); border-right: 1px solid rgba(255,255,255,0.5); }
+.bk-meter .z2 { position: absolute; left: 46.5%; width: 7%; top: 0; bottom: 0; background: rgba(160,255,140,0.75); }
+.bk-meter u { position: absolute; top: -6px; bottom: -6px; width: 4px; margin-left: -2px; background: #fff; box-shadow: 0 0 8px #fff; }
+.bk-help { position: absolute; bottom: 28px; left: 50%; transform: translateX(-50%); font: 600 13px var(--body); color: var(--paper); text-shadow: 0 2px 8px #000; white-space: nowrap; }
+
+/* Sovraimpressione TV (ingresso in campo) */
+.sport-hud.tv .tv-bug { position: absolute; top: 18px; left: 18px; display: flex; font: 600 13px var(--body); letter-spacing: 0.06em; }
+.tv-bug b { background: #d8202a; padding: 6px 10px; animation: tvBlink 1.2s infinite; }
+.tv-bug span { background: rgba(8,10,14,0.88); padding: 6px 10px; font-family: var(--display); font-weight: 500; }
+@keyframes tvBlink { 50% { opacity: 0.6; } }
+.tv-score { position: absolute; top: 18px; right: 18px; display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: rgba(8,10,14,0.88); font: 500 15px var(--display); letter-spacing: 0.04em; }
+.tv-score i { width: 6px; height: 18px; display: block; }
+.tv-score b { background: var(--accent); color: var(--ink); padding: 0 8px; font-weight: 600; }
+.tv-third {
+  position: absolute; left: 50%; bottom: 46px; transform: translateX(-50%); width: min(720px, calc(100% - 32px));
+  background: linear-gradient(90deg, rgba(8,20,48,0.94), rgba(16,30,70,0.94)); border-top: 3px solid var(--accent);
+  padding: 12px 18px; text-align: center; animation: tvIn 0.8s var(--ease) both 0.6s;
+}
+@keyframes tvIn { from { transform: translate(-50%, 40px); opacity: 0; } to { transform: translate(-50%, 0); opacity: 1; } }
+.tv-k { font: 600 12px var(--body); letter-spacing: 0.18em; color: var(--accent); }
+.tv-teams { display: flex; justify-content: center; align-items: center; gap: 16px; margin: 6px 0 4px; font: 500 clamp(20px, 3.2vw, 32px) var(--display); letter-spacing: 0.04em; flex-wrap: wrap; }
+.tv-teams span { border-bottom: 4px solid var(--c); padding: 0 6px 2px; }
+.tv-teams em { font-style: normal; color: var(--muted); font-size: 0.6em; }
+.tv-place { font: 500 13px var(--body); color: var(--muted); }
+.sport-hud .tv-skip { position: absolute; bottom: 12px; right: 16px; font: 600 12px var(--body); color: rgba(241,237,228,0.55); }
+@media (max-width: 600px) {
+  .arc-team { font-size: 13px; padding: 5px 8px; }
+  .arc-score { font-size: 18px; padding: 5px 10px; }
+  .arc-info { display: none; }
+  .sw-list, .bk-list { top: 62px; }
+  .tv-score { display: none; }
+}

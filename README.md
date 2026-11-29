@@ -37,6 +37,10 @@ Poi apri `http://localhost:8080`. I moduli ES6 non funzionano aprendo `index.htm
 
 ## Novità
 
+- **Cittadella dello Sport** (a sud della città): **Stadio da calcio** con il nome reale dello stadio della tua città (es. Stadio Diego Armando Maradona a Napoli) e **Centro Polisportivo** con nuoto, tennis, calcetto, basket, pallavolo e scherma.
+- **Tornei** settimanali (uno sport al giorno) e domenicali (tutti gli sport) contro bot Facile/Media/Difficile: premi in denaro e Aura (+5 / +3 / +1) ai primi 3, premiazione sul podio con medaglie. Fuori dai tornei: allenamento libero.
+- **Nuoto** in 10 corsie (premi SPAZIO velocemente), **basket** con gara di tiro, **tennis**, **pallavolo**, **scherma** e **calcio/calcetto** giocabili, con ingresso in campo in stile TV e le maglie delle squadre della città.
+- **Scuola di Danza** (balletto di 15 s, +1 Aura, max 3 a settimana) e **Laboratorio Musicale** (strumento a noleggio € 50, lezione di 10 s, +1 Aura, max 3 a settimana e 1 al giorno).
 - **Taxi giallo**: chiamalo dal telefono (app Taxi), sali con F, scegli la destinazione e viaggia sul sedile posteriore in prima persona; E salta il viaggio, F scende. Corsa da € 10 a € 200 in base alla distanza.
 - **Carro attrezzi**: dopo un incidente con ricovero il tuo veicolo va all'officina; lo ritiri riparato per € 1.000-3.000.
 - **Chiesa**: cassetta delle offerte (+1 Aura, max 5 al giorno) e chiesa piena la domenica e nei giorni di festa.
@@ -70,7 +74,7 @@ Poi apri `http://localhost:8080`. I moduli ES6 non funzionano aprendo `index.htm
 
 Casa con garage, Ospedale, Minimarket, Concessionario, Armeria, Boutique, 2 Farmacie, Banca con ATM, Trattoria, Pizzeria,
 Chiesa, Stazione di Polizia, Locale, Officina, case in vendita (interni diversi), Piazza del Monumento, bancomat sui marciapiedi,
-pedoni, senzatetto e veicoli parcheggiati.
+Scuola di Danza, Laboratorio Musicale, Cittadella dello Sport (Stadio e Centro Polisportivo), pedoni, senzatetto e veicoli parcheggiati.
 
 ## Struttura
 

@@ -6,6 +6,15 @@ export const GROUPS = { WORLD: 1, PLAYER: 2, NPC: 4, VEHICLE: 8 };
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
+/** Tiene solo i tornei degli ultimi giorni (chiavi "sport:giorno"): il salvataggio non cresce all'infinito. */
+function pruneKeys(played) {
+  const days = Object.keys(played).map((k) => Number(k.split(':')[1]) || 0);
+  const max = days.length ? Math.max(...days) : 0;
+  const out = {};
+  for (const [k, v] of Object.entries(played)) if ((Number(k.split(':')[1]) || 0) > max - 14) out[k] = v;
+  return out;
+}
+
 export class PlayerState {
   /**
    * @param {object|null} saved  save.state di una partita precedente (può mancare nei salvataggi vecchi)
@@ -62,6 +71,10 @@ export class PlayerState {
     this.helmet = s.helmet && this.count(s.helmet) > 0 ? s.helmet : null;
     // Veicoli distrutti portati in officina dopo un incidente con ricovero: { uid, name, cost }
     this.impound = Array.isArray(s.impound) ? s.impound.slice() : [];
+    // Sport: medagliere e tornei già disputati (chiave "sport:giorno"); danza e musica: lezioni della settimana
+    const sp = s.sports || {};
+    this.sports = { medals: { gold: 0, silver: 0, bronze: 0, ...(sp.medals || {}) }, played: { ...(sp.played || {}) }, races: sp.races || 0 };
+    this.arts = { ...(s.arts || {}) };
     // Il telefono è un oggetto dell'inventario: si apre solo cliccandolo nel menu TAB
     if (!this.has('telefono')) this.inventory.unshift({ id: 'telefono', qty: 1 });
   }
@@ -103,6 +116,7 @@ export class PlayerState {
       jobs: this.jobs, happiness: Math.round(this.happiness * 10) / 10, happyLog: this.happyLog,
       hospitalBill: this.hospitalBill, high: Math.round(this.high), helmet: this.helmet, highDrug: this.highDrug,
       churchOfferings: this.churchOfferings, impound: this.impound,
+      sports: { ...this.sports, played: pruneKeys(this.sports.played) }, arts: this.arts,
     };
   }
 

@@ -749,6 +749,36 @@ export class HumanAnimator {
       rate = 10;
     }
 
+    if (state === 'cheer') {
+      // Esultanza: braccia al cielo che sventolano
+      const w = Math.sin(this.time * 6);
+      t.armLx = t.armRx = -2.75 + w * 0.2;
+      t.armLz = -0.35 - w * 0.1; t.armRz = 0.35 + w * 0.1;
+      t.foreL = t.foreR = -0.3;
+      t.headX = -0.2;
+      rate = 10;
+    } else if (state === 'clap') {
+      const k = Math.sin(this.time * 14);
+      t.armLx = t.armRx = -1.15;
+      t.armLz = 0.32 + k * 0.18; t.armRz = -0.32 - k * 0.18;
+      t.foreL = t.foreR = -1.05;
+      rate = 16;
+    } else if (state === 'shoot') {
+      // Tiro a canestro: palla sopra la testa, gomiti piegati
+      t.armLx = t.armRx = -2.5;
+      t.armLz = -0.15; t.armRz = 0.15;
+      t.foreL = t.foreR = -1.05;
+      t.thighL = t.thighR = -0.25; t.shinL = t.shinR = 0.45; t.hipsY = 0.9;
+      t.headX = -0.25;
+      rate = 14;
+    } else if (state === 'dance') {
+      danceTargets(t, this.time);
+      rate = 9;
+    } else if (state && state.startsWith('play_')) {
+      playTargets(t, state.slice(5), this.time);
+      rate = 14;
+    }
+
     // Molla smorzata criticamente: le pose si raggiungono con accelerazione e frenata naturali
     // (nessuno scatto quando cambia lo stato), stabile anche con dt variabile.
     const w = rate * 1.6; // abbastanza rigida da non smorzare l'ampiezza della corsa
@@ -791,6 +821,85 @@ export class HumanAnimator {
     u.foreArmR.rotation.x = c.foreR;
     u.handL.rotation.x = c.handL;
     u.handR.rotation.x = c.handR;
+  }
+}
+
+/**
+ * Balletto classico (lezione di 15 s): sequenza di 8 figure da ~0,6 s ripetuta — plié in seconda, relevé con
+ * braccia in corona, arabesque a destra e a sinistra, port de bras, attitude, développé e saluto (révérence).
+ */
+function danceTargets(t, time) {
+  const beat = Math.floor(time / 0.62) % 8;
+  const sway = Math.sin(time * 2.2);
+  t.headY = sway * 0.15;
+  switch (beat) {
+    case 0: // plié in seconda posizione
+      t.hipsY = 0.8; t.thighL = -0.55; t.thighR = -0.55; t.shinL = 0.95; t.shinR = 0.95;
+      t.armLz = -1.35; t.armRz = 1.35; t.foreL = t.foreR = -0.2; t.armLx = t.armRx = -0.15;
+      break;
+    case 1: // relevé, braccia in corona
+      t.hipsY = 1.0; t.footL = t.footR = 0.5;
+      t.armLx = t.armRx = -2.75; t.armLz = -0.3; t.armRz = 0.3; t.foreL = t.foreR = -0.55; t.headX = -0.15;
+      break;
+    case 2: // arabesque sulla sinistra
+      t.thighR = 1.05; t.shinR = 0.05; t.footR = 0.45; t.spineX = 0.32; t.thighL = -0.05;
+      t.armLx = -1.75; t.armLz = -0.15; t.armRz = 1.3; t.armRx = 0.2; t.foreL = t.foreR = -0.1;
+      break;
+    case 3: // port de bras: busto che si piega di lato
+      t.spineZ = 0.32 * Math.sign(sway || 1); t.armLx = -2.6; t.armRz = 1.2; t.armLz = -0.5; t.foreL = -0.4;
+      break;
+    case 4: // arabesque sulla destra
+      t.thighL = 1.05; t.shinL = 0.05; t.footL = 0.45; t.spineX = 0.32; t.thighR = -0.05;
+      t.armRx = -1.75; t.armRz = 0.15; t.armLz = -1.3; t.armLx = 0.2; t.foreL = t.foreR = -0.1;
+      break;
+    case 5: // attitude: gamba piegata davanti, braccia aperte
+      t.thighL = -1.1; t.shinL = 1.3; t.footL = 0.5; t.footR = 0.4; t.hipsY = 1.0;
+      t.armLz = -1.2; t.armRz = 1.2; t.armLx = t.armRx = -0.9; t.foreL = t.foreR = -0.45;
+      break;
+    case 6: // développé laterale
+      t.thighR = -1.35; t.shinR = 0.1; t.hipsRoll = -0.12;
+      t.armLx = t.armRx = -2.6; t.armLz = -0.45; t.armRz = 0.45; t.foreL = t.foreR = -0.4;
+      break;
+    default: // révérence
+      t.thighR = 0.35; t.shinR = 0.7; t.thighL = -0.35; t.shinL = 0.6; t.hipsY = 0.86; t.spineX = 0.25; t.headX = 0.35;
+      t.armLz = -0.9; t.armRz = 0.9; t.armLx = t.armRx = 0.25; t.foreL = t.foreR = -0.2;
+  }
+}
+
+/** Pose degli strumenti del laboratorio musicale. */
+function playTargets(t, kind, time) {
+  const seated = kind === 'piano' || kind === 'drums';
+  if (seated) {
+    t.thighL = t.thighR = -1.5;
+    t.shinL = t.shinR = 1.45;
+    t.spineX = 0.12;
+  }
+  if (kind === 'piano') {
+    t.armLx = -1.05 + Math.sin(time * 9) * 0.06; t.armRx = -1.05 + Math.sin(time * 11 + 1) * 0.06;
+    t.armLz = 0.15 + Math.sin(time * 1.7) * 0.18; t.armRz = -0.15 + Math.sin(time * 1.3 + 2) * 0.18;
+    t.foreL = t.foreR = -0.75;
+    t.handL = Math.sin(time * 13) * 0.35; t.handR = Math.sin(time * 15 + 1) * 0.35;
+    t.headX = 0.25; t.headY = Math.sin(time * 0.9) * 0.15;
+  } else if (kind === 'drums') {
+    t.armLx = -0.95 + Math.sin(time * 10) * 0.38; t.armRx = -0.95 + Math.sin(time * 10 + Math.PI) * 0.38;
+    t.armLz = 0.2; t.armRz = -0.25 + Math.sin(time * 2.5) * 0.25;
+    t.foreL = t.foreR = -1.15;
+    t.headX = Math.sin(time * 10) * 0.1;
+  } else if (kind === 'guitar') {
+    t.armLx = -1.0; t.armLz = -0.55; t.foreL = -0.9; t.handL = Math.sin(time * 3) * 0.2;
+    t.armRx = -0.45; t.armRz = 0.25; t.foreR = -1.2 + Math.sin(time * 12) * 0.32;
+    t.headX = 0.25; t.headY = -0.3;
+    t.thighL = Math.max(0, Math.sin(time * 4)) * -0.12;
+  } else if (kind === 'violin') {
+    t.armLx = -1.45; t.armLz = -0.55; t.foreL = -1.1;
+    t.armRx = -1.05; t.armRz = 0.55 + Math.sin(time * 2.6) * 0.5; t.foreR = -0.85;
+    t.headY = 0.35; t.headX = 0.2; t.spineZ = Math.sin(time * 1.3) * 0.06;
+  } else {
+    // flauto traverso: le mani a destra del viso, dita che si muovono
+    t.armLx = -1.3; t.armLz = -0.05; t.foreL = -1.6;
+    t.armRx = -1.2; t.armRz = 0.65; t.foreR = -1.4;
+    t.handL = Math.sin(time * 12) * 0.2; t.handR = Math.sin(time * 9 + 1) * 0.2;
+    t.headY = 0.2; t.spineY = Math.sin(time * 1.1) * 0.1;
   }
 }
 

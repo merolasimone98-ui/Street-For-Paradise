@@ -9,6 +9,8 @@ import { makeCrucifix, makeMadonna, frescoTexture } from './sacred.js';
 import { disposeObject3D } from './ui.js';
 import { seededRandom } from './birthdata.js';
 import { tr } from './i18n.js';
+import { buildSportsHall, buildStadium } from './sportscenes.js';
+import { buildDanceSchool, buildMusicLab } from './arts.js';
 
 export const INTERIOR_ORIGIN = new THREE.Vector3(4000, 0, 4000);
 /** Garage di casa: 4 box affiancati, muso verso la serranda (+Z). */
@@ -582,6 +584,11 @@ function decorateHome(I, w, d, h, tier) {
 }
 
 const BUILDERS = {
+  /* ---------------- SPORT, DANZA E MUSICA (sportscenes.js / arts.js) ---------------- */
+  sports: (I, ctx) => buildSportsHall(I, ctx),
+  stadium: (I, ctx) => buildStadium(I, ctx),
+  dance: (I) => buildDanceSchool(I),
+  music: (I) => buildMusicLab(I),
   /* ---------------- CASA / APPARTAMENTO ---------------- */
   home(I, ctx) {
     const tier = ctx.familyId;

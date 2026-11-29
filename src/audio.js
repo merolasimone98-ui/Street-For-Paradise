@@ -975,6 +975,247 @@ class AudioEngine {
     setTimeout(() => { try { r.out.disconnect(); } catch (e) { /* già scollegato */ } }, 1200);
   }
 
+  /* ---------- Sport ---------- */
+  beep(freq = 660) { this.tone({ type: 'sine', freq, dur: 0.22, gain: 0.16 }); }
+
+  /** Fischietto dell'arbitro/giudice (trillo con la pallina). */
+  whistle(seconds = 0.6) {
+    if (!this.ready) return;
+    const c = this.ctx, t0 = this.t;
+    const o = c.createOscillator();
+    o.type = 'sine';
+    o.frequency.value = 2900;
+    const lfo = c.createOscillator();
+    lfo.frequency.value = 32;
+    const lg = c.createGain();
+    lg.gain.value = 180;
+    lfo.connect(lg).connect(o.frequency);
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.13, t0 + 0.02);
+    g.gain.setValueAtTime(0.13, t0 + seconds - 0.05);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + seconds);
+    o.connect(g).connect(this.sfxBus);
+    o.start(t0); lfo.start(t0);
+    o.stop(t0 + seconds + 0.05); lfo.stop(t0 + seconds + 0.05);
+    this.burst({ dur: seconds, gain: 0.03, type: 'bandpass', freq: 3000, q: 2 });
+  }
+
+  splash(v = 1) {
+    this.burst({ dur: 0.5, gain: 0.18 * v, type: 'lowpass', freq: 2400, freqEnd: 300, q: 0.7, reverb: 0.2 });
+    this.burst({ start: 0.05, dur: 0.3, gain: 0.08 * v, type: 'bandpass', freq: 1200, q: 1.2 });
+  }
+
+  swish() {
+    this.burst({ dur: 0.28, gain: 0.12, type: 'bandpass', freq: 3200, freqEnd: 1800, q: 1.5 });
+  }
+
+  rim() {
+    this.tone({ type: 'triangle', freq: 520, dur: 0.5, gain: 0.12, reverb: 0.2 });
+    this.tone({ type: 'sine', freq: 1270, dur: 0.35, gain: 0.06 });
+    this.burst({ dur: 0.04, gain: 0.08, type: 'highpass', freq: 2500 });
+  }
+
+  ballBounce(v = 1) {
+    this.tone({ type: 'sine', freq: 140, freqEnd: 60, dur: 0.12, gain: 0.22 * v });
+    this.burst({ dur: 0.03, gain: 0.05 * v, type: 'lowpass', freq: 900 });
+  }
+
+  swoosh() { this.burst({ dur: 0.25, gain: 0.07, type: 'bandpass', freq: 500, freqEnd: 2200, q: 1.1 }); }
+
+  racket() {
+    this.burst({ dur: 0.04, gain: 0.14, type: 'bandpass', freq: 1500, q: 1.5 });
+    this.tone({ type: 'sine', freq: 320, freqEnd: 200, dur: 0.07, gain: 0.12 });
+  }
+
+  spike() {
+    this.tone({ type: 'sine', freq: 180, freqEnd: 50, dur: 0.16, gain: 0.3 });
+    this.burst({ dur: 0.08, gain: 0.12, type: 'lowpass', freq: 1500 });
+  }
+
+  swordClash() {
+    for (const [f, g] of [[2350, 0.08], [3410, 0.06], [4870, 0.04]]) this.tone({ type: 'sine', freq: f, dur: 0.45, gain: g, reverb: 0.25 });
+    this.burst({ dur: 0.05, gain: 0.1, type: 'highpass', freq: 4000 });
+  }
+
+  /** Apparecchio della scherma che segnala la stoccata. */
+  buzzer() {
+    this.tone({ type: 'square', freq: 440, dur: 0.6, gain: 0.06 });
+    this.tone({ type: 'square', freq: 446, dur: 0.6, gain: 0.04 });
+  }
+
+  kick(v = 1) {
+    this.tone({ type: 'sine', freq: 160, freqEnd: 70, dur: 0.1, gain: 0.25 * v });
+    this.burst({ dur: 0.025, gain: 0.06 * v, type: 'bandpass', freq: 1200 });
+  }
+
+  catchBall() {
+    this.tone({ type: 'sine', freq: 110, freqEnd: 70, dur: 0.12, gain: 0.2 });
+    this.burst({ dur: 0.06, gain: 0.06, type: 'lowpass', freq: 600 });
+  }
+
+  /** Boato del pubblico (ondate di rumore filtrato) per qualche secondo. */
+  stadiumCrowd(seconds = 6) {
+    if (!this.ready) return;
+    for (let i = 0; i < Math.ceil(seconds / 1.5); i++) {
+      this.burst({ start: i * 1.5, dur: 2.4, gain: 0.07 + Math.random() * 0.04, type: 'bandpass', freq: 650 + Math.random() * 250, q: 0.6, brown: false, reverb: 0.3, attack: 0.5 });
+      this.burst({ start: i * 1.5 + 0.3, dur: 1.8, gain: 0.04, type: 'bandpass', freq: 1500, q: 0.8, attack: 0.4 });
+    }
+  }
+
+  goal(home = true) {
+    this.stadiumCrowd(home ? 4 : 2);
+    if (home) { this.cheer(); this.fanfare(); }
+    this.tone({ type: 'sawtooth', freq: 233, dur: 1.2, gain: 0.04, attack: 0.05 });
+  }
+
+  /** Fanfara di trombe (ingresso in campo e premiazione). */
+  fanfare() {
+    if (!this.ready) return;
+    const seq = [[523, 0, 0.18], [523, 0.2, 0.12], [523, 0.34, 0.12], [659, 0.48, 0.3], [523, 0.82, 0.18], [659, 1.02, 0.18], [784, 1.22, 0.7]];
+    for (const [f, s, d] of seq) {
+      for (const [mul, g] of [[1, 0.06], [2, 0.025], [1.5, 0.015]]) {
+        this.tone({ type: 'sawtooth', freq: f * mul, start: s, dur: d + 0.12, gain: g, attack: 0.03, reverb: 0.3 });
+      }
+    }
+    this.tone({ type: 'triangle', freq: 131, start: 1.22, dur: 0.9, gain: 0.12 });
+  }
+
+  /** Campanella della medaglia (più brillante per l'oro). */
+  medal(place = 1) {
+    const base = [1568, 1319, 1175][place - 1] || 1175;
+    this.tone({ type: 'sine', freq: base, dur: 0.9, gain: 0.08, reverb: 0.4 });
+    this.tone({ type: 'sine', freq: base * 1.5, start: 0.08, dur: 0.7, gain: 0.05, reverb: 0.4 });
+    this.cheer();
+  }
+
+  /** Uscita dedicata agli strumenti (si può interrompere). */
+  instrumentBus() {
+    this.stopInstrument();
+    const g = this.ctx.createGain();
+    g.gain.value = 1;
+    g.connect(this.sfxBus);
+    const s = this.ctx.createGain(); s.gain.value = 0.35;
+    g.connect(s).connect(this.reverbSend);
+    this.instOut = g;
+    return g;
+  }
+
+  stopInstrument() {
+    if (!this.instOut) return;
+    const g = this.instOut;
+    this.instOut = null;
+    try {
+      g.gain.setTargetAtTime(0.0001, this.t, 0.15);
+      setTimeout(() => { try { g.disconnect(); } catch (e) { /* già scollegato */ } }, 900);
+    } catch (e) { /* contesto chiuso */ }
+  }
+
+  /** Nota sintetica: oscillatori + filtro + inviluppo, su una destinazione. */
+  note(dest, { type = 'sine', freq, start, dur, gain = 0.1, attack = 0.01, filter = 0, vibrato = 0, partials = null }) {
+    const c = this.ctx;
+    const t0 = this.t + start;
+    const out = c.createGain();
+    out.gain.setValueAtTime(0.0001, t0);
+    out.gain.exponentialRampToValueAtTime(gain, t0 + attack);
+    out.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    let node = out;
+    if (filter) {
+      const f = c.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = filter;
+      out.connect(f);
+      node = f;
+    }
+    node.connect(dest);
+    for (const [mul, g] of partials || [[1, 1]]) {
+      const o = c.createOscillator();
+      o.type = type;
+      o.frequency.value = freq * mul;
+      const og = c.createGain();
+      og.gain.value = g;
+      if (vibrato) {
+        const l = c.createOscillator();
+        l.frequency.value = 5.5;
+        const lg = c.createGain();
+        lg.gain.value = vibrato;
+        l.connect(lg).connect(o.detune);
+        l.start(t0); l.stop(t0 + dur + 0.05);
+      }
+      o.connect(og).connect(out);
+      o.start(t0);
+      o.stop(t0 + dur + 0.05);
+    }
+  }
+
+  /** Lezione al laboratorio: melodia originale suonata con il timbro dello strumento (per `seconds` secondi). */
+  instrument(kind, seconds = 10) {
+    if (!this.ready) return;
+    const out = this.instrumentBus();
+    const midi = (n) => 440 * Math.pow(2, (n - 69) / 12);
+    const prog = [[60, 64, 67], [55, 59, 62], [57, 60, 64], [53, 57, 60]]; // C G Am F
+    const mel = [72, 74, 76, 79, 77, 76, 74, 72, 71, 72, 74, 76, 74, 72, 71, 67];
+    if (kind === 'piano') {
+      const step = 0.3;
+      for (let i = 0; i * step < seconds - 0.4; i++) {
+        const ch = prog[Math.floor(i / 8) % 4];
+        this.note(out, { type: 'triangle', freq: midi(mel[i % mel.length]), start: i * step, dur: 1.1, gain: 0.09, attack: 0.005, partials: [[1, 1], [2, 0.3], [3, 0.12]], filter: 3500 });
+        if (i % 4 === 0) for (const n of ch) this.note(out, { type: 'sine', freq: midi(n - 12), start: i * step, dur: 1.6, gain: 0.05, attack: 0.005, partials: [[1, 1], [2, 0.25]] });
+      }
+    } else if (kind === 'guitar') {
+      const step = 0.5;
+      for (let i = 0; i * step < seconds - 0.3; i++) {
+        const ch = prog[Math.floor(i / 2) % 4];
+        const notes = [ch[0] - 12, ch[1] - 12, ch[2] - 12, ch[0], ch[1], ch[2]];
+        const down = i % 2 === 0;
+        notes.forEach((n, k) => {
+          const kk = down ? k : notes.length - 1 - k;
+          this.note(out, { type: 'sawtooth', freq: midi(n), start: i * step + kk * 0.018, dur: down ? 1.0 : 0.6, gain: down ? 0.035 : 0.022, attack: 0.003, filter: 1800 });
+        });
+      }
+    } else if (kind === 'violin') {
+      const line = [76, 74, 72, 74, 76, 79, 77, 76, 74, 72, 71, 72];
+      const step = 0.82;
+      for (let i = 0; i * step < seconds - 0.3; i++) {
+        this.note(out, { type: 'sawtooth', freq: midi(line[i % line.length]), start: i * step, dur: step + 0.15, gain: 0.05, attack: 0.18, filter: 2600, vibrato: 18 });
+      }
+    } else if (kind === 'flute') {
+      const line = [79, 81, 83, 84, 83, 81, 79, 76, 77, 79, 81, 79];
+      const step = 0.62;
+      for (let i = 0; i * step < seconds - 0.3; i++) {
+        this.note(out, { type: 'sine', freq: midi(line[i % line.length]), start: i * step, dur: step + 0.1, gain: 0.08, attack: 0.07, vibrato: 10, partials: [[1, 1], [2, 0.12]] });
+        this.burst({ start: i * step, dur: step * 0.8, gain: 0.012, type: 'bandpass', freq: 2400, q: 1.2, dest: out });
+      }
+    } else {
+      // Batteria: cassa, rullante e charleston a 110 bpm con un rullo finale
+      const step = 60 / 110 / 2;
+      for (let i = 0; i * step < seconds - 0.2; i++) {
+        const t = i * step;
+        if (i % 4 === 0) { this.note(out, { type: 'sine', freq: 150, start: t, dur: 0.25, gain: 0.3, attack: 0.002 }); }
+        if (i % 4 === 2) { this.burst({ start: t, dur: 0.18, gain: 0.14, type: 'bandpass', freq: 1800, q: 0.7, dest: out }); this.note(out, { type: 'triangle', freq: 190, start: t, dur: 0.12, gain: 0.08, attack: 0.002 }); }
+        this.burst({ start: t, dur: 0.05, gain: 0.04, type: 'highpass', freq: 7000, dest: out });
+        if (i % 16 === 15) for (let k = 0; k < 4; k++) this.burst({ start: t + k * step / 4, dur: 0.08, gain: 0.08, type: 'bandpass', freq: 1500 + k * 120, q: 0.8, dest: out });
+      }
+    }
+  }
+
+  /** Valzer per la lezione di danza (3/4, pianoforte e archi). */
+  danceMusic(seconds = 15) {
+    if (!this.ready) return;
+    const out = this.instrumentBus();
+    const midi = (n) => 440 * Math.pow(2, (n - 69) / 12);
+    const beat = 0.31;
+    const prog = [[57, 60, 64], [52, 56, 59], [57, 60, 64], [50, 53, 57], [52, 56, 59], [57, 60, 64], [50, 53, 57], [52, 56, 59]];
+    const mel = [76, 77, 76, 72, 74, 76, 77, 79, 77, 76, 74, 72, 71, 72, 74, 69];
+    for (let m = 0; m * beat * 3 < seconds - 0.2; m++) {
+      const ch = prog[m % prog.length];
+      const t = m * beat * 3;
+      this.note(out, { type: 'sine', freq: midi(ch[0] - 12), start: t, dur: 0.9, gain: 0.12, attack: 0.005, partials: [[1, 1], [2, 0.3]] });
+      for (const b of [1, 2]) for (const n of ch) this.note(out, { type: 'triangle', freq: midi(n), start: t + b * beat, dur: 0.28, gain: 0.03, attack: 0.005 });
+      this.note(out, { type: 'sawtooth', freq: midi(mel[m % mel.length]), start: t, dur: beat * 3, gain: 0.04, attack: 0.12, filter: 2400, vibrato: 14 });
+    }
+  }
+
   stopMusic() {
     if (this.musicTimer) clearInterval(this.musicTimer);
     this.musicTimer = null;

@@ -43,6 +43,11 @@ Gioco open-world 3D in terza persona ispirato a GTA IV, sviluppato interamente p
 - `src/garage.js`: garage fisico di casa (4 box): consegne del concessionario, entrata/uscita guidando dalla serranda, veicoli custoditi fuori dalla fisica finché non entri.
 - `src/taxi.js`: `TaxiService`: taxi giallo chiamato dal telefono, percorso sulle strade (corsia di destra), stati idle → arriving → waiting → boarded → riding → leaving, vista posteriore in prima persona (`eyeWorld`), tariffa `TAXI_FARE` (€ 10-200), E salta il viaggio, F scende.
 - `src/saints.js`: 99 santi (`SAINTS`, uno per Livello Aura) con `saintForLevel`, immagine da Wikipedia (`fetchSaintImage`, REST summary con cache e timeout) e ripiego SVG (`saintFallbackImage`).
+- `src/sports.js`: sport della Cittadella: `SPORTS` (sede, giorno del torneo settimanale, tipo), `DIFFICULTIES`, premi `TOURNAMENT_PRIZES` (per difficoltà, valori della richiesta) e `TOURNAMENT_AURA` (+5/+3/+1), `tournamentsToday`, `weekKey`, `awayKit`; `SportsCenter` (segreteria, scelta difficoltà, gare, tabellone, premiazione, premi e medaglie).
+- `src/stadiums.js`: solo dati: `STADIUMS` (stadio reale e 4 squadre famose con i colori per ogni città) e `stadiumFor`.
+- `src/sportgames.js`: `playArcade(sport, opts)` → `{ win, a, b }`: tennis, pallavolo, scherma, calcetto (5 vs 5) e calcio (11 vs 11) su canvas 2D a schermo intero (`#arcade`), conto alla rovescia, ESC ×2 = ritiro; con `#debug` espone `window.sfpArcade`.
+- `src/sportscenes.js`: interni `buildSportsHall` (piscina a 10 corsie, campo polivalente, tribuna, podio) e `buildStadium` (prato, tribune con pubblico istanziato, torri faro, tabellone, tunnel); scene `SwimRace`, `BasketContest`, `TvIntro`, `PodiumCeremony` (base `SceneBase`: `play()`, `update`, `abort`, `dispose`, camera via `game.cameraOverride`).
+- `src/arts.js`: Scuola di Danza e Laboratorio Musicale (`buildDanceSchool`, `buildMusicLab`, `ArtsStudio`, lezioni `DanceLesson`/`MusicLesson`, `INSTRUMENTS`).
 - `src/sacred.js`: arte sacra e arredo urbano procedurali (`makeCrucifix`, `makeMadonna`, `makeShrine` con faretti finti emissivi, `makeFountain` con acqua animata, `frescoTexture` per i soffitti).
 - `src/prayers.js`: `PrayerReader.recite(['padreNostro','aveMaria'])`: testo completo a schermo (non tradotto, `data-notr`) e voce italiana con Web Speech API (maschile/femminile), ripiego a tempo senza voce.
 - `src/procession.js`: processione del Venerdì Santo (dalle 18, prete con crocifisso + 2 chierichetti + 50 fedeli in file da 4, dalla Piazza del Monumento alla Cattedrale).
@@ -96,6 +101,10 @@ Gioco open-world 3D in terza persona ispirato a GTA IV, sviluppato interamente p
 - Bancomat: massimo 3 per città (`MAX_ATMS`); rapina € 3.000 e −10 Aura. Spacciatori nascosti nei vicoli dietro un cassonetto.
 - Polizia a piedi: con il giocatore a piedi la volante si ferma a 26 m e scendono 2 agenti (`police.deploy`), che seguono la scia del giocatore, lo ammanettano (`game.cuffedByPolice`) e lo portano in prigione.
 - Lavori: paga dell'officina ×2,2 (`JOB_PAY_MULT`).
+- Cittadella dello Sport: `SPORTS_PARK` in `world.js` (a sud, terreno spianato con `sportsMask`, strada d'accesso), costruita da `world.buildSportsPark()` dopo la città senza usare l'RNG; porte `stadium` (nome reale da `stadiumFor`) e `sports`. Danza e musica con `buildShopFront('dance'|'music')`.
+- Tornei: settimanale nel giorno dello sport (`SPORTS[id].weekday`) + domenicale per tutti; uno per sport e giorno (`state.sports.played["sport:giorno"]`); medagliere `state.sports.medals`, medaglie `medaglia_oro/argento/bronzo` nell'inventario. Aura dei premi esatta (`changeAura(…, true)`).
+- Gare e lezioni aprono la finestra bloccante `'sport'` (l'HUD si nasconde) e guidano la camera con `game.cameraOverride`; pose dell'animatore `cheer`, `clap`, `shoot`, `dance`, `play_<strumento>`; pose del giocatore `stand` (fermo in un punto, senza fisica) e `hidden`.
+- Danza e musica: `state.arts.dance/music = { week, n, day }` (limiti settimanali con `weekKey`, musica max 1 al giorno).
 
 ## Standard tecnici di rendering (Three.js r160 via CDN, niente bundler)
 - **Versioni bloccate:** `three@0.160.0` e `cannon-es@0.20.0` nell'importmap. Non aggiornare senza richiesta esplicita (in r160 `THREE.Timer` non è nel core: si usa il delta di `performance.now()`).

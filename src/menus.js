@@ -140,6 +140,13 @@ export class EscMenu {
       g.fillStyle = '#b9ad97';
       g.fillRect(tx(p.x - p.half), tx(p.z - p.half), p.half * 2 * k, p.half * 2 * k);
     }
+    if (md.sportsPark) {
+      const sp = md.sportsPark;
+      g.fillStyle = '#1c1f24';
+      g.fillRect(tx(sp.x - 7), tx(sp.roadZ0), 14 * k, (sp.roadZ1 - sp.roadZ0) * k);
+      g.fillStyle = '#b4b1a9';
+      g.fillRect(tx(sp.x - sp.hx), tx(sp.z - sp.hz), sp.hx * 2 * k, sp.hz * 2 * k);
+    }
     for (const d of this.game.npcs.mapDots()) {
       g.fillStyle = d.kind === 'homeless' ? '#c9a77a' : 'rgba(255,255,255,0.75)';
       g.beginPath();

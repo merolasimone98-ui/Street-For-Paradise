@@ -33,6 +33,10 @@ export const ITEMS = {
   tenda: { name: 'Tenda da campeggio', cat: 'varie', price: 190, icon: '⛺', desc: 'Due posti, montaggio rapido.' },
   coperta: { name: 'Coperta', cat: 'varie', price: 30, icon: '🧣', desc: 'Lana pesante.' },
   candela: { name: 'Candela votiva', cat: 'varie', price: 2, icon: '🕯️', desc: 'Da accendere in chiesa.' },
+  // Medaglie dei tornei sportivi (ricordi: non si usano né si vendono)
+  medaglia_oro: { name: "Medaglia d'oro", cat: 'varie', price: 0, icon: '🥇', desc: '1° posto in un torneo della Cittadella dello Sport.', keepsake: true },
+  medaglia_argento: { name: "Medaglia d'argento", cat: 'varie', price: 0, icon: '🥈', desc: '2° posto in un torneo della Cittadella dello Sport.', keepsake: true },
+  medaglia_bronzo: { name: 'Medaglia di bronzo', cat: 'varie', price: 0, icon: '🥉', desc: '3° posto in un torneo della Cittadella dello Sport.', keepsake: true },
   // Sostanze illegali (spacciatori nei vicoli). Più sono pesanti, più costano e più alterano vista e guida:
   // high = secondi di effetto · power = intensità visiva (0..1,6) · wobble = sbandamento dello sterzo (0..1)
   // · cliff = secondi di guida prima dell'allucinazione del burrone (null = solo sbandate, niente burrone)

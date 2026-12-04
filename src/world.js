@@ -6,6 +6,9 @@ import { buildLandmark, CITY_STYLE } from './landmarks.js';
 import { tr } from './i18n.js';
 import { makeFountain, makeShrine } from './sacred.js';
 import { stadiumFor } from './stadiums.js';
+import { buildCemetery } from './cemetery.js';
+import { buildRiviera } from './riviera.js';
+import { buildMaradonaQuarter } from './naples.js';
 
 export const BLOCK = 44;
 export const ROAD = 14;
@@ -36,6 +39,49 @@ export const PLAZA = { x: -(GRID * CELL) / 2 + 4 * CELL, z: -((GRID * CELL) / 2 
  * Stadio da calcio (nome reale della città) a ovest, Centro Polisportivo a est. Terreno spianato come la piazza.
  */
 export const SPORTS_PARK = { x: -(GRID * CELL) / 2 + 4 * CELL, z: (GRID * CELL) / 2 + RINGS * CELL + 120, hx: 112, hz: 82 };
+
+/** Cimitero: a est della città, in campagna, collegato alla strada est-ovest z = CEMETERY.roadZ. */
+export const CEMETERY = { x: 562, z: -150, hx: 62, hz: 46, roadZ: -145 };
+/**
+ * Riviera (solo città sul mare): lungomare a sud-est, spiaggia e mare. La strada d'accesso scende da x = RIVIERA.roadX,
+ * il lungomare corre lungo z = RIVIERA.roadZ, la battigia è a z = RIVIERA.shore; oltre, il fondale scende sotto l'acqua.
+ */
+export const RIVIERA = { x0: 175, x1: 630, roadX: (GRID * CELL) / 2 + 2 * CELL, roadZ: 568, promZ: 581, shore: 634 };
+let seaCity = false;
+/** Imposta le opzioni del terreno che dipendono dalla città (prima di costruire il mondo). */
+export function setTerrainCity(sea) {
+  seaCity = !!sea;
+}
+
+function cemeteryMask(x, z) {
+  const urbanEdge = (GRID * CELL) / 2 + RINGS * CELL;
+  const C = CEMETERY;
+  const dx = Math.max(0, Math.abs(x - C.x) - C.hx);
+  const dz = Math.max(0, Math.abs(z - C.z) - C.hz);
+  const park = 1 - THREE.MathUtils.smoothstep(Math.hypot(dx, dz), 2, 26);
+  let road = 0;
+  if (x > urbanEdge - 15 && x < C.x) road = 1 - THREE.MathUtils.smoothstep(Math.abs(z - C.roadZ), 10, 24);
+  return Math.max(park, road);
+}
+
+/** 1 sulla riviera (strada, lungomare, spiaggia e mare fino all'orizzonte), 0 lontano. */
+function rivieraMask(x, z) {
+  if (!seaCity) return 0;
+  const urbanEdge = (GRID * CELL) / 2 + RINGS * CELL;
+  const R = RIVIERA;
+  const dx = Math.max(0, Math.max(R.x0 - x, x - R.x1));
+  const band = z > R.roadZ - 22 ? 1 - THREE.MathUtils.smoothstep(dx, 4, 40) : 0;
+  const edgeIn = z > R.roadZ - 22 ? 1 : 1 - THREE.MathUtils.smoothstep(R.roadZ - 22 - z, 0, 20);
+  let road = 0;
+  if (z > urbanEdge - 15 && z < R.roadZ + 4) road = 1 - THREE.MathUtils.smoothstep(Math.abs(x - R.roadX), 10, 24);
+  return Math.max(band * edgeIn, road);
+}
+
+/** Quota della riviera: 0 su strada, lungomare e spiaggia; il fondale scende dolcemente oltre la battigia. */
+function rivieraHeight(z) {
+  if (z <= RIVIERA.shore) return 0;
+  return -Math.min(3.2, (z - RIVIERA.shore) * 0.12);
+}
 
 /** 1 dentro la Cittadella dello Sport e sulla sua strada d'accesso, 0 lontano. */
 function sportsMask(x, z) {
@@ -82,7 +128,10 @@ export function terrainHeight(x, z) {
   const r = Math.max(Math.abs(x), Math.abs(z));
   if (r > PLAY_EDGE - 20) h += THREE.MathUtils.smoothstep(r, PLAY_EDGE - 20, PLAY_EDGE + 500) * (90 + 220 * terrainNoise(x * 0.6 + 300, z * 0.6 - 200));
   // Piazza del Monumento e strada d'accesso in piano
-  if (r < PLAY_EDGE) h *= 1 - Math.max(plazaMask(x, z), sportsMask(x, z));
+  if (r < PLAY_EDGE) h *= 1 - Math.max(plazaMask(x, z), sportsMask(x, z), cemeteryMask(x, z));
+  // Riviera: spiaggia in piano e fondale marino, anche oltre il confine (si vede il mare aperto)
+  const rm = rivieraMask(x, z);
+  if (rm > 0) h = THREE.MathUtils.lerp(h, rivieraHeight(z), rm);
   return h;
 }
 const TILE_W = 16; // metri coperti da una ripetizione della texture di facciata
@@ -95,6 +144,8 @@ export const DISTRICTS = {
   poor: { id: 'poor', name: 'Periferia', style: 'brick', minH: 9, maxH: 22, lots: [2, 3], sidewalk: 0x7f7b73, trees: false },
   suburb: { id: 'suburb', name: 'Quartiere residenziale', style: 'house', minH: 6, maxH: 8, lots: [2, 2], sidewalk: 0xb8b3a8, trees: true },
   villas: { id: 'villas', name: 'Zona villette', style: 'house', minH: 6, maxH: 8, lots: [2, 2], sidewalk: 0xc2bdb2, trees: true },
+  cemetery: { id: 'cemetery', name: 'Cimitero', style: 'none', minH: 0, maxH: 0, lots: [0, 0], sidewalk: 0xb9b6ae, trees: false },
+  riviera: { id: 'riviera', name: 'Riviera · Lungomare', style: 'none', minH: 0, maxH: 0, lots: [0, 0], sidewalk: 0xd9cba8, trees: false },
   sport: { id: 'sport', name: 'Cittadella dello Sport', style: 'none', minH: 0, maxH: 0, lots: [0, 0], sidewalk: 0xb9b6ae, trees: false },
   country: { id: 'country', name: 'Campagna e colline', style: 'none', minH: 0, maxH: 0, lots: [0, 0], sidewalk: 0x8f8b83, trees: false },
   plaza: { id: 'plaza', name: 'Piazza del Monumento', style: 'none', minH: 0, maxH: 0, lots: [0, 0], sidewalk: 0xb9ad97, trees: true },
@@ -129,6 +180,10 @@ export const BUILDING_TYPES = {
   stadium: { name: 'Stadio', sign: null, w: 92, d: 72 },
   dance: { name: 'Scuola di Danza', sign: 'SCUOLA DI DANZA', signColor: '#ff9ad5', signBg: 'rgba(40,12,30,0.95)', w: 14, d: 11 },
   music: { name: 'Laboratorio Musicale', sign: '♫ LAB. MUSICALE', signColor: '#ffd27a', signBg: 'rgba(20,14,8,0.95)', w: 13, d: 10 },
+  pastry: { name: 'Pasticceria', sign: 'PASTICCERIA', signColor: '#ffc2d6', signBg: 'rgba(60,20,34,0.95)', w: 12, d: 9 },
+  florist: { name: 'Fiorista', sign: '✿ FIORI', signColor: '#a6f08a', signBg: 'rgba(14,40,18,0.95)', w: 11, d: 9 },
+  tobacco: { name: 'Tabacchi', sign: 'T TABACCHI', signColor: '#ffffff', signBg: 'rgba(16,30,90,0.97)', w: 10, d: 8 },
+  sansevero: { name: 'Cappella Sansevero', sign: 'CAPPELLA SANSEVERO', signColor: '#f6e7b0', signBg: 'rgba(30,24,14,0.96)', w: 10, d: 16 },
 };
 
 /** Icone/colori per minimappa e mappa grande. */
@@ -143,6 +198,9 @@ export const MAP_ICONS = {
   monument: { color: '#e8d9b0', letter: '★' }, barber: { color: '#ff9ad5', letter: '✂' }, helmets: { color: '#ffd24a', letter: 'K' },
   sports: { color: '#5cc8ff', letter: '◎' }, stadium: { color: '#7dff9a', letter: '⚽' },
   dance: { color: '#ff9ad5', letter: '✦' }, music: { color: '#ffd27a', letter: '♫' },
+  pastry: { color: '#ffc2d6', letter: '◕' }, florist: { color: '#a6f08a', letter: '✿' }, tobacco: { color: '#7fa2ff', letter: 'T' },
+  sansevero: { color: '#f6e7b0', letter: '✝' }, cemetery: { color: '#cfd3d8', letter: '✟' }, mural: { color: '#5cc8ff', letter: '⑩' },
+  riviera: { color: '#ffe08a', letter: '☀' },
   fountain: { color: '#7fd0ff', letter: '≈' }, madonna: { color: '#9fc4ff', letter: 'M' }, crucifix: { color: '#ffe2b0', letter: '✝' },
 };
 
@@ -421,12 +479,15 @@ export class CityWorld {
    * @param {CANNON.World} physics
    * @param {{ city: object, familyId: string, seed: number }} opts
    */
-  constructor(scene, physics, { city, familyId, seed }) {
+  constructor(scene, physics, { city, familyId, seed, surname = '' }) {
+    this.characterSurname = surname;
     this.scene = scene;
     this.physics = physics;
     this.city = city;
     this.familyId = familyId;
     this.rng = seededRandom(seed >>> 0);
+    // Riviera e fondale solo per le città sul mare (il terreno lo sa prima di essere costruito)
+    setTerrainCity(!!(CITY_STYLE[city.id] && CITY_STYLE[city.id].sea));
     this.root = new THREE.Group();
     scene.add(this.root);
     this.collidables = []; // mesh per il raycast della camera
@@ -484,6 +545,17 @@ export class CityWorld {
     this.buildShopFront('dance', 55);
     this.buildShopFront('music', 70);
     this.buildSportsPark();
+    // Pasticceria, fiorista e tabacchino in centro; cimitero a est; riviera e (a Napoli) Cappella Sansevero e murales
+    this.buildShopFront('pastry', 80);
+    this.buildShopFront('florist', 92);
+    this.buildShopFront('tobacco', 104);
+    const tools = { signTexture, makeCanvas, asphaltTextures, seededRandom, terrainHeight };
+    this.cemetery = buildCemetery(this, tools);
+    this.riviera = seaCity ? buildRiviera(this, tools) : null;
+    if (this.city.id === 'napoli') {
+      this.buildShopFront('sansevero', 116);
+      this.mural = buildMaradonaQuarter(this, tools);
+    }
     this.pickDealerSpots();
     this.buildSacredSites();
   }
@@ -1488,7 +1560,7 @@ export class CityWorld {
       const z = (rng() * 2 - 1) * (PLAY_EDGE - 15);
       if (Math.max(Math.abs(x), Math.abs(z)) < URBAN_HALF + 25) continue;
       if (Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.r + 8) continue;
-      if (plazaMask(x, z) > 0.01 || sportsMask(x, z) > 0.01) continue; // niente alberi su piazza, Cittadella dello Sport e strade d'accesso
+      if (plazaMask(x, z) > 0.01 || sportsMask(x, z) > 0.01 || cemeteryMask(x, z) > 0.01 || rivieraMask(x, z) > 0.01) continue; // niente alberi su piazze, cimitero, riviera e strade d'accesso
       spots.push([x, z, rng() < 0.5]);
     }
     const trunkGeo = new THREE.CylinderGeometry(0.22, 0.32, 4, 6);
@@ -2317,6 +2389,8 @@ export class CityWorld {
   getDistrictAt(x, z) {
     if (Math.abs(x - PLAZA.x) < PLAZA.half + 4 && Math.abs(z - PLAZA.z) < PLAZA.half + 4) return DISTRICTS.plaza;
     if (Math.abs(x - SPORTS_PARK.x) < SPORTS_PARK.hx + 4 && Math.abs(z - SPORTS_PARK.z) < SPORTS_PARK.hz + 4) return DISTRICTS.sport;
+    if (Math.abs(x - CEMETERY.x) < CEMETERY.hx + 4 && Math.abs(z - CEMETERY.z) < CEMETERY.hz + 4) return DISTRICTS.cemetery;
+    if (this.riviera && x > RIVIERA.x0 - 10 && x < RIVIERA.x1 + 10 && z > RIVIERA.roadZ - 12) return DISTRICTS.riviera;
     const r = Math.max(Math.abs(x), Math.abs(z));
     if (r > URBAN_HALF + 8) return DISTRICTS.country;
     if (Math.abs(x) > HALF + ROAD / 2 || Math.abs(z) > HALF + ROAD / 2) {
@@ -2358,6 +2432,8 @@ export class CityWorld {
     // Fontane (acqua animata) ed edicole votive (lumini, fascio di luce più forte di notte)
     for (const f of this.fountains || []) f.f.update(t);
     for (const s of this.shrines || []) s.s.update(t, this.night || 0);
+    if (this.riviera) this.riviera.update(t);
+    if (this.cemetery) this.cemetery.update(t, this.night || 0);
     for (let i = 0; i < this.doorRings.length; i++) {
       const r = this.doorRings[i];
       r.material.opacity = 0.32 + Math.sin(t * 2.6 + i) * 0.16;

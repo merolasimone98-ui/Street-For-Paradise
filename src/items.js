@@ -33,6 +33,23 @@ export const ITEMS = {
   tenda: { name: 'Tenda da campeggio', cat: 'varie', price: 190, icon: '⛺', desc: 'Due posti, montaggio rapido.' },
   coperta: { name: 'Coperta', cat: 'varie', price: 30, icon: '🧣', desc: 'Lana pesante.' },
   candela: { name: 'Candela votiva', cat: 'varie', price: 2, icon: '🕯️', desc: 'Da accendere in chiesa.' },
+  // Pasticceria: i dolci rendono felici (happy = Felicità in più)
+  sfogliatella: { name: 'Sfogliatella', cat: 'cibo', price: 3, heal: 6, happy: 5, icon: '🥐', desc: 'Riccia, con ricotta e canditi, ancora calda.' },
+  baba: { name: 'Babà al rum', cat: 'cibo', price: 3, heal: 6, happy: 5, icon: '🧁', desc: 'Soffice e bagnato al punto giusto.' },
+  cannolo: { name: 'Cannolo siciliano', cat: 'cibo', price: 3, heal: 7, happy: 5, icon: '🥖', desc: 'Cialda croccante e crema di ricotta.' },
+  cornetto: { name: 'Cornetto alla crema', cat: 'cibo', price: 2, heal: 5, stamina: 15, happy: 3, icon: '🥐', desc: 'Per una colazione come si deve.' },
+  zeppola: { name: 'Zeppola di San Giuseppe', cat: 'cibo', price: 3, heal: 6, happy: 5, icon: '🍩', desc: 'Crema pasticcera e amarena.' },
+  bigne: { name: 'Bignè al cioccolato', cat: 'cibo', price: 2, heal: 4, happy: 4, icon: '🍮', desc: 'Piccolo, goloso, irresistibile.' },
+  tiramisu: { name: 'Tiramisù', cat: 'cibo', price: 5, heal: 9, happy: 7, icon: '🍰', desc: 'Mascarpone, savoiardi e caffè.' },
+  pastiera: { name: 'Fetta di pastiera', cat: 'cibo', price: 4, heal: 8, happy: 6, icon: '🥧', desc: 'Grano, ricotta e fiori d\'arancio.' },
+  torta_festa: { name: 'Torta della festa', cat: 'cibo', price: 18, heal: 20, happy: 12, icon: '🎂', desc: 'Pan di Spagna, crema e fragole: festeggia!' },
+  // Fiorista: mazzi da regalare o da portare sulla tomba di mamma e papà
+  margherite: { name: 'Mazzo di margherite', cat: 'varie', price: 10, icon: '🌼', desc: 'Semplici e luminose. Puoi portarle al cimitero.', flower: true },
+  crisantemi: { name: 'Mazzo di crisantemi', cat: 'varie', price: 15, icon: '🌸', desc: 'I fiori del ricordo. Puoi portarli al cimitero.', flower: true },
+  gigli: { name: 'Mazzo di gigli bianchi', cat: 'varie', price: 20, icon: '💐', desc: 'Purezza e pace. Puoi portarli al cimitero.', flower: true },
+  mazzo_rose: { name: 'Mazzo di rose rosse', cat: 'varie', price: 25, icon: '🌹', desc: 'Dodici rose: amore che non finisce. Puoi portarle al cimitero.', flower: true },
+  // Tabacchi
+  sigarette: { name: 'Pacchetto di sigarette', cat: 'varie', price: 10, icon: '🚬', desc: 'Nuoce gravemente alla salute. Comprarle costa −2 Aura; fumarne una toglie salute.', smoke: true },
   // Medaglie dei tornei sportivi (ricordi: non si usano né si vendono)
   medaglia_oro: { name: "Medaglia d'oro", cat: 'varie', price: 0, icon: '🥇', desc: '1° posto in un torneo della Cittadella dello Sport.', keepsake: true },
   medaglia_argento: { name: "Medaglia d'argento", cat: 'varie', price: 0, icon: '🥈', desc: '2° posto in un torneo della Cittadella dello Sport.', keepsake: true },
@@ -135,7 +152,12 @@ export const PENALTIES = {
   theftAura: 10, // qualsiasi furto: veicoli (auto, moto, bici), oggetti, cibo e bevande non pagati
   redLightFine: 500, // passaggio con il semaforo rosso
   redLightAura: 3,
-  statuePrayerAura: 1, // preghiera davanti alla Madonna o al crocifisso in città
+  statuePrayerAura: 3, // Ave Maria davanti alla Madonna o Padre Nostro davanti al Crocifisso (città e chiese)
+  statuePrayersPerDay: 2, // per ciascuna delle due statue
+  confessionAura: 3, // Atto di dolore al confessionale, una volta al giorno
+  cigaretteAura: 2, // ogni pacchetto di sigarette comprato
+  graveAura: 5, // fiori e tre «L'eterno riposo» sulla tomba di mamma e papà, una volta a settimana
+  animaChristiAura: 2, // «Anima di Cristo» davanti al Cristo Velato (Napoli), una volta al giorno
   sundayPrayerAura: 10, // Padre Nostro e Ave Maria in chiesa la domenica
   processionAura: 10, // fine della processione del Venerdì Santo in cattedrale
   substanceAura: 1, // appena bevi alcol o assumi una sostanza (oltre agli effetti su vista e guida)
@@ -226,6 +248,9 @@ export const SHOP_STOCK = {
   weapons: ['cacciavite', 'torcia', 'motosega', 'coltello', 'mazza', 'pistola', 'fondina'],
   bar: ['caffe', 'acqua', 'panino', 'barretta'],
   helmets: ['casco_integrale', 'casco_adventure', 'casco_cross', 'casco_modulare', 'casco_jet'],
+  pastry: ['sfogliatella', 'baba', 'cannolo', 'cornetto', 'zeppola', 'bigne', 'tiramisu', 'pastiera', 'torta_festa'],
+  florist: ['margherite', 'crisantemi', 'gigli', 'mazzo_rose'],
+  tobacco: ['sigarette', 'acqua', 'barretta', 'candela'],
 };
 
 export const CATEGORY_LABELS = {

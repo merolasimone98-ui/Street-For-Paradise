@@ -38,8 +38,9 @@ import { PrayerReader } from './prayers.js';
 import { Procession } from './procession.js';
 import { TaxiService } from './taxi.js';
 import { saintForLevel } from './saints.js';
-import { SportsCenter, stadiumFor } from './sports.js';
+import { SportsCenter, stadiumFor, weekKey } from './sports.js';
 import { ArtsStudio } from './arts.js';
+import { InfernoScene } from './inferno.js';
 
 const LOOT_ITEMS = ['torcia', 'coperta', 'kit_pronto_soccorso', 'candela'];
 
@@ -119,7 +120,7 @@ export class Game {
     this.physics.defaultContactMaterial.restitution = 0;
 
     const seed = this.seed = this.hashSeed(`${this.character.name}|${this.character.surname}|${this.character.cityId}|${this.character.birthYear}`);
-    this.world = new CityWorld(this.scene, this.physics, { city: this.city, familyId: this.family.id, seed });
+    this.world = new CityWorld(this.scene, this.physics, { city: this.city, familyId: this.family.id, seed, surname: this.character.surname });
     this.dayCycle = new DayCycle(this.scene, this.world);
     this.dayCycle.setupEnvironment(renderer);
 
@@ -338,7 +339,7 @@ export class Game {
   openUi(kind) {
     this.openUis.add(kind);
     // Gare, premiazioni e lezioni hanno la propria grafica: l'HUD del gioco si nasconde
-    if (kind === 'sport') $('hud').style.visibility = 'hidden';
+    if (kind === 'sport' || kind === 'inferno') $('hud').style.visibility = 'hidden';
     this.el.ctp.classList.add('hidden');
     if (!NON_BLOCKING_UI.has(kind)) {
       this.input.enabled = false;
@@ -355,7 +356,7 @@ export class Game {
    */
   closeUi(kind) {
     this.openUis.delete(kind);
-    if (kind === 'sport') $('hud').style.visibility = '';
+    if ((kind === 'sport' || kind === 'inferno') && !this.openUis.has('sport') && !this.openUis.has('inferno')) $('hud').style.visibility = '';
     if (this.blockingUis() === 0) this.input.enabled = true;
     if (this.openUis.size === 0 && !this.locked && !this.disposed) {
       this.showClickToPlay('Clicca per riprendere', '');
@@ -507,6 +508,9 @@ export class Game {
       this.updateDrunk(dt);
       this.updateHappiness(dt);
       this.updateLevelUps();
+      // Aura a zero: 30 secondi tra le fiamme dell'Inferno, poi il salvataggio (Santo del livello o Gesù)
+      if (this.inferno) this.inferno.update(dt);
+      else if (this.state.aura <= 0.001 && this.canStartInferno()) this.startInferno();
       this.checkHealth();
     }
     if (control && running) {
@@ -1287,7 +1291,7 @@ export class Game {
       if (dEx <= INTERACT_RADIUS) consider(dEx, 'uscire', () => this.exitBuilding());
       for (const it of this.interior.interactables) {
         const d = Math.hypot(feet.x - it.x, feet.z - it.z);
-        if (d <= it.radius) consider(d, it.action === 'pray' ? this.prayLabel(it.label) : it.label, () => this.runInteraction(it));
+        if (d <= it.radius) consider(d, it.action === 'pray' ? this.prayLabel(it.label) : it.action === 'statue' ? this.statueLabel(it.data.kind) : it.action === 'confess' ? this.confessLabel() : it.label, () => this.runInteraction(it));
       }
       // Garage di casa: [F] guida il veicolo, [E] tuning del veicolo vicino
       if (this.garage.inside) {
@@ -1320,7 +1324,19 @@ export class Game {
       // Edicole in città: Madonna illuminata e crocifisso (+1 Aura per ogni preghiera)
       for (const s of this.world.shrines || []) {
         const d = Math.hypot(feet.x - s.px, feet.z - s.pz);
-        if (d < 2.0) consider(d - 0.3, s.kind === 'madonna' ? 'pregare davanti alla Madonna (+1 Aura)' : 'pregare davanti al crocifisso (+1 Aura)', () => this.prayAtShrine(s));
+        if (d < 2.0) consider(d - 0.3, this.statueLabel(s.kind), () => this.prayAtShrine(s));
+      }
+      // Cimitero: tomba di mamma e papà
+      const tomb = this.world.cemetery && this.world.cemetery.tomb;
+      if (tomb) {
+        const d = Math.hypot(feet.x - tomb.px, feet.z - tomb.pz);
+        if (d < 1.8) consider(d - 0.2, this.graveLabel(), () => this.visitParentsGrave());
+      }
+      // Napoli: murales di Maradona
+      const mural = this.world.mural;
+      if (mural) {
+        const d = Math.hypot(feet.x - mural.x, feet.z - mural.z);
+        if (d < 3.2) consider(d, mural.label, () => this.admireMural());
       }
       for (const a of this.world.atms) {
         const d = Math.hypot(feet.x - a.x, feet.z - a.z);
@@ -1398,6 +1414,17 @@ export class Game {
       case 'calendar': this.dialogs.calendar(this.today()); break;
       case 'tuning': this.dialogs.tuningGarage(); break;
       case 'confess': this.confess(); break;
+      case 'animacristi': {
+        const p = this.interior.toWorld(it.data.x, 0, it.data.z);
+        this.prayAnimaChristi(() => this.player.setPosition(p.x, 0.02, p.z, Math.PI));
+        break;
+      }
+      case 'statue': {
+        this.markChurchVisit();
+        const p = this.interior.toWorld(it.data.x, 0, it.data.z);
+        this.prayAtStatue(it.data.kind, () => this.player.setPosition(p.x, 0.02, p.z, it.data.facing));
+        break;
+      }
       case 'pew': this.sitInPew(it.data.pew); break;
       case 'barber': this.dialogs.barber(it.data.seat); break;
       case 'togarage': this.passInnerDoor('homegarage'); break;
@@ -1524,23 +1551,50 @@ export class Game {
     return base;
   }
 
-  /** Preghiera davanti alla Madonna o al crocifisso in città: in ginocchio 5 secondi, +1 Aura ogni volta. */
+  /** Edicola in città (Madonna o crocifisso): in ginocchio davanti alla statua. */
   prayAtShrine(s) {
-    if (this.action) return;
+    this.prayAtStatue(s.kind, () => this.player.setPosition(s.px, s.y + 0.02, s.pz, s.facing));
+  }
+
+  /** Preghiere del giorno davanti alla Madonna (kind 'madonna') o al crocifisso ('crucifix'): { n, max }. */
+  statueCount(kind) {
+    const key = kind === 'madonna' ? 'madonnaPrayers' : 'crossPrayers';
+    const c = this.state.daily[key];
+    return { key, n: c && c.day === this.day ? c.n : 0, max: PENALTIES.statuePrayersPerDay };
+  }
+
+  statueLabel(kind) {
+    const { n, max } = this.statueCount(kind);
+    const base = kind === 'madonna' ? 'pregare davanti alla Madonna (Ave Maria' : 'pregare davanti al Crocifisso (Padre Nostro';
+    return n < max ? `${base}, +${PENALTIES.statuePrayerAura} Aura · ${n}/${max} oggi)` : `${base} · oggi ${max}/${max})`;
+  }
+
+  /**
+   * Davanti alla Madonna si recita l'Ave Maria, davanti al Crocifisso il Padre Nostro (testo a schermo e voce):
+   * arrivando all'Amen +3 Aura, al massimo 2 volte al giorno per ciascuna statua.
+   */
+  async prayAtStatue(kind, place) {
+    if (this.action || this.prayers.active || this.inferno) return;
     const st = this.state;
-    this.player.setPosition(s.px, s.y + 0.02, s.pz, s.facing);
+    const { key, n, max } = this.statueCount(kind);
+    const madonna = kind === 'madonna';
+    if (place) place();
     this.player.workState = 'pray';
-    audio.choir(4);
-    this.action = {
-      t: 0, dur: 5, text: s.kind === 'madonna' ? 'Preghi davanti alla Madonna…' : 'Preghi davanti al crocifisso…',
-      onDone: () => {
-        this.player.workState = null;
-        st.stats.prayers++;
-        st.changeAura(PENALTIES.statuePrayerAura, s.kind === 'madonna' ? 'Hai pregato davanti alla Madonna' : 'Hai pregato davanti al crocifisso', true);
-        audio.candle();
-        this.toast(s.kind === 'madonna' ? 'Ave Maria, piena di grazia… (+1 Aura)' : 'Signore, abbi pietà di noi. (+1 Aura)', 2600);
-      },
-    };
+    const ok = await this.prayers.recite([madonna ? 'aveMaria' : 'padreNostro'], { heading: madonna ? 'Davanti alla Madonna' : 'Davanti al Crocifisso' });
+    if (this.disposed) return;
+    this.player.workState = null;
+    if (!ok) { this.toast('Preghiera interrotta: per ricevere l\'Aura arriva fino all\'Amen.', 2600); return; }
+    st.stats.prayers++;
+    audio.candle();
+    if (n >= max) {
+      st.changeHappiness(1, 'Preghiera');
+      this.toast(madonna ? 'Amen. Oggi hai già ricevuto l\'Aura dalla Madonna: torna domani.' : 'Amen. Oggi hai già ricevuto l\'Aura dal Crocifisso: torna domani.', 3200);
+      return;
+    }
+    st.daily[key] = { day: this.day, n: n + 1 };
+    st.changeAura(PENALTIES.statuePrayerAura, madonna ? 'Hai recitato l\'Ave Maria davanti alla Madonna' : 'Hai recitato il Padre Nostro davanti al Crocifisso', true);
+    st.changeHappiness(2, 'Preghiera');
+    this.toast(`Amen. (+${PENALTIES.statuePrayerAura} Aura · ${n + 1}/${max} oggi)`, 3000);
   }
 
   /** Candela votiva dall'inventario: la posi e la accendi nella zona delle candele (+1 Aura, max 5 al giorno). */
@@ -1589,21 +1643,190 @@ export class Game {
     audio.voice(false, 14);
   }
 
-  confess() {
+  confessLabel() {
+    return this.state.daily.confession === this.day ? 'confessarti (oggi l\'hai già fatto)' : `confessarti (Atto di dolore, +${PENALTIES.confessionAura} Aura)`;
+  }
+
+  /** Confessione: davanti al confessionale si recita l'Atto di dolore (testo e voce maschile), +3 Aura una volta al giorno. */
+  async confess() {
+    if (this.action || this.prayers.active || this.inferno) return;
     const st = this.state;
     this.markChurchVisit();
-    if (st.daily.confession === this.day) { this.toast('Ti sei già confessato oggi.', 2200); return; }
+    if (st.daily.confession === this.day) { this.toast('Ti sei già confessato oggi: torna domani.', 2400); return; }
+    this.player.workState = 'pray';
+    audio.voice(false, 6);
+    const ok = await this.prayers.recite(['attoDiDolore'], { heading: 'Confessione · davanti al confessionale' });
+    if (this.disposed) return;
+    this.player.workState = null;
+    if (!ok) { this.toast('Confessione interrotta: recita l\'Atto di dolore fino in fondo per ricevere l\'assoluzione.', 3000); return; }
+    st.daily.confession = this.day;
+    st.stats.confessions = (st.stats.confessions || 0) + 1;
+    st.changeAura(PENALTIES.confessionAura, 'Ti sei confessato recitando l\'Atto di dolore', true);
+    st.changeHappiness(3, 'Confessione');
+    audio.confirm();
+    const penance = st.stats.badDeeds > st.stats.goodDeeds ? 'Penitenza: dieci Ave Maria e una buona azione al giorno.' : 'Penitenza: un Padre Nostro per i tuoi genitori.';
+    this.dialogs.message('Confessione', `Don Michele: «Io ti assolvo dai tuoi peccati, nel nome del Padre, del Figlio e dello Spirito Santo. Va' in pace.» ${penance} (+${PENALTIES.confessionAura} Aura)`);
+  }
+
+  /* ---------- Cimitero: fiori e tre «L'eterno riposo» sulla tomba dei genitori ---------- */
+  graveLabel() {
+    const st = this.state;
+    const done = st.cemetery.week === weekKey(this.day, this.today());
+    const flower = Object.keys(ITEMS).find((id) => ITEMS[id].flower && st.has(id));
+    if (done) return 'fermarti in silenzio davanti alla tomba di mamma e papà (questa settimana hai già pregato)';
+    return flower ? `posare i fiori e recitare tre «L'eterno riposo» per mamma e papà (+${PENALTIES.graveAura} Aura)` : 'pregare sulla tomba di mamma e papà (porta dei fiori dal fiorista)';
+  }
+
+  async visitParentsGrave() {
+    if (this.action || this.prayers.active || this.inferno) return;
+    const st = this.state;
+    const tomb = this.world.cemetery.tomb;
+    const wk = weekKey(this.day, this.today());
+    const flower = Object.keys(ITEMS).find((id) => ITEMS[id].flower && st.has(id));
+    this.player.setPosition(tomb.px, 0.05, tomb.pz, tomb.facing);
+    if (st.cemetery.week === wk) {
+      this.player.workState = 'pray';
+      this.action = {
+        t: 0, dur: 4, text: 'Resti in silenzio davanti alla tomba di mamma e papà…',
+        onDone: () => { this.player.workState = null; st.changeHappiness(1, 'Ricordo dei genitori'); this.toast('Questa settimana hai già pregato per loro: torna la prossima settimana con dei fiori.', 3200); },
+      };
+      return;
+    }
+    if (!flower) {
+      this.toast('Porta dei fiori per mamma e papà: li trovi dal Fiorista (✿ sulla mappa).', 3200);
+      return;
+    }
+    // Posa i fiori nei vasi, poi tre «L'eterno riposo» in ginocchio
+    st.removeItem(flower, 1);
+    st.cemetery.flowers = flower;
+    this.world.cemetery.setFlowers(flower);
+    audio.candle();
+    this.player.workState = 'pray';
+    const ok = await this.prayers.recite(['eternoRiposo', 'eternoRiposo', 'eternoRiposo'], { heading: 'Sulla tomba di mamma e papà' });
+    if (this.disposed) return;
+    this.player.workState = null;
+    if (!ok) { this.toast('Hai posato i fiori. Recita le tre preghiere fino all\'Amen per ricevere l\'Aura.', 3200); return; }
+    st.cemetery.week = wk;
+    st.stats.prayers++;
+    st.changeAura(PENALTIES.graveAura, 'Hai pregato con i fiori sulla tomba di mamma e papà', true);
+    st.changeHappiness(6, 'Hai portato i fiori ai tuoi genitori');
+    audio.churchBells(1);
+    this.toast(`Amen. Senti mamma e papà vicini, nel tuo cuore. (+${PENALTIES.graveAura} Aura)`, 3800);
+    this.autosaver.saveNow();
+  }
+
+  /* ---------- Napoli: murales di Maradona e Cristo Velato ---------- */
+  admireMural() {
+    const st = this.state;
+    if (st.daily.mural === this.day) { this.toast('«D10S» — il murales che tutta Napoli ama.', 2400); return; }
+    st.daily.mural = this.day;
+    st.changeHappiness(3, 'Hai ammirato il murales di Maradona');
+    audio.cheer();
+    this.toast('Il murales di Maradona: tifosi, festoni azzurri e lumini. Napoli non dimentica il suo 10. (+Felicità)', 3800);
+  }
+
+  /** «Anima di Cristo» davanti al Cristo Velato: testo completo e voce maschile, +2 Aura una volta al giorno. */
+  async prayAnimaChristi(place) {
+    if (this.action || this.prayers.active || this.inferno) return;
+    const st = this.state;
+    if (place) place();
+    this.player.workState = 'pray';
+    const ok = await this.prayers.recite(['animaDiCristo'], { heading: 'Cappella Sansevero · davanti al Cristo Velato' });
+    if (this.disposed) return;
+    this.player.workState = null;
+    if (!ok) { this.toast('Preghiera interrotta: per ricevere l\'Aura arriva fino all\'Amen.', 2600); return; }
+    st.stats.prayers++;
+    if (st.daily.animaChristi === this.day) { st.changeHappiness(1, 'Preghiera'); this.toast('Amen. Oggi hai già ricevuto l\'Aura qui: torna domani.', 2800); return; }
+    st.daily.animaChristi = this.day;
+    st.changeAura(PENALTIES.animaChristiAura, 'Hai recitato l\'Anima di Cristo davanti al Cristo Velato', true);
+    st.changeHappiness(3, 'Preghiera davanti al Cristo Velato');
+    audio.choir(3);
+    this.toast(`Amen. Il velo di marmo sembra respirare. (+${PENALTIES.animaChristiAura} Aura)`, 3200);
+  }
+
+  /** Fuma una sigaretta: −1 salute, un po' di fumo e un attimo di pausa (l'Aura si perde al momento dell'acquisto). */
+  smokeCigarette(id) {
+    const st = this.state;
+    if (this.action || this.driving) return this.driving ? 'Non fumare mentre guidi.' : '';
+    st.removeItem(id, 1);
+    st.stats.smoked = (st.stats.smoked || 0) + 1;
+    this.player.workState = 'smoke';
+    this.puffSmoke(5);
     this.action = {
-      t: 0, dur: 5, text: 'Ti confessi davanti al sacerdote…',
+      t: 0, dur: 5, text: 'Fumi una sigaretta…',
       onDone: () => {
-        st.daily.confession = this.day;
-        st.changeAura(3, 'Ti sei confessato con sincerità');
-        audio.confirm();
-        const penance = st.stats.badDeeds > st.stats.goodDeeds ? 'Penitenza: dieci Ave Maria e una buona azione al giorno.' : 'Penitenza: un Padre Nostro per i tuoi genitori.';
-        this.dialogs.message('Confessione', `Don Michele: «Ego te absolvo a peccatis tuis. Va' in pace.» ${penance} (+3 Aura)`);
+        this.player.workState = null;
+        st.damage(2);
+        st.restoreStamina(-15);
+        st.changeHappiness(1, 'Pausa sigaretta');
       },
     };
-    audio.voice(false, 8);
+    return 'Accendi una sigaretta. Il fumo fa male: −2 salute, meno fiato per correre.';
+  }
+
+  /** Sbuffi di fumo grigio che salgono dalla testa (sprite temporanee, nessuna luce). */
+  puffSmoke(seconds) {
+    const tex = this._smokeTex || (this._smokeTex = (() => {
+      const c = document.createElement('canvas');
+      c.width = c.height = 64;
+      const g = c.getContext('2d');
+      const gr = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+      gr.addColorStop(0, 'rgba(220,220,220,0.8)'); gr.addColorStop(1, 'rgba(200,200,200,0)');
+      g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+      return new THREE.CanvasTexture(c);
+    })());
+    const group = new THREE.Group();
+    this.scene.add(group);
+    const puffs = [];
+    for (let i = 0; i < 14; i++) {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0 }));
+      group.add(s);
+      puffs.push({ s, delay: (i / 14) * seconds, life: 2.2 });
+    }
+    const start = performance.now();
+    const tick = () => {
+      if (this.disposed) return;
+      const t = (performance.now() - start) / 1000;
+      const head = this.player.mesh.userData.head.getWorldPosition(new THREE.Vector3());
+      let alive = false;
+      for (const p of puffs) {
+        const a = t - p.delay;
+        if (a < 0) { alive = true; continue; }
+        if (a > p.life) { p.s.visible = false; continue; }
+        alive = true;
+        if (!p.origin) p.origin = head.clone().add(new THREE.Vector3(Math.sin(this.player.facing) * 0.15, 0, Math.cos(this.player.facing) * 0.15));
+        const k = a / p.life;
+        p.s.position.copy(p.origin).add(new THREE.Vector3(Math.sin(a * 2) * 0.1, k * 0.9, 0));
+        p.s.scale.setScalar(0.12 + k * 0.5);
+        p.s.material.opacity = 0.55 * (1 - k);
+      }
+      if (alive) requestAnimationFrame(tick);
+      else { this.scene.remove(group); group.traverse((o) => { if (o.material) o.material.dispose(); }); }
+    };
+    requestAnimationFrame(tick);
+  }
+
+  /* ---------- Inferno a 0 Aura ---------- */
+  /** Le fiamme partono solo quando non c'è altro in corso (gare, preghiere, dissolvenze, Paradiso). */
+  canStartInferno() {
+    if (this.transitioning || this.paradise || this.action || this.drinking || this.knockdown) return false;
+    if (this.openUis.has('sport') || this.openUis.has('prayer') || this.prayers.active) return false;
+    if (this.taxi && this.taxi.car && (this.taxi.riding || this.taxi.state === 'boarded')) return false;
+    if (this.hospital && this.hospital.seq != null) return false;
+    return true;
+  }
+
+  async startInferno() {
+    if (this.inferno) return;
+    this.inferno = new InfernoScene(this);
+    try {
+      await this.inferno.run();
+    } catch (e) {
+      console.error('[Inferno] errore', e);
+      if (this.inferno) this.inferno.abort();
+      this.state.aura = Math.max(this.state.aura, 20);
+    }
+    this.inferno = null;
   }
 
   async paradisePreview() {
@@ -1720,7 +1943,7 @@ export class Game {
       st.heal(it.heal || 0);
       if (it.stamina) st.restoreStamina(it.stamina);
       // Il cibo buono mette di buon umore (più è sostanzioso, più fa piacere)
-      st.changeHappiness(Math.max(0.5, Math.min(4, (it.heal || 0) / 6)), `Hai mangiato: ${it.name}`);
+      st.changeHappiness(Math.max(0.5, Math.min(4, (it.heal || 0) / 6)) + (it.happy || 0), it.happy ? `Un dolce: ${it.name}` : `Hai mangiato: ${it.name}`);
       if (['acqua', 'caffe'].includes(id)) audio.drink(); else audio.eat();
       return `Hai consumato: ${it.name} (+${it.heal || 0} salute${it.stamina ? `, +${it.stamina} stamina` : ''}).`;
     }
@@ -1736,6 +1959,7 @@ export class Game {
       audio.drugs();
       return `${it.name}: tutto inizia a girare e a cambiare colore… Non metterti alla guida!`;
     }
+    if (it.smoke) return this.smokeCigarette(id);
     if (it.cat === 'medicinali') {
       if (st.health >= st.maxHealth - 0.5) return 'Sei già in piena salute.';
       st.removeItem(id, 1);
@@ -2694,6 +2918,7 @@ export class Game {
 
   dispose() {
     if (this.disposed) return;
+    if (this.inferno) { this.inferno.abort(); this.inferno = null; }
     this.autosaver.saveNow();
     this.disposed = true;
     this.unbindEvents();

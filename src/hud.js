@@ -67,6 +67,10 @@ export class HUD {
       g.fillStyle = '#b9ad97';
       g.fillRect(tx(plaza.x - plaza.half), tx(plaza.z - plaza.half), plaza.half * 2 * MAP_PPM, plaza.half * 2 * MAP_PPM);
     }
+    for (const z of this.world.mapData.zones || []) {
+      g.fillStyle = z.color;
+      g.fillRect(tx(z.x0), tx(z.z0), (z.x1 - z.x0) * MAP_PPM, (z.z1 - z.z0) * MAP_PPM);
+    }
     const sp = this.world.mapData.sportsPark;
     if (sp) {
       g.fillStyle = '#23262b';

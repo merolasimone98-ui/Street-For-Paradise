@@ -749,7 +749,27 @@ export class HumanAnimator {
       rate = 10;
     }
 
-    if (state === 'cheer') {
+    if (state === 'smoke') {
+      // Sigaretta: la mano va alla bocca a intervalli, poi si abbassa
+      const k = Math.max(0, Math.sin(this.time * 1.4));
+      t.armRx = -0.5 - k * 1.5; t.armRz = 0.2 + k * 0.25; t.foreR = -0.9 - k * 1.2; t.handR = k * 0.3;
+      t.headX = -k * 0.15;
+      rate = 9;
+    } else if (state === 'agony') {
+      // Tra le fiamme: in ginocchio, braccia a proteggere il viso, busto che oscilla
+      const w = Math.sin(this.time * 3.2);
+      t.hipsY = 0.55;
+      t.thighL = t.thighR = -0.1;
+      t.shinL = t.shinR = 1.5;
+      t.footL = t.footR = 0.5;
+      t.spineX = 0.35 + w * 0.08;
+      t.spineZ = Math.sin(this.time * 1.7) * 0.12;
+      t.armLx = t.armRx = -2.2;
+      t.armLz = 0.45; t.armRz = -0.45;
+      t.foreL = t.foreR = -1.7;
+      t.headX = 0.5;
+      rate = 8;
+    } else if (state === 'cheer') {
       // Esultanza: braccia al cielo che sventolano
       const w = Math.sin(this.time * 6);
       t.armLx = t.armRx = -2.75 + w * 0.2;

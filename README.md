@@ -37,6 +37,14 @@ Poi apri `http://localhost:8080`. I moduli ES6 non funzionano aprendo `index.htm
 
 ## Novità
 
+- **Pasticceria, Fiorista e Tabacchi** in centro: i dolci rendono più felici, i fiori si portano al cimitero, le sigarette costano € 10 e −2 Aura a pacchetto.
+- **Cimitero** a est della città: posa i fiori sulla tomba di mamma e papà e recita tre «L'eterno riposo» (+5 Aura, una volta a settimana).
+- **Riviera** nelle città sul mare: lungomare con palme, spiaggia con ombrelloni, pontile e mare fino all'orizzonte.
+- **Napoli**: Cappella Sansevero con il Cristo Velato e la preghiera «Anima di Cristo» a voce, e il quartiere con il murales di Maradona.
+- **Preghiere davanti alle statue**: davanti alla Madonna si recita l'Ave Maria, davanti al Crocifisso il Padre Nostro (+3 Aura, fino a 2 volte al giorno ciascuna), in città e in chiesa.
+- **Confessione**: davanti al confessionale reciti l'Atto di dolore, con testo a schermo e voce (+3 Aura, una volta al giorno).
+- **Inferno a 0 Aura**: 30 secondi tra le fiamme senza poter fare nulla, poi ti salva il Santo o la Santa del tuo livello oppure, al primo livello, Gesù con un brano del Vangelo sempre diverso.
+- **99 Santi e Sante**: uno per livello, con immagine, storia semplice da ascoltare con voce femminile e un messaggio di pace (app «Livelli» del telefono).
 - **Cittadella dello Sport** (a sud della città): **Stadio da calcio** con il nome reale dello stadio della tua città (es. Stadio Diego Armando Maradona a Napoli) e **Centro Polisportivo** con nuoto, tennis, calcetto, basket, pallavolo e scherma.
 - **Tornei** settimanali (uno sport al giorno) e domenicali (tutti gli sport) contro bot Facile/Media/Difficile: premi in denaro e Aura (+5 / +3 / +1) ai primi 3, premiazione sul podio con medaglie. Fuori dai tornei: allenamento libero.
 - **Nuoto** in 10 corsie (premi SPAZIO velocemente), **basket** con gara di tiro, **tennis**, **pallavolo**, **scherma** e **calcio/calcetto** giocabili, con ingresso in campo in stile TV e le maglie delle squadre della città.

@@ -1199,6 +1199,22 @@ class AudioEngine {
     }
   }
 
+  /** Fiamme dell'Inferno: crepitio continuo, rombo cupo e lamenti lontani (interrompibile con stopInstrument). */
+  hellFire(seconds = 30) {
+    if (!this.ready) return;
+    const out = this.instrumentBus();
+    for (let t = 0; t < seconds; t += 0.11) {
+      this.burst({ start: t + Math.random() * 0.1, dur: 0.04 + Math.random() * 0.08, gain: 0.03 + Math.random() * 0.06, type: 'bandpass', freq: 700 + Math.random() * 2600, q: 1.5, dest: out });
+    }
+    for (let t = 0; t < seconds; t += 2) {
+      this.burst({ start: t, dur: 2.6, gain: 0.16, type: 'lowpass', freq: 160, brown: true, attack: 0.6, dest: out });
+      this.note(out, { type: 'sawtooth', freq: 41 + Math.random() * 6, start: t, dur: 2.4, gain: 0.05, attack: 0.5, filter: 180 });
+    }
+    for (let t = 3; t < seconds; t += 4 + Math.random() * 3) {
+      this.note(out, { type: 'triangle', freq: 220 + Math.random() * 60, start: t, dur: 1.6, gain: 0.025, attack: 0.3, vibrato: 40, filter: 900 });
+    }
+  }
+
   /** Valzer per la lezione di danza (3/4, pianoforte e archi). */
   danceMusic(seconds = 15) {
     if (!this.ready) return;

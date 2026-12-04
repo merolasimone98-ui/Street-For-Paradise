@@ -1,5 +1,6 @@
 // Preghiere recitate: testo completo a schermo del Padre Nostro e dell'Ave Maria, letti in italiano
-// con la sintesi vocale del browser (Web Speech API): voce maschile per il Padre Nostro, femminile per l'Ave Maria.
+// con la sintesi vocale del browser (Web Speech API): voce maschile per il Padre Nostro e l'Atto di dolore,
+// femminile per l'Ave Maria. recite() accetta anche testi liberi { title, voice, lines } (Gesù, Santi, agiografie).
 // Se la sintesi vocale non c'è (o non ha voci italiane) il testo scorre riga per riga a tempo: nessun errore.
 import { audio } from './audio.js';
 
@@ -19,6 +20,51 @@ export const PRAYERS = {
       'e non abbandonarci alla tentazione,',
       'ma liberaci dal male.',
       'Amen.',
+    ],
+  },
+  // Sulla tomba di mamma e papà (recitato tre volte)
+  eternoRiposo: {
+    title: 'L\'eterno riposo',
+    voice: 'f',
+    lines: [
+      'L\'eterno riposo dona loro, o Signore,',
+      'e splenda ad essi la luce perpetua.',
+      'Riposino in pace.',
+      'Amen.',
+    ],
+  },
+  // Davanti al Cristo Velato nella Cappella Sansevero (voce maschile)
+  animaDiCristo: {
+    title: 'Anima di Cristo',
+    voice: 'm',
+    lines: [
+      'Anima di Cristo, santificami.',
+      'Corpo di Cristo, salvami.',
+      'Sangue di Cristo, inebriami.',
+      'Acqua del costato di Cristo, lavami.',
+      'Passione di Cristo, confortami.',
+      'O buon Gesù, esaudiscimi.',
+      'Dentro le tue piaghe nascondimi.',
+      'Non permettere che io mi separi da te.',
+      'Dal nemico maligno difendimi.',
+      'Nell\'ora della mia morte chiamami.',
+      'E comandami di venire a te,',
+      'affinché con i tuoi Santi io ti lodi nei secoli dei secoli.',
+      'Amen.',
+    ],
+  },
+  // Confessione: recitato davanti al confessionale (voce maschile)
+  attoDiDolore: {
+    title: 'Atto di dolore',
+    voice: 'm',
+    lines: [
+      'Mio Dio, mi pento e mi dolgo con tutto il cuore dei miei peccati,',
+      'perché peccando ho meritato i tuoi castighi',
+      'e molto più perché ho offeso te,',
+      'infinitamente buono e degno di essere amato sopra ogni cosa.',
+      'Propongo con il tuo santo aiuto di non offenderti mai più',
+      'e di fuggire le occasioni prossime di peccato.',
+      'Signore, misericordia, perdonami.',
     ],
   },
   aveMaria: {
@@ -86,7 +132,8 @@ export class PrayerReader {
     let completed = true;
     for (const key of keys) {
       if (state.cancelled) { completed = false; break; }
-      const ok = await this.readOne(PRAYERS[key], hasVoice, state);
+      // Chiave di PRAYERS oppure testo libero { title, voice, lines } (messaggi di Gesù, dei Santi, agiografie)
+      const ok = await this.readOne(typeof key === 'string' ? PRAYERS[key] : key, hasVoice, state);
       if (!ok) { completed = false; break; }
       if (!state.cancelled) await new Promise((r) => setTimeout(r, 700));
     }
@@ -139,7 +186,7 @@ export class PrayerReader {
     // Volume della voce: generale × effetti, con un minimo udibile
     const vol = Math.max(0.15, Math.min(1, (settings.masterVolume ?? 0.8) * Math.max(0.5, settings.sfxVolume ?? 0.8) * 1.25));
     hint.textContent = voice ? (prayer.voice === 'f' ? 'Voce femminile' : 'Voce maschile') : 'Lettura silenziosa (sintesi vocale non disponibile)';
-    audio.choir(prayer.lines.length * 1.2);
+    if (!prayer.quiet) audio.choir(prayer.lines.length * 1.2);
     return new Promise((resolve) => {
       let i = 0;
       const next = () => {

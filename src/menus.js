@@ -140,6 +140,10 @@ export class EscMenu {
       g.fillStyle = '#b9ad97';
       g.fillRect(tx(p.x - p.half), tx(p.z - p.half), p.half * 2 * k, p.half * 2 * k);
     }
+    for (const z of md.zones || []) {
+      g.fillStyle = z.color;
+      g.fillRect(tx(z.x0), tx(z.z0), (z.x1 - z.x0) * k, (z.z1 - z.z0) * k);
+    }
     if (md.sportsPark) {
       const sp = md.sportsPark;
       g.fillStyle = '#1c1f24';
@@ -261,7 +265,7 @@ const PHONE_APPS = [
 ];
 const PHONE_TITLES = {
   contacts: 'Telefono', garage: 'Garage', wallet: 'Wallet', taxi: 'Radio Taxi', aura: 'Aura', levels: 'Livelli Aura',
-  mood: 'Umore', memories: 'Ricordi', notes: 'Note', call: 'Chiamata in corso', saint: 'Santo del livello',
+  mood: 'Umore', memories: 'Ricordi', notes: 'Note', call: 'Chiamata in corso', saint: 'Santi e Sante',
 };
 
 export class TabMenu {
@@ -398,6 +402,7 @@ export class TabMenu {
     if (it.cat === 'cibo') actions = `<button class="btn-solid small" data-tb="use" data-id="${it.id}">Mangia / Bevi</button>`;
     else if (it.cat === 'medicinali') actions = `<button class="btn-solid small" data-tb="use" data-id="${it.id}">Usa</button>`;
     else if (it.cat === 'illegali') actions = `<button class="btn-solid small danger" data-tb="use" data-id="${it.id}">Assumi</button>`;
+    else if (ITEMS[it.id] && ITEMS[it.id].smoke) actions = `<button class="btn-solid small danger" data-tb="use" data-id="${it.id}">Fuma</button>`;
     else if (ITEMS[it.id] && ITEMS[it.id].helmet) actions = `<button class="btn-solid small" data-tb="helmet" data-id="${it.id}">${st.helmet === it.id ? 'Non usarlo più' : 'Usa in moto'}</button>`;
     else if (ITEMS[it.id] && ITEMS[it.id].hold) actions = `<button class="btn-solid small" data-tb="equip" data-id="${it.id}">${st.equipped === it.id ? 'Riponi' : 'Impugna'}</button>`;
     else if (it.cat === 'vestiti') actions = `<button class="btn-solid small" data-tb="wear" data-id="${it.id}" ${it.worn ? 'disabled' : ''}>${it.worn ? 'Indossato' : 'Indossa'}</button>`;
@@ -501,6 +506,8 @@ export class TabMenu {
           <b class="saint-name">${esc(s.name)}</b>
           <small class="saint-feast">Festa: ${esc(s.feast)} · ${esc(s.patron)}</small>
           <p class="saint-bio">${esc(s.bio)}</p>
+          <p class="saint-peace">«${esc(s.peace)}»</p>
+          <div class="saint-listen"><button class="ph-btn" data-tb="saintread" data-l="${l}">🔊 Ascolta la sua storia</button></div>
           <div class="saint-nav"><button data-tb="saint" data-l="${Math.max(1, l - 1)}" ${l <= 1 ? 'disabled' : ''}>‹ Precedente</button><button data-tb="saint" data-l="${Math.min(99, l + 1)}" ${l >= 99 ? 'disabled' : ''}>Successivo ›</button></div>
         </div>`;
     } else if (this.phoneScreen === 'call') {
@@ -599,6 +606,14 @@ export class TabMenu {
         this.saintLevel = Number(d.l);
         if (this.phoneScreen === 'saint') this.renderPhone(); else this.phoneGo('saint');
         break;
+      case 'saintread': {
+        // Agiografia letta con voce femminile (testo a schermo riga per riga anche senza sintesi vocale)
+        const s = saintForLevel(Number(d.l));
+        if (!s || g.prayers.active) break;
+        const lines = s.bio.split(/(?<=[.!?])\s+/).filter(Boolean);
+        g.prayers.recite([{ title: s.name, voice: 'f', quiet: true, lines: [...lines, `«${s.peace}»`] }], { heading: `Livello ${d.l} · ${s.feast}` });
+        break;
+      }
       case 'claim':
         this.levelMsg = g.claimReward(Number(d.l));
         if (this.isOpen) { this.render(); this.renderPhone(); }

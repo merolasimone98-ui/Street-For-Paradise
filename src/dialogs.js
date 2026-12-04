@@ -93,13 +93,16 @@ export class Dialogs {
   /* ---------- Negozi generici ---------- */
   shop(shopId) {
     if (shopId === 'clothing') return this.clothingShop();
-    const titles = { market: 'Minimarket', pharmacy: 'Farmacia', weapons: 'Armeria', bar: 'Locale "Paradise"', helmets: 'Caschi & Moto Store' };
+    const titles = { market: 'Minimarket', pharmacy: 'Farmacia', weapons: 'Armeria', bar: 'Locale "Paradise"', helmets: 'Caschi & Moto Store', pastry: 'Pasticceria', florist: 'Fiorista', tobacco: 'Tabacchi' };
     const subs = {
       helmets: 'Caschi omologati per moto e scooter. Dall\'inventario [TAB] scegli "Usa in moto": lo indossi ogni volta che sali in sella e dimezza i danni nelle cadute.',
       market: 'Alimentari, bevande e articoli vari.',
       pharmacy: 'I medicinali ripristinano la salute in 3 secondi quando li usi dall\'inventario [TAB].',
       weapons: 'Il <b>cacciavite speciale</b> si trova nell\'armadietto attrezzi: serve per forzare i veicoli non tuoi.',
       bar: 'Qualcosa da bere o da mangiare al volo.',
+      pastry: 'Dolci freschi ogni mattina: mangiarli dall\'inventario [TAB] mette di buon umore (+Felicità).',
+      florist: 'Mazzi per ogni occasione. Portali al cimitero sulla tomba di mamma e papà e recita tre «L\'eterno riposo» (+5 Aura, una volta a settimana).',
+      tobacco: 'Pacchetto di sigarette € 10: ogni pacchetto comprato costa −2 Aura. Il fumo fa male a te e a chi ti sta vicino.',
     };
     const render = () => {
       const list = SHOP_STOCK[shopId].map((id) => {
@@ -126,6 +129,12 @@ export class Dialogs {
             this.game.state.addItem(d.id, 1);
             audio.cash();
             this.game.toast(`Acquistato: ${it.name}`);
+            // Sigarette: un vizio che pesa sull'anima
+            if (it.smoke) {
+              this.game.state.changeAura(-PENALTIES.cigaretteAura, 'Hai comprato le sigarette');
+              this.game.state.stats.cigarettes = (this.game.state.stats.cigarettes || 0) + 1;
+              this.game.toast(`Acquistato: ${it.name} (−${PENALTIES.cigaretteAura} Aura)`, 2800);
+            }
             // Il primo casco comprato viene subito impostato per la moto
             if (it.helmet && !this.game.state.helmet) {
               this.game.state.helmet = d.id;

@@ -75,6 +75,10 @@ export class PlayerState {
     const sp = s.sports || {};
     this.sports = { medals: { gold: 0, silver: 0, bronze: 0, ...(sp.medals || {}) }, played: { ...(sp.played || {}) }, races: sp.races || 0 };
     this.arts = { ...(s.arts || {}) };
+    // Inferno a 0 Aura: salvataggi ricevuti e indice del prossimo brano del Vangelo detto da Gesù
+    this.inferno = { jesus: 0, rescues: 0, ...(s.inferno || {}) };
+    // Cimitero: settimana dell'ultima preghiera con i fiori sulla tomba dei genitori e fiori posati
+    this.cemetery = { week: -999, flowers: null, ...(s.cemetery || {}) };
     // Il telefono è un oggetto dell'inventario: si apre solo cliccandolo nel menu TAB
     if (!this.has('telefono')) this.inventory.unshift({ id: 'telefono', qty: 1 });
   }
@@ -116,7 +120,7 @@ export class PlayerState {
       jobs: this.jobs, happiness: Math.round(this.happiness * 10) / 10, happyLog: this.happyLog,
       hospitalBill: this.hospitalBill, high: Math.round(this.high), helmet: this.helmet, highDrug: this.highDrug,
       churchOfferings: this.churchOfferings, impound: this.impound,
-      sports: { ...this.sports, played: pruneKeys(this.sports.played) }, arts: this.arts,
+      sports: { ...this.sports, played: pruneKeys(this.sports.played) }, arts: this.arts, inferno: this.inferno, cemetery: this.cemetery,
     };
   }
 

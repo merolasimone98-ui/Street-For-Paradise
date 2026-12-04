@@ -11,6 +11,8 @@ import { seededRandom } from './birthdata.js';
 import { tr } from './i18n.js';
 import { buildSportsHall, buildStadium } from './sportscenes.js';
 import { buildDanceSchool, buildMusicLab } from './arts.js';
+import { buildPastry, buildFlorist, buildTobacco } from './townshops.js';
+import { buildSansevero } from './naples.js';
 
 export const INTERIOR_ORIGIN = new THREE.Vector3(4000, 0, 4000);
 /** Garage di casa: 4 box affiancati, muso verso la serranda (+Z). */
@@ -589,6 +591,10 @@ const BUILDERS = {
   stadium: (I, ctx) => buildStadium(I, ctx),
   dance: (I) => buildDanceSchool(I),
   music: (I) => buildMusicLab(I),
+  pastry: (I) => buildPastry(I),
+  florist: (I) => buildFlorist(I),
+  tobacco: (I) => buildTobacco(I),
+  sansevero: (I) => buildSansevero(I),
   /* ---------------- CASA / APPARTAMENTO ---------------- */
   home(I, ctx) {
     const tier = ctx.familyId;
@@ -1370,6 +1376,9 @@ const BUILDERS = {
     I.interact(0, -d / 2 + 6.4, 'contemplare la luce (Paradiso)', 'paradise', {}, 1.3);
     I.interact(cxv, -d / 2 + 5.3, 'accendere una candela votiva', 'candle', {}, 1.5);
     I.interact(cfx + 1.6, cfz, 'confessarti', 'confess', {}, 1.5);
+    // Preghiera davanti alla Madonna (Ave Maria) e al grande Crocifisso (Padre Nostro): +3 Aura, 2 volte al giorno
+    I.interact(mx - 0.4, mz + 1.5, 'pregare davanti alla Madonna', 'statue', { kind: 'madonna', x: mx - 0.4, z: mz + 1.25, facing: Math.PI - 0.3 }, 1.1);
+    I.interact(-1.5, -d / 2 + 4.4, 'pregare davanti al Crocifisso', 'statue', { kind: 'crucifix', x: -1.1, z: -d / 2 + 4.2, facing: Math.PI }, 1.0);
     I.interact(w / 2 - 1.1, d / 2 - 2.2, 'guardare il calendario liturgico', 'calendar', {}, 1.4);
     return { w, d, h };
   },

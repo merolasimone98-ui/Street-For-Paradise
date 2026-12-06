@@ -5,11 +5,15 @@ import { Menu } from './menu.js';
 import { Intro } from './intro.js';
 import { Game } from './game.js';
 import { tweens } from './tween.js';
-import { $, fadeTo, setFade } from './ui.js';
+import { $, fadeTo, setFade, toast } from './ui.js';
 import { audio } from './audio.js';
 import { loadSettings, pixelRatioFor } from './settings.js';
 import { models } from './models.js';
 import { initI18n } from './i18n.js';
+import { SaveSystem } from './save.js';
+import { getCity } from './birthdata.js';
+import { multiplayer } from './multiplayer.js';
+import { mpPanel } from './mpui.js';
 
 window.__SFP_BOOTED = true;
 // Lingua (IT/EN): traduzione automatica di tutta l'interfaccia, prima di mostrare qualsiasi schermata
@@ -57,7 +61,17 @@ if (location.hash === '#debug') { window.sfp = app; window.renderer = renderer; 
 const menu = new Menu({
   onNewGame: (sex) => startNewGame(sex),
   onContinue: (save) => continueGame(save),
+  onMultiplayer: () => openMultiplayerFromMenu(),
 });
+
+/** Pannello «Multiplayer · Stanza amici» dal menu principale (per entrare serve un personaggio salvato). */
+function openMultiplayerFromMenu() {
+  const save = SaveSystem.load();
+  mpPanel.open({
+    character: save ? save.character : null,
+    canJoin: () => (SaveSystem.has() ? null : 'Per entrare in una stanza serve un personaggio salvato: inizia una nuova vita con NEW GAME.'),
+  });
+}
 
 function startNewGame(sex) {
   app.intro = new Intro({
@@ -75,17 +89,22 @@ async function continueGame(save) {
   enterGame({ character: null, save });
 }
 
-/** Da chiamare con lo schermo già coperto dal fade. */
-async function enterGame({ character, save }) {
+/**
+ * Da chiamare con lo schermo già coperto dal fade.
+ * mp: ospite di una stanza multiplayer ({ world, spawn, clock } dell'host): la città costruita è quella dell'host.
+ */
+async function enterGame({ character, save, mp = null }) {
   if (app.intro) {
     app.intro.dispose();
     app.intro = null;
   }
   try {
-    app.game = new Game({ renderer, character, save, onExitToMenu: () => backToMenu(), onTravel: (s) => travel(s) });
+    app.game = new Game({ renderer, character, save, mp, onExitToMenu: () => backToMenu(), onTravel: (s) => travel(s) });
   } catch (e) {
     console.error(e);
     app.game = null;
+    // Città dell'host non costruibile: si esce dalla stanza (niente tentativi a ripetizione)
+    if (mp) multiplayer.leave('left');
     space.setMenuMode();
     app.state = 'menu';
     menu.show();
@@ -94,7 +113,96 @@ async function enterGame({ character, save }) {
   }
   app.game.resize(window.innerWidth, window.innerHeight);
   app.state = 'game';
+  // Stanza multiplayer: l'host pubblica la sua città; un ospite fuori dalla città dell'host ci viene portato
+  multiplayer.attachGame(app.game);
   await fadeTo(0, 1.3);
+}
+
+/* ---------- Multiplayer: ingresso nella città dell'host e ritorno nella propria ---------- */
+// I cambi di città sono in fila: uno alla volta, mai due partite costruite insieme
+let mpQueue = Promise.resolve();
+function queueMp(fn) {
+  mpQueue = mpQueue.then(fn).catch((e) => console.error('[Multiplayer]', e));
+  return mpQueue;
+}
+
+const mpFrom = (world) => ({ world, spawn: multiplayer.spawn, clock: multiplayer.clockHour });
+
+multiplayer.on('world', (world) => queueMp(() => joinHostWorld(world)));
+multiplayer.on('left', (ev) => { if (ev && ev.role === 'guest') queueMp(() => leaveHostWorld(ev.reason)); });
+
+async function joinHostWorld(world) {
+  if (!world || multiplayer.role !== 'guest' || !multiplayer.inRoom) return;
+  if (multiplayer.world && multiplayer.world.key !== world.key) return; // nel frattempo l'host ha cambiato città
+  if (getCity(world.city).id !== world.city) {
+    multiplayer.leave('left');
+    toast('La città dell\'host non è disponibile in questa versione del gioco.', 3600);
+    return;
+  }
+  if (app.state === 'menu') {
+    // Entrato dal menu principale: si parte subito con il proprio personaggio salvato
+    if (!multiplayer.joinFromMenu) return;
+    multiplayer.joinFromMenu = false;
+    const save = SaveSystem.load();
+    if (!save) {
+      multiplayer.leave('left');
+      toast('Per entrare in una stanza serve un personaggio salvato: inizia una nuova vita con NEW GAME.', 3600);
+      return;
+    }
+    mpPanel.close(true);
+    app.state = 'transition';
+    await menu.hide();
+    await fadeTo(1, 0.5, '#000');
+    if (multiplayer.role !== 'guest' || !multiplayer.world) { await returnToMenu(); return; }
+    await enterGame({ character: null, save, mp: mpFrom(multiplayer.world) });
+    return;
+  }
+  if (app.state !== 'game' || !app.game) return;
+  if (app.game.guest && app.game.worldKey === world.key) return;
+  // In partita: si salva (la tua posizione resta nella tua città) e si ricostruisce la città dell'host
+  const save = app.game.getSaveData();
+  if (!save) return;
+  app.state = 'transition';
+  await fadeTo(1, 0.35, '#000');
+  audio.stopAllLoops();
+  if (app.game) {
+    app.game.dispose();
+    app.game = null;
+  }
+  if (multiplayer.role !== 'guest' || !multiplayer.world) {
+    await enterGame({ character: null, save });
+    return;
+  }
+  await enterGame({ character: null, save, mp: mpFrom(multiplayer.world) });
+}
+
+/** Uscito dalla stanza da ospite: si torna nella propria città, nel punto in cui eri prima di entrare. */
+async function leaveHostWorld(reason) {
+  if (app.state !== 'game' || !app.game || !app.game.guest) return;
+  const save = app.game.getSaveData();
+  if (!save) return;
+  app.state = 'transition';
+  await fadeTo(1, 0.35, '#000');
+  audio.stopAllLoops();
+  if (app.game) {
+    app.game.dispose();
+    app.game = null;
+  }
+  await enterGame({ character: null, save });
+  const texts = {
+    hostclosed: 'L\'host ha chiuso la stanza: sei tornato nella tua città.',
+    hostlost: 'Connessione con l\'host persa: sei tornato nella tua città.',
+    lost: 'Connessione al server multiplayer persa: sei tornato nella tua città.',
+  };
+  setTimeout(() => toast(texts[reason] || 'Hai lasciato la stanza: sei tornato nella tua città.', 4200), 900);
+}
+
+async function returnToMenu() {
+  space.setMenuMode();
+  space.resize(window.innerWidth, window.innerHeight);
+  app.state = 'menu';
+  menu.show();
+  await fadeTo(0, 0.9);
 }
 
 /**
@@ -106,6 +214,7 @@ async function travel(save) {
   app.state = 'transition';
   await fadeTo(1, 0.15, '#000');
   audio.stopAllLoops();
+  multiplayer.attachGame(null); // durante il viaggio gli amici non ti vedono; all'arrivo l'host pubblica la nuova città
   if (app.game) {
     app.game.dispose();
     app.game = null;
@@ -116,15 +225,12 @@ async function travel(save) {
 async function backToMenu() {
   await fadeTo(1, 0.6, '#000');
   audio.stopAllLoops();
+  multiplayer.attachGame(null); // la stanza resta aperta: il tuo avatar sparisce finché non rientri in città
   if (app.game) {
     app.game.dispose();
     app.game = null;
   }
-  space.setMenuMode();
-  space.resize(window.innerWidth, window.innerHeight);
-  app.state = 'menu';
-  menu.show();
-  await fadeTo(0, 0.9);
+  await returnToMenu();
 }
 
 /* ---------- Resize ---------- */

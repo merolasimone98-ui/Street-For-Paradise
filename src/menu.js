@@ -1,4 +1,4 @@
-// Menu principale: GIOCA -> (NEW GAME -> scelta Uomo/Donna) / CONTINUA GAME, e IMPOSTAZIONI (volumi e FOV).
+// Menu principale: GIOCA -> (NEW GAME -> scelta Uomo/Donna) / CONTINUA GAME, MULTIPLAYER (stanza amici) e IMPOSTAZIONI (volumi e FOV).
 import { SaveSystem } from './save.js';
 import { getCity, formatMoney } from './birthdata.js';
 import { settingsFormHtml, bindSettingsForm, loadSettings, setSetting, onSettingsChange } from './settings.js';
@@ -8,11 +8,12 @@ import { LANGUAGES, getLanguage, getLocale } from './i18n.js';
 
 export class Menu {
   /**
-   * @param {{ onNewGame: (sex: 'm'|'f') => void, onContinue: (save: object) => void }} handlers
+   * @param {{ onNewGame: (sex: 'm'|'f') => void, onContinue: (save: object) => void, onMultiplayer?: () => void }} handlers
    */
-  constructor({ onNewGame, onContinue }) {
+  constructor({ onNewGame, onContinue, onMultiplayer = null }) {
     this.onNewGame = onNewGame;
     this.onContinue = onContinue;
+    this.onMultiplayer = onMultiplayer;
 
     this.root = $('menu');
     this.btnPlay = $('btn-play');
@@ -27,6 +28,8 @@ export class Menu {
     this.shopPanel = $('menu-shop');
     this.btnShop = $('btn-shop');
     this.btnLang = $('btn-lang');
+    this.btnMultiplayer = $('btn-multiplayer');
+    this.mpPanel = $('mp-panel');
     this.gender = $('gender-screen');
 
     this.active = false;
@@ -43,6 +46,8 @@ export class Menu {
     this.creditsPanel.addEventListener('click', (e) => { if (e.target.closest('[data-close]') || e.target === this.creditsPanel) this.closeCredits(); });
     bindUiSounds(this.shopPanel);
     this.btnShop.addEventListener('click', () => this.shopPanel.classList.remove('hidden'));
+    // Multiplayer: pannello «Stanza amici» (crea una stanza o entra con il codice di un amico)
+    this.btnMultiplayer.addEventListener('click', () => { if (this.active && !this.busy && this.onMultiplayer) this.onMultiplayer(); });
     this.shopPanel.addEventListener('click', (e) => { if (e.target.closest('[data-close]') || e.target === this.shopPanel) this.closeShop(); });
     // Lingua: il pulsante in alto a destra scorre Italiano → English → Deutsch → Русский (tutto il gioco si traduce subito)
     this.btnLang.addEventListener('click', () => {
@@ -85,6 +90,8 @@ export class Menu {
 
   onKey(e) {
     if (!this.active || this.busy || isModalOpen()) return;
+    // Il pannello multiplayer gestisce da solo i suoi tasti (ESC chiude, Invio = Unisciti)
+    if (!this.mpPanel.classList.contains('hidden')) return;
     if (!this.settingsPanel.classList.contains('hidden')) {
       if (e.code === 'Escape') this.closeSettings();
       return;

@@ -5,7 +5,7 @@ import * as CANNON from 'cannon-es';
 import { CityWorld, DayCycle } from './world.js';
 import { Player, CameraRig } from './player.js';
 import { HUD } from './hud.js';
-import { Input } from './input.js';
+import { Input, isTypingTarget } from './input.js';
 import { AutoSaver } from './save.js';
 import { getCity, getFamily, formatMoney, seededRandom } from './birthdata.js';
 import { Interior, INTERIOR_ORIGIN } from './interiors.js';
@@ -45,6 +45,9 @@ import { openFoodTruck } from './streetfood.js';
 import { BlessingService } from './blessing.js';
 import { RailwayService } from './journey.js';
 import { RaceService } from './racing.js';
+import { multiplayer } from './multiplayer.js';
+import { RemotePlayers } from './remoteplayers.js';
+import { mpPanel, mpChat } from './mpui.js';
 
 const LOOT_ITEMS = ['torcia', 'coperta', 'kit_pronto_soccorso', 'candela'];
 
@@ -78,20 +81,27 @@ const SURFACE_BY_DOOR = {
 export class Game {
   /**
    * @param {{ renderer: THREE.WebGLRenderer, character: object, save: object|null, onExitToMenu: () => void,
-   *           onTravel?: (save: object) => void }} opts
+   *           onTravel?: (save: object) => void,
+   *           mp?: { world: object, spawn: object|null, clock: number|null }|null }} opts
+   *   mp: ospite di una stanza multiplayer (città dell'host, punto di comparsa accanto all'host, ora dell'host)
    */
-  constructor({ renderer, character, save, onExitToMenu, onTravel = null }) {
+  constructor({ renderer, character, save, onExitToMenu, onTravel = null, mp = null }) {
     this.renderer = renderer;
     this.canvas = renderer.domElement;
     this.onExitToMenu = onExitToMenu;
     this.onTravel = onTravel; // viaggio in treno: main.js ricostruisce il gioco nella città d'arrivo
     this.character = save ? save.character : character;
+    // Multiplayer da ospite: si gioca nella città dell'host con il proprio personaggio (soldi, Aura e salvataggio restano tuoi)
+    this.mp = mp && mp.world ? mp : null;
+    this.guest = !!this.mp;
     // Città natale e città in cui ti trovi (viaggi in treno: state.location.city, null = a casa)
     this.homeCity = getCity(this.character.cityId);
     const locId = save && save.state && save.state.location ? save.state.location.city : null;
     const locCity = locId ? getCity(locId) : null;
-    this.city = locCity && locCity.id === locId && locId !== this.homeCity.id ? locCity : this.homeCity;
-    this.abroad = this.city.id !== this.homeCity.id;
+    this.city = this.guest ? getCity(this.mp.world.city)
+      : locCity && locCity.id === locId && locId !== this.homeCity.id ? locCity : this.homeCity;
+    // Da ospite sei sempre «fuori casa»: niente garage, casa né letto (sono quelli dell'host)
+    this.abroad = this.guest || this.city.id !== this.homeCity.id;
     setNameCity(this.city.id); // nomi degli NPC coerenti con la nazione della città in cui ti trovi
     this.family = getFamily(this.character.familyId);
     this.disposed = false;
@@ -136,9 +146,15 @@ export class Game {
     this.physics.defaultContactMaterial.restitution = 0;
 
     // Nella città natale il seme è quello di sempre (salvataggi invariati); ogni città visitata ha il suo
-    const seed = this.seed = this.hashSeed(`${this.character.name}|${this.character.surname}|${this.city.id}|${this.character.birthYear}`);
+    // Da ospite si usano i parametri dell'host: stessa città, stessi edifici, stesse collisioni
+    const seed = this.seed = this.guest ? this.mp.world.seed >>> 0
+      : this.hashSeed(`${this.character.name}|${this.character.surname}|${this.city.id}|${this.character.birthYear}`);
+    this.worldParams = this.guest
+      ? { city: this.city.id, seed, familyId: getFamily(this.mp.world.familyId).id, surname: this.mp.world.surname || '', abroad: !!this.mp.world.abroad }
+      : { city: this.city.id, seed, familyId: this.family.id, surname: this.abroad ? '' : this.character.surname, abroad: this.abroad };
+    this.worldKey = `${this.city.id}:${seed}`; // chiave della città per il multiplayer (stessa chiave = stessa città)
     this.world = new CityWorld(this.scene, this.physics, {
-      city: this.city, familyId: this.family.id, seed, surname: this.abroad ? '' : this.character.surname, abroad: this.abroad,
+      city: this.city, familyId: this.worldParams.familyId, seed, surname: this.worldParams.surname, abroad: this.worldParams.abroad,
     });
     this.dayCycle = new DayCycle(this.scene, this.world);
     this.dayCycle.setupEnvironment(renderer);
@@ -154,6 +170,8 @@ export class Game {
     // Veicoli salvati: in scena solo quelli di questa città, gli altri restano «altrove»
     this.vehicles.city = this.city.id;
     this.vehicles.homeCity = this.homeCity.id;
+    // Da ospite i tuoi veicoli restano nella tua città; quelli comprati qui finiscono nel tuo garage di casa
+    this.vehicles.guestMode = this.guest;
     this.vehicles.spawnParked(this.world.parkingSpots, rng);
     if (this.world.style.taxi) {
       for (const v of this.vehicles.list.filter((x) => !x.spec.ride).slice(0, 5)) v.mesh.traverse((o) => { if (o.isMesh && o.material.clearcoat !== undefined && o.material.opacity === 1) o.material.color.set(this.world.style.taxi); });
@@ -195,11 +213,19 @@ export class Game {
     this.highDriveT = 0;
     this.cliffFall = null;
     this.pewSeat = null;
-    // Case già acquistate nei salvataggi: cartello VENDESI rimosso e nome aggiornato
-    for (const door of this.world.houses) if (this.state.houses.includes(door.house.id)) this.markHouseOwned(door);
+    // Case già acquistate nei salvataggi: cartello VENDESI rimosso e nome aggiornato (non nella città di un amico)
+    if (!this.guest) for (const door of this.world.houses) if (this.state.houses.includes(door.house.id)) this.markHouseOwned(door);
 
     this.rig = new CameraRig(this.camera, this.world.collidables);
-    if (save && save.player) {
+    // Ospite: il salvataggio resta ancorato al punto in cui eri prima di entrare nella stanza
+    this.anchor = this.guest && save && save.player ? { ...save.player } : null;
+    if (this.guest) {
+      const sp = this.guestSpawnPoint(this.mp.spawn);
+      this.player.setPosition(sp.x, sp.y + 0.25, sp.z, sp.f);
+      this.rig.yaw = sp.f + Math.PI;
+      this.rig.pitch = 0.16;
+      this.rig.dist = this.rig.targetDist = 5.2;
+    } else if (save && save.player) {
       this.player.setPosition(save.player.x, save.player.y - 0.05, save.player.z, save.player.facing || 0);
       this.rig.yaw = save.player.camYaw ?? 0;
       this.rig.pitch = save.player.camPitch ?? 0.22;
@@ -211,8 +237,8 @@ export class Game {
       this.rig.dist = this.rig.targetDist = 5.2;
     }
 
-    // Appena arrivato in treno: si scende sulla banchina accanto al treno
-    const arrived = this.railway.placeArrival();
+    // Appena arrivato in treno: si scende sulla banchina accanto al treno (da ospite no: il viaggio resta nel tuo salvataggio)
+    const arrived = this.guest ? false : this.railway.placeArrival();
 
     this.hud = new HUD(this.world);
     this.hud.setCharacter(this.character, this.homeCity, this.family, this.city);
@@ -230,6 +256,11 @@ export class Game {
     this.workshop = null;
     this.buildShotFx();
     this.updateHeadlights(0); // crea subito i fari (niente ricompilazione degli shader durante il gioco)
+    // Multiplayer: amici della stanza (avatar, mezzi, targhette, clacson), chat rapida e orologio dell'host
+    this.hornOn = false;
+    this.remotes = new RemotePlayers(this);
+    mpChat.attach(this);
+    this.unsubMp = [multiplayer.on('clock', (h) => this.syncClock(h))];
 
     this.el = { ctp: $('click-to-play'), ctpTitle: $('ctp-title'), ctpSub: $('ctp-sub') };
     this.bindEvents();
@@ -250,6 +281,16 @@ export class Game {
     // Primo salvataggio: per una nuova vita sovrascrive quello vecchio.
     this.autosaver.saveNow();
 
+    if (this.guest) {
+      // Ospite: stessa ora dell'host (il giorno del calendario resta quello del tuo salvataggio)
+      if (Number.isFinite(this.mp.clock)) this.syncClock(this.mp.clock);
+      this.showClickToPlay(
+        `Stanza ${multiplayer.code || ''}`.trim(),
+        `Città di ${multiplayer.hostName() || 'Host'} · ${this.city.city} · Clicca per giocare`,
+        false,
+      );
+      return;
+    }
     this.showClickToPlay(
       arrived ? (this.abroad ? `Benvenuto a ${this.city.city}` : `Bentornato a ${this.city.city}`) : save ? 'Bentornato' : `${this.character.name}, 18 anni`,
       save
@@ -266,6 +307,114 @@ export class Game {
       h = Math.imul(h, 16777619);
     }
     return h >>> 0;
+  }
+
+  /* =====================================================================
+     Multiplayer (stanza amici): città condivisa, punto di comparsa, orologio, zona e aspetto
+     ===================================================================== */
+  /** Host: parametri per costruire la stessa città negli ospiti (stesso seme → stessi edifici e collisioni). */
+  mpWorldInfo() {
+    return { ...this.worldParams, cityName: this.city.city };
+  }
+
+  /** Host: gli amici che entrano compaiono accanto a te (da dentro un edificio, davanti alla porta). */
+  mpSpawn() {
+    const p = this.savePoint();
+    return { x: p.x, y: p.y, z: p.z, f: p.facing };
+  }
+
+  /** Ospite: accanto all'host (dietro, davanti o di lato: dove non c'è un muro). */
+  guestSpawnPoint(sp) {
+    if (!sp) {
+      const w = this.world.getSpawn();
+      return { x: w.x, y: 0, z: w.z, f: w.yaw };
+    }
+    const f = Number.isFinite(sp.f) ? sp.f : 0;
+    const y = Number.isFinite(sp.y) ? sp.y : 0;
+    const from = new CANNON.Vec3(sp.x, y + 1.0, sp.z);
+    const ray = new CANNON.RaycastResult();
+    for (const a of [Math.PI, 0, Math.PI / 2, -Math.PI / 2]) {
+      const x = sp.x + Math.sin(f + a) * 1.4;
+      const z = sp.z + Math.cos(f + a) * 1.4;
+      ray.reset();
+      this.physics.raycastClosest(from, new CANNON.Vec3(x, y + 1.0, z), { collisionFilterMask: GROUPS.WORLD, skipBackfaces: true }, ray);
+      if (!ray.hasHit) return { x, y, z, f };
+    }
+    return { x: sp.x, y, z: sp.z, f };
+  }
+
+  /**
+   * Ospite: l'ora segue quella dell'host. Se l'host è avanti (fino a 12 ore) il tempo scorre in avanti, con il cambio
+   * di giorno a mezzanotte; se è un po' indietro si riallinea solo l'ora (il calendario resta quello del tuo salvataggio).
+   */
+  syncClock(h) {
+    if (!this.guest || this.disposed || !Number.isFinite(h)) return;
+    h = ((h % 24) + 24) % 24;
+    let d = h - this.hour;
+    if (Math.abs(d) < 0.02) return;
+    if (d < 0) d += 24;
+    if (d <= 12) this.advanceTime((d * 60) / GAME_MINUTES_PER_SECOND);
+    else if (!(this.hour < 0.5 && h > 23.5)) this.hour = h; // appena passata la mezzanotte: niente doppio cambio di giorno
+  }
+
+  /** Zona per il multiplayer: 'o' all'aperto, 'i:tipo@x,z' dentro un edificio, 'x' altrove (Paradiso, Inferno, viaggi). */
+  mpArea() {
+    if (this.paradise || this.inferno || (this.railway && this.railway.trip) || this.openUis.has('journey')) return 'x';
+    if (this.interior) {
+      const d = this.currentDoor;
+      return d ? `i:${d.type}@${Math.round(d.x)},${Math.round(d.z)}` : 'x';
+    }
+    return 'o';
+  }
+
+  /** Aspetto del personaggio per gli amici: corpo, vestiti indossati e tuta da meccanico in turno. */
+  mpLook() {
+    const ch = this.character;
+    return {
+      c: {
+        height: ch.height || (ch.sex === 'f' ? 1.66 : 1.78), sex: ch.sex, skin: ch.skin, hair: ch.hair,
+        hairStyle: ch.hairStyle || null, beard: !!ch.beard,
+      },
+      o: { ...(this.state.outfit || {}) },
+      u: this.player.uniform || null,
+    };
+  }
+
+  /** Da ospite casa, garage, letto, treni, albergo e noleggio restano nella tua città. */
+  guestBlocked() {
+    if (!this.guest) return false;
+    this.toast('Sei ospite nella città di un amico: casa, garage, letto, treni, albergo e noleggio restano nella tua città.', 3600);
+    audio.error();
+    return true;
+  }
+
+  /** Pannello «Multiplayer · Stanza amici» dal menu di pausa. */
+  openMultiplayer() {
+    if (this.disposed || mpPanel.isOpen) return;
+    this.openUi('mp');
+    mpPanel.open({
+      game: this,
+      character: this.character,
+      onClose: () => { if (!this.disposed) this.closeUi('mp'); },
+    });
+  }
+
+  /** T a piedi, Y o Invio ovunque: apre la chat con gli amici della stanza. */
+  chatKeyPressed(e) {
+    if (!multiplayer.inRoom || e.repeat || mpChat.isOpen || isTypingTarget(e.target)) return false;
+    const enter = e.code === 'Enter' || e.code === 'NumpadEnter';
+    if (!enter && e.code !== 'KeyY' && !(e.code === 'KeyT' && !this.driving)) return false;
+    if (this.blockingUis() > 0 || this.transitioning || this.convo.isOpen || this.tabMenu.isOpen || this.paradise) return false;
+    e.preventDefault();
+    return mpChat.open();
+  }
+
+  /** Clacson spento (anche per gli amici). */
+  hornOff() {
+    if (!this.hornOn) return;
+    this.hornOn = false;
+    audio.hornStop();
+    multiplayer.sendHorn(false);
   }
 
   get money() {
@@ -302,6 +451,8 @@ export class Game {
         if (e.code === 'Escape') { e.preventDefault(); if (this.paradise.mode === 'memory') this.paradise.backToHub(); }
         return;
       }
+      // Chat con gli amici della stanza multiplayer: T a piedi, Y o Invio ovunque
+      if (this.chatKeyPressed(e)) return;
       // Con i menu aperti il mouse è libero: TAB/ESC chiudono il menu TAB, ESC chiude la mappa.
       // TAB è gestito solo qui (non dal loop), così aprire e chiudere non si sovrappongono nello stesso tasto.
       if (this.tabMenu.isOpen && (e.code === 'Tab' || e.code === 'Escape')) {
@@ -492,8 +643,8 @@ export class Game {
   /* =====================================================================
      Salvataggio
      ===================================================================== */
-  getSaveData() {
-    if (this.disposed) return null;
+  /** Punto in cui ti trovi, «sicuro» per salvare: fuori dagli edifici, giù dal veicolo, nel paddock durante le gare. */
+  savePoint() {
     let p = this.player.body.position;
     let facing = this.player.facing;
     if (this.racing && this.racing.session && this.world.circuit) {
@@ -509,6 +660,13 @@ export class Game {
       const ex = this.safeExitPoint(this.driving);
       p = { x: ex.x, y: 0.65, z: ex.z };
     }
+    return { x: +p.x.toFixed(2), y: +(p.y - 0.45).toFixed(2), z: +p.z.toFixed(2), facing: +(facing || 0).toFixed(3) };
+  }
+
+  getSaveData() {
+    if (this.disposed) return null;
+    // Ospite di una stanza: la posizione salvata resta quella di prima (nella tua città)
+    const p = this.anchor ? null : this.savePoint();
     this.state.vehicles = this.vehicles.serializeOwned();
     return {
       character: this.character,
@@ -517,9 +675,8 @@ export class Game {
       time: { day: this.day, hour: this.hour, daysSinceBirthday: this.daysSinceBirthday },
       playTime: Math.round(this.playTime),
       state: this.state.serialize(),
-      player: {
-        x: +p.x.toFixed(2), y: +(p.y - 0.45).toFixed(2), z: +p.z.toFixed(2),
-        facing: +facing.toFixed(3),
+      player: this.anchor ? { ...this.anchor } : {
+        x: p.x, y: p.y, z: p.z, facing: p.facing,
         camYaw: +this.rig.yaw.toFixed(3), camPitch: +this.rig.pitch.toFixed(3),
       },
     };
@@ -530,11 +687,14 @@ export class Game {
      ===================================================================== */
   update(dt) {
     if (this.disposed) return;
+    // Amici della stanza multiplayer: il tuo stato parte a 15 Hz, avatar e mezzi interpolati prima del passo della fisica
+    this.remotes.update(dt);
     if (this.paradise) {
       this.paradise.update(dt);
       return;
     }
     const running = !this.paused;
+    if (!running && this.hornOn) this.hornOff(); // in pausa il clacson si spegne (anche per gli amici)
     // Tastiera attiva se nessuna finestra "bloccante" è aperta (inventario e telefono lasciano camminare e guidare);
     // la visuale col mouse richiede invece il Pointer Lock.
     const control = this.blockingUis() === 0;
@@ -551,8 +711,10 @@ export class Game {
         this.vehicles.update(dt, null, null);
       }
       if (!this.interior) {
+        // Le auto del traffico rallentano e si fermano anche davanti agli amici e ai loro mezzi
+        const mpObs = this.remotes.obstacles();
         this.traffic.update(dt, {
-          pos: this.mapPosition(), night: this.lastNight || 0, police: this.police.cars,
+          pos: this.mapPosition(), night: this.lastNight || 0, police: mpObs.length ? [...this.police.cars, ...mpObs] : this.police.cars,
           vehicle: this.driving, onFoot: this.driving ? null : this.player.feet,
         });
       }
@@ -620,7 +782,10 @@ export class Game {
     this.police.sync(dt);
     if (!this.interior) this.traffic.sync(dt);
     this.taxi.sync(dt);
-    if (running && !this.interior) this.vehicles.updateSmoke(dt, this.mapPosition(), this.police.cars);
+    if (running && !this.interior) {
+      const mpCars = this.remotes.vehicleList();
+      this.vehicles.updateSmoke(dt, this.mapPosition(), mpCars.length ? [...this.police.cars, ...mpCars] : this.police.cars);
+    }
     this.updateShotFx(dt);
     if (this.driving) this.placeRider();
     // In taxi: il giocatore è nascosto sul sedile posteriore e la sua posizione segue l'auto
@@ -701,6 +866,7 @@ export class Game {
       exhausted: this.state.exhausted, aura: this.state.aura, auraLevel: this.state.auraLevel,
       drunk: this.state.drunk, vehicle: this.driving,
       stars: this.police.stars, starsBlink: this.police.blinking, police: this.interior ? [] : this.police.dots(),
+      friends: this.remotes.friendDots(),
       crosshair: !!this.player.aiming && ((this.rig.aimBlend || 0) > 0.5 || this.rig.fpBlend > 0.5),
       vehicleHealth: this.driving ? this.driving.health : null,
       happiness: this.state.happiness, happyIcon: this.state.happinessIcon(), speedUnit: this.settings.speedUnit,
@@ -769,13 +935,15 @@ export class Game {
     const hornKind = v.kind === 'bike' ? 'bike' : v.spec.ride ? v.kind : 'car';
     // Clacson [H]: tocco = colpo breve, tenuto = suono prolungato. I passanti vicini sobbalzano.
     if (control && this.input.down('KeyH')) {
-      if (!audio.horn) {
+      if (!this.hornOn) {
+        this.hornOn = true;
         audio.hornStart(hornKind);
         const p = v.body.position;
         this.npcs.startle(p.x, p.z, v.kind === 'bike' ? 12 : 24);
         this.traffic.reactHorn(p.x, p.z);
+        multiplayer.sendHorn(true, hornKind); // gli amici vicini lo sentono
       }
-    } else if (audio.horn) audio.hornStop();
+    } else if (this.hornOn) this.hornOff();
     // Abbaglianti [T]
     if (control && this.input.consumePressed('KeyT')) {
       this.highBeam = !this.highBeam;
@@ -1988,6 +2156,7 @@ export class Game {
 
   /* ---------- Case nei quartieri residenziali ---------- */
   houseDoor(door) {
+    if (this.guestBlocked()) return;
     this.dialogs.houseForSale(door, {
       onBuy: () => this.buyHouse(door),
       onVisit: () => this.enterBuilding(door),
@@ -2398,6 +2567,7 @@ export class Game {
     this.player.showHelmet(null); // il casco si toglie scendendo dalla sella
     audio.engineStop(v.uid);
     audio.door();
+    this.hornOff();
     audio.hornStop();
     audio.radioStop();
     v.gear = 1;
@@ -2464,7 +2634,7 @@ export class Game {
     if (this.world.station) list.push(this.world.station.taxiDoor);
     if (this.world.circuit) list.push(this.world.circuit.taxiDoor);
     for (const d of this.world.doors) {
-      if (d.type === 'house' && !st.houses.includes(d.house.id)) continue;
+      if (d.type === 'house' && (this.guest || !st.houses.includes(d.house.id))) continue;
       if (d.type === 'homegarage') continue;
       list.push(d);
     }
@@ -2606,7 +2776,7 @@ export class Game {
   }
 
   async sleep(data) {
-    if (this.transitioning) return;
+    if (this.transitioning || this.guestBlocked()) return;
     this.transitioning = true;
     this.rig.firstPerson = false;
     this.player.setPhysicsEnabled(false);
@@ -2897,6 +3067,8 @@ export class Game {
 
   async enterBuilding(door) {
     if (this.transitioning || this.interior || this.driving) return;
+    // Da ospite la casa e il garage sono quelli dell'host: si resta fuori
+    if (this.guest && (door.type === 'home' || door.type === 'homegarage' || door.type === 'house')) { this.guestBlocked(); return; }
     this.transitioning = true;
     this.hud.hidePrompt();
     if (door.type === 'homegarage') audio.shutter(); else audio.door();
@@ -3085,9 +3257,15 @@ export class Game {
     if (this.disposed) return;
     if (this.inferno) { this.inferno.abort(); this.inferno = null; }
     this.autosaver.saveNow();
+    this.hornOff();
     this.disposed = true;
     this.unbindEvents();
     if (this.unsubSettings) this.unsubSettings();
+    // Multiplayer: avatar e mezzi degli amici, chat e pannello legati a questa partita
+    for (const u of this.unsubMp || []) u();
+    this.remotes.dispose();
+    mpChat.detach(this);
+    if (mpPanel.isOpen && mpPanel.ctx && mpPanel.ctx.game === this) mpPanel.close(true);
     if (document.pointerLockElement) document.exitPointerLock();
     audio.stopAllLoops();
     this.input.detach();

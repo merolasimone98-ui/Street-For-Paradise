@@ -39,6 +39,7 @@ export class EscMenu {
       else if (a === 'resume') this.game.resume();
       else if (a === 'save') this.game.manualSave();
       else if (a === 'menu') this.askMainMenu();
+      else if (a === 'mp') this.game.openMultiplayer();
     };
     this.root.addEventListener('click', this._onClick);
   }
@@ -120,7 +121,7 @@ export class EscMenu {
     const present = new Set(['atm', ...md.doors.map((d) => d.type), ...(md.landmarks || []).map((l) => l.type)]);
     page.innerHTML = `<div class="map-wrap"><canvas id="big-map" width="900" height="900"></canvas>
       <div class="map-legend">${Object.entries(MAP_ICONS).filter(([k]) => present.has(k)).map(([k, v]) => `<span><i style="background:${v.color}">${esc(v.letter)}</i>${esc(LEGEND_NAMES[k] || (BUILDING_TYPES[k] ? BUILDING_TYPES[k].name : k))}</span>`).join('')}
-      <span><i style="background:#ffffff;border-radius:50%"></i>Persone</span><span><i style="background:#c9a77a;border-radius:50%"></i>Senzatetto</span><span><i style="background:#4fd1c5"></i>Tuoi veicoli</span></div></div>`;
+      <span><i style="background:#ffffff;border-radius:50%"></i>Persone</span><span><i style="background:#c9a77a;border-radius:50%"></i>Senzatetto</span><span><i style="background:#4fd1c5"></i>Tuoi veicoli</span>${this.game.remotes && this.game.remotes.avatars.size ? '<span><i style="background:#f0b43c;border-radius:50%;box-shadow:0 0 0 2px #000"></i>Amici (multiplayer)</span>' : ''}</div></div>`;
     this.drawMap($('big-map'));
   }
 
@@ -198,6 +199,29 @@ export class EscMenu {
     for (const a of this.game.world.atms) icon(a.mx, a.mz, 'atm');
     for (const d of md.doors) icon(d.x, d.z + d.nz * 3, d.type);
     for (const l of md.landmarks || []) icon(l.x, l.z, l.type);
+    // Amici della stanza multiplayer: punto del loro colore con il nome (dentro un edificio: davanti alla porta)
+    const friends = this.game.remotes ? this.game.remotes.friendDots() : [];
+    if (friends.length) {
+      g.save();
+      g.font = '600 12px Inter, sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'bottom';
+      for (const f of friends) {
+        const fx = tx(f.x), fz = tx(f.z);
+        g.fillStyle = f.color;
+        g.strokeStyle = '#000';
+        g.lineWidth = 2;
+        g.beginPath();
+        g.arc(fx, fz, 7, 0, Math.PI * 2);
+        g.fill();
+        g.stroke();
+        g.lineWidth = 3;
+        g.strokeText(f.name, fx, fz - 9);
+        g.fillStyle = '#ffffff';
+        g.fillText(f.name, fx, fz - 9);
+      }
+      g.restore();
+    }
     const p = this.game.mapPosition();
     g.save();
     g.translate(tx(p.x), tx(p.z));
@@ -223,6 +247,7 @@ export class EscMenu {
         <button class="btn-pause" data-esc="resume">Riprendi</button>
         <button class="btn-pause" data-esc="save">Salva partita</button>
         <button class="btn-pause" data-esc="view" data-view="stats">Statistiche</button>
+        <button class="btn-pause" data-esc="mp">👥 Multiplayer (Stanza amici)</button>
         <button class="btn-pause danger" data-esc="menu">Torna al menù principale</button>
       </div>
       <div class="pause-col"><div class="pause-title small">Impostazioni</div><div id="pause-settings">${settingsFormHtml(loadSettings())}</div></div>

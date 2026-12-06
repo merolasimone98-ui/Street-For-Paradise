@@ -9,6 +9,7 @@ class AudioEngine {
     this.ctx = null;
     this.ready = false;
     this.engines = new Map();
+    this.remoteHorns = new Map(); // clacson degli amici in multiplayer (uno per giocatore)
     this.loops = {};
     this.musicTimer = null;
     this.musicMode = null;
@@ -632,6 +633,7 @@ class AudioEngine {
     for (const id of [...this.engines.keys()]) this.engineStop(id);
     this.chainsaw(false);
     this.hornStop();
+    for (const id of [...this.remoteHorns.keys()]) this.remoteHornStop(id);
     this.radioStop();
     this.heartMonitor(false);
     if (this.fountainGain) this.fountainGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.1);
@@ -715,22 +717,57 @@ class AudioEngine {
   /** kind: 'bike' (campanello), 'scooter'/'moto' (bip), auto (clacson pieno). */
   hornStart(kind) {
     if (!this.ready || this.horn) return;
+    this.horn = this.hornNodes(kind, 1);
+  }
+
+  hornStop() {
+    const h = this.horn;
+    if (!h) return;
+    this.horn = null;
+    this.hornEnd(h);
+  }
+
+  /**
+   * Clacson di un amico in multiplayer (tenuto premuto = suono prolungato): uno per giocatore,
+   * level 0..1 in base alla distanza (aggiornato ogni fotogramma finché suona).
+   */
+  remoteHorn(id, kind, level) {
+    if (!this.ready) return;
+    const lv = Math.max(0, Math.min(1, level));
+    let h = this.remoteHorns.get(id);
+    if (h && h.kind !== kind) { this.remoteHornStop(id); h = null; }
+    if (!h) this.remoteHorns.set(id, this.hornNodes(kind, lv));
+    else if (Math.abs(lv - h.level) > 0.01) {
+      h.level = lv;
+      h.out.gain.setTargetAtTime(Math.max(0.0001, lv), this.t, 0.05);
+    }
+  }
+
+  remoteHornStop(id) {
+    const h = this.remoteHorns.get(id);
+    if (!h) return;
+    this.remoteHorns.delete(id);
+    this.hornEnd(h);
+  }
+
+  /** Nodi del clacson: campanello (bici), bip (moto e motorini) o clacson pieno (auto). */
+  hornNodes(kind, level = 1) {
     const c = this.ctx;
     const out = c.createGain();
     out.gain.value = 0.0001;
     out.connect(this.sfxBus);
-    const h = { out, nodes: [], timer: null, kind };
+    const h = { out, nodes: [], timer: null, kind, level, t0: this.t };
     if (kind === 'bike') {
       // Campanello: "drin drin" ripetuto finché tieni premuto
       const ring = () => {
         for (let i = 0; i < 2; i++) {
-          this.tone({ type: 'triangle', freq: 2350, start: i * 0.11, dur: 0.5, gain: 0.12, attack: 0.002 });
-          this.tone({ type: 'sine', freq: 3520, start: i * 0.11, dur: 0.35, gain: 0.05, attack: 0.002 });
+          this.tone({ type: 'triangle', freq: 2350, start: i * 0.11, dur: 0.5, gain: 0.12, attack: 0.002, dest: out });
+          this.tone({ type: 'sine', freq: 3520, start: i * 0.11, dur: 0.35, gain: 0.05, attack: 0.002, dest: out });
         }
       };
       ring();
       h.timer = setInterval(ring, 420);
-      out.gain.value = 1;
+      out.gain.value = Math.max(0.0001, level);
     } else {
       const moto = kind === 'scooter' || kind === 'moto';
       const freqs = moto ? [520, 650] : [392, 494];
@@ -748,19 +785,15 @@ class AudioEngine {
         o.start();
         h.nodes.push(o);
       }
-      out.gain.setTargetAtTime(1, this.t, 0.01);
+      out.gain.setTargetAtTime(Math.max(0.0001, level), this.t, 0.01);
     }
-    this.horn = h;
-    this.hornT0 = this.t;
+    return h;
   }
 
-  hornStop() {
-    const h = this.horn;
-    if (!h) return;
-    this.horn = null;
+  hornEnd(h) {
     if (h.timer) clearInterval(h.timer);
     // Tocco rapido: almeno un "bip" corto e udibile
-    const minEnd = Math.max(this.t, this.hornT0 + 0.16);
+    const minEnd = Math.max(this.t, h.t0 + 0.16);
     h.out.gain.setTargetAtTime(0.0001, minEnd, 0.025);
     for (const o of h.nodes) o.stop(minEnd + 0.2);
     setTimeout(() => { try { h.out.disconnect(); } catch (e) { /* già scollegato */ } }, 600);

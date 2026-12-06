@@ -11,9 +11,9 @@ export class HomeGarage {
     this.fullWarnT = 0;
   }
 
-  /** Porta (serranda) del garage sulla mappa. */
+  /** Porta (serranda) del garage sulla mappa (da ospite nella città di un amico il garage è il suo: nessuna porta). */
   get door() {
-    return this.game.world.homeGarage || null;
+    return this.game.guest ? null : this.game.world.homeGarage || null;
   }
 
   /** Il giocatore si trova dentro il garage di casa. */

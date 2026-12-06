@@ -37,9 +37,11 @@ Poi apri `http://localhost:8080`. I moduli ES6 non funzionano aprendo `index.htm
 | C (all'Autodromo) | Cambia inquadratura durante prove e gare |
 | F (all'Autodromo) | Fine prove libere / ritiro dalla gara (premi due volte) |
 | E (in stazione, sul treno) | Sali sul treno in imbarco · durante il viaggio: mostra il biglietto o salta il viaggio |
+| T (a piedi) · Y · Invio | Multiplayer: apri la chat con gli amici della stanza (Invio invia, Esc annulla) |
 
 ## Novità
 
+- **Multiplayer Free-Roam con Codice Stanza** (PeerJS via CDN, connessioni dirette tra browser): dal menu principale o dal menu di pausa apri **MULTIPLAYER (STANZA AMICI)**, scegli il nickname e premi **Crea Stanza** per ricevere un codice come `SFP-4821` (con **Copia Codice**), oppure scrivi il codice di un amico e premi **Unisciti**. Fino a 8 giocatori nella città di chi ha creato la stanza: ognuno entra con il proprio personaggio e i propri soldi, Aura e salvataggio. Si vedono camminata, corsa, salti, preghiera, guida di auto, moto, Vespe e bici (ruote, piega, impennate, stoppie, fari e clacson), casco, aspetto e targhetta «Nome • Aura Lv. N»; chat rapida con fumetto sopra la testa, amici sulla minimappa e sulla mappa. Ora del giorno sincronizzata con l'host; chi esce sparisce subito. Senza stanza il gioco resta in giocatore singolo come sempre.
 - **Autodromo F1 e MotoGP** (a nord-est della città): cordoli, tribune con pubblico, box e corsia box (limite 60 km/h), semaforo di partenza, tabellone dei tempi e paddock. All'Ufficio Gare (8-20) scegli prove libere o il Gran Premio del giorno: qualifica con un giro lanciato, gara di 5 giri contro 9 piloti dell'IA, penalità per il taglio delle curve, telemetria (marcia, settori, giro migliore, delta). Ai primi 3 premi in denaro, Aura, trofeo e cerimonia sul podio.
 - **Difficoltà più impegnativa**: bot e piloti partono dal livello scelto e si adattano alla partita (più forti se sei in vantaggio e verso la fine, ti puniscono dopo un errore, mai impossibili).
 - **Stazione internazionale** (a ovest): tabellone delle partenze, annunci, biglietteria ed emettitrici, biglietto con treno, binario, carrozza e posto. Sali con E e viaggia in Alta Velocità, EuroCity o Treno Notte (paesaggio che scorre, controllo del capotreno: senza biglietto multa e −5 Aura), oppure in aereo verso le città lontane.
@@ -99,7 +101,8 @@ furgoncini dello street food, pedoni, senzatetto e veicoli parcheggiati. Nelle c
 Vedi `CLAUDE.md` per l'elenco completo dei moduli in `/src`.
 
 Il salvataggio è in `localStorage` (chiave `sfp_save_v1`): automatico ogni 30 s, in pausa e alla chiusura della pagina.
-Le impostazioni grafiche sono in `sfp_settings_v1`.
+Le impostazioni grafiche sono in `sfp_settings_v1`; il nickname del multiplayer in `sfp_mp_v1`.
+Da ospite di una stanza multiplayer il salvataggio resta ancorato al punto della tua città in cui eri prima di entrare.
 
 ## Modelli 3D personalizzati (opzionale)
 

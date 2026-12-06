@@ -231,11 +231,13 @@ export class Player {
     else if (this.aiming) state = 'aim';
     else if (this.phone) state = 'phone';
     // Con il telefono le gambe continuano a camminare, il braccio destro lo tiene davanti al viso.
-    this.animator.update(dt, {
+    // animInput: lo stesso stato viene inviato agli amici in multiplayer (remoteplayers.js)
+    this.animInput = {
       speed: this.pose === 'auto' && !this.workState ? this.speed : 0, grounded: this.grounded || this.pose !== 'auto',
       state, drinkT: this.drinkT || 0, lean: this.rideLean || 0,
       pedal: this.pose === 'ride' && this.pedalPhase != null ? this.pedalPhase : null,
-    });
+    };
+    this.animator.update(dt, this.animInput);
   }
 
   /** Imposta una posa statica (seduto/sdraiato/in sella) in una posizione precisa. */

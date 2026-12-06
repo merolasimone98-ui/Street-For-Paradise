@@ -220,7 +220,7 @@ export class RailwayService {
 
   ticketOffice(machine) {
     const g = this.game, d = g.dialogs, st = g.state;
-    if (!this.station) return;
+    if (!this.station || g.guestBlocked()) return; // da ospite di una stanza multiplayer niente treni
     const render = (msg = '') => {
       const now = absNow(g);
       const t = st.ticket;
@@ -278,6 +278,7 @@ export class RailwayService {
 
   hotelDesk() {
     const g = this.game, d = g.dialogs, st = g.state;
+    if (g.guestBlocked()) return;
     const price = hotelPrice(g.city);
     const render = (msg = '') => {
       const booked = this.hotelBooked();
@@ -332,7 +333,7 @@ export class RailwayService {
 
   rentalDesk() {
     const g = this.game, d = g.dialogs, st = g.state, S = this.station;
-    if (!S) return;
+    if (!S || g.guestBlocked()) return;
     const render = (msg = '') => {
       const mine = this.rentals();
       const desk = S.rentalSpot;
@@ -452,6 +453,7 @@ export class RailwayService {
   async board(train) {
     const g = this.game, S = this.station;
     if (!S || this.trip || g.transitioning || g.interior || g.driving || g.disposed) return;
+    if (g.guestBlocked()) return;
     const info = train.plan;
     if (!info || info.arrivalOnly || train.phase !== 'dwell') return;
     if (g.police && g.police.wanted) {

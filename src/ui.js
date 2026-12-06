@@ -77,7 +77,8 @@ export function disposeObject3D(root) {
   const textures = new Set();
   root.traverse((obj) => {
     // Le risorse dei modelli .glb sono condivise fra tutte le copie: non vanno liberate qui
-    if (obj.geometry && !obj.userData.sharedAsset) obj.geometry.dispose();
+    // (nemmeno le geometrie comuni a tutti i personaggi, marcate userData.shared in characters.js)
+    if (obj.geometry && !obj.userData.sharedAsset && !obj.geometry.userData.shared) obj.geometry.dispose();
     const mats = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : [];
     for (const m of mats) {
       if (m.userData && m.userData.sharedAsset) continue;

@@ -1564,17 +1564,59 @@ export class Vehicle {
     const p = this.body.interpolatedPosition;
     this.mesh.position.set(p.x, p.y, p.z);
     this.mesh.quaternion.set(this.body.interpolatedQuaternion.x, this.body.interpolatedQuaternion.y, this.body.interpolatedQuaternion.z, this.body.interpolatedQuaternion.w);
+    if (this.spec.ride && !this.fallen) {
+      // Piega in curva stile MotoGP: molto marcata su moto e motorini, leggera sulla bici
+      const maxLean = this.spec.maxLean || (this.kind === 'moto' ? 0.88 : this.kind === 'scooter' ? 0.66 : 0.42);
+      const leanK = this.motorTwoWheel ? 0.09 : 0.06;
+      const targetLean = this.isStatic ? 0 : THREE.MathUtils.clamp(-(this.yawRate || 0) * this.speed * leanK, -maxLean, maxLean);
+      this.lean += (targetLean - this.lean) * Math.min(1, dt * (this.motorTwoWheel ? 7.5 : 5));
+    }
+    this.poseParts(dt);
+    if (this.police) {
+      this.sirenT += dt;
+      const on = this.sirenOn;
+      const phase = Math.floor(this.sirenT * 6) % 2;
+      this.sirenRed.emissiveIntensity = on ? (phase ? 3 : 0.2) : 0.2;
+      this.sirenBlue.emissiveIntensity = on ? (phase ? 0.2 : 3) : 0.2;
+    }
+  }
+
+  /**
+   * Multiplayer: mezzo guidato (o lasciato) da un amico. Posa interpolata dalla rete; il corpo cinematico
+   * sta nello stesso punto della mesh (urti con chi è nei paraggi), con la velocità ricevuta per spingere.
+   * @param {{ x: number, y: number, z: number, h: number, sp: number, st: number, ln: number, wh: number, so: number, fa: boolean }} s
+   */
+  applyRemotePose(s, dt) {
+    const b = this.body;
+    b.position.set(s.x, s.y, s.z);
+    b.quaternion.setFromEuler(0, s.h, 0);
+    const moving = Math.abs(s.sp) > 0.05;
+    b.velocity.set(moving ? Math.sin(s.h) * s.sp : 0, 0, moving ? Math.cos(s.h) * s.sp : 0);
+    b.angularVelocity.set(0, 0, 0);
+    b.previousPosition.copy(b.position);
+    b.interpolatedPosition.copy(b.position);
+    b.previousQuaternion.copy(b.quaternion);
+    b.interpolatedQuaternion.copy(b.quaternion);
+    b.aabbNeedsUpdate = true;
+    this.speed = s.sp;
+    this.steer = s.st;
+    this.lean = s.ln;
+    this.wheelie = s.wh;
+    this.stoppie = s.so;
+    this.fallen = !!s.fa;
+    this.mesh.position.set(s.x, s.y, s.z);
+    this.mesh.quaternion.set(b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w);
+    this.poseParts(dt);
+  }
+
+  /** Piega, impennata/stoppie, pedali, ruote e sterzo sulla mesh già allineata al corpo. */
+  poseParts(dt) {
     if (this.spec.ride) {
       if (this.fallen) {
         // A terra su un fianco dopo una caduta (finché non lo rialzi con F)
         this.mesh.rotateZ(1.32);
         this.mesh.position.y += 0.05;
       } else {
-        // Piega in curva stile MotoGP: molto marcata su moto e motorini, leggera sulla bici
-        const maxLean = this.spec.maxLean || (this.kind === 'moto' ? 0.88 : this.kind === 'scooter' ? 0.66 : 0.42);
-        const leanK = this.motorTwoWheel ? 0.09 : 0.06;
-        const targetLean = this.isStatic ? 0 : THREE.MathUtils.clamp(-(this.yawRate || 0) * this.speed * leanK, -maxLean, maxLean);
-        this.lean += (targetLean - this.lean) * Math.min(1, dt * (this.motorTwoWheel ? 7.5 : 5));
         this.mesh.rotateZ(this.lean);
         const half = this.spec.wheelBase / 2;
         if (this.wheelie > 0.005) {
@@ -1598,13 +1640,6 @@ export class Vehicle {
     this.wheelSpin += (this.speed / this.spec.wheelR) * dt;
     for (const w of this.wheels) w.node.rotation.x = this.wheelSpin;
     for (const n of this.steerNodes) n.rotation.y = this.steer * 0.45;
-    if (this.police) {
-      this.sirenT += dt;
-      const on = this.sirenOn;
-      const phase = Math.floor(this.sirenT * 6) % 2;
-      this.sirenRed.emissiveIntensity = on ? (phase ? 3 : 0.2) : 0.2;
-      this.sirenBlue.emissiveIntensity = on ? (phase ? 0.2 : 3) : 0.2;
-    }
   }
 
   dispose() {
@@ -1700,6 +1735,8 @@ export class VehicleManager {
     this.city = null;
     this.homeCity = null;
     this.offsite = [];
+    // Multiplayer: ospite nella città di un amico (i propri mezzi restano dove sono, quelli presi qui vanno nel garage di casa)
+    this.guestMode = false;
   }
 
   /** Emette fumo/fuoco dai veicoli danneggiati vicini al punto di vista. */
@@ -1738,7 +1775,18 @@ export class VehicleManager {
     for (const [x, z, heading] of spots) {
       const model = models[Math.floor(rng() * models.length)];
       const colors = VEHICLE_MODELS[model].colors;
-      this.add({ model, color: colors[Math.floor(rng() * colors.length)], x, z, heading, owner: 'npc' });
+      const v = this.add({ model, color: colors[Math.floor(rng() * colors.length)], x, z, heading, owner: 'npc' });
+      // Posto di partenza (uguale per tutti i giocatori della stessa città): in multiplayer chi vede un amico
+      // portarlo via toglie la propria copia parcheggiata lì
+      v.parkedOrigin = { x, z };
+    }
+  }
+
+  /** Multiplayer: un amico ha preso il mezzo parcheggiato in (x, z): la copia locale sparisce. */
+  removeParkedAt(model, x, z) {
+    for (const v of [...this.list]) {
+      if (v.owner !== 'npc' || v.occupied || v.model !== model || !v.parkedOrigin) continue;
+      if (Math.hypot(v.parkedOrigin.x - x, v.parkedOrigin.z - z) < 1.5) this.remove(v);
     }
   }
 
@@ -1748,6 +1796,11 @@ export class VehicleManager {
    */
   spawnSaved(saved) {
     this.offsite = [];
+    // Ospite in multiplayer: nessun mezzo proprio in scena, tutti restano «altrove» (noleggi compresi) e invariati
+    if (this.guestMode) {
+      this.offsite = (saved || []).map((s) => ({ ...s, city: s.city || this.homeCity }));
+      return;
+    }
     for (const s of saved || []) {
       const city = s.city || this.homeCity;
       if (this.city && city && city !== this.city) {
@@ -1801,6 +1854,8 @@ export class VehicleManager {
         const city = v.city || this.city;
         if (city) o.city = city;
         if (v.rental) o.rental = { ...v.rental };
+        // Ospite in multiplayer: i mezzi comprati o presi nella città dell'amico finiscono nel garage di casa
+        if (this.guestMode) Object.assign(o, { city: this.homeCity, inGarage: true, bay: -1, x: 0, z: 0, heading: 0 });
         return o;
       });
     return [...here, ...this.offsite.map((s) => ({ ...s }))];

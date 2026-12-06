@@ -331,10 +331,11 @@ export class HUD {
         this.el.date.classList.toggle('red', !!s.redDay);
       }
     }
-    this.drawMinimap(s.x, s.z, s.facing, s.camYaw, s.police || []);
+    this.drawMinimap(s.x, s.z, s.facing, s.camYaw, s.police || [], s.friends || []);
   }
 
-  drawMinimap(x, z, facing, camYaw, police = []) {
+  /** friends: amici della stanza multiplayer { x, z, color } (punti colorati, sul bordo se sono lontani). */
+  drawMinimap(x, z, facing, camYaw, police = [], friends = []) {
     const ctx = this.ctx;
     const W = this.canvas.width, H = this.canvas.height;
     const scale = 0.84 * (2 / MAP_PPM) / 2;
@@ -353,6 +354,21 @@ export class HUD {
       ctx.beginPath();
       ctx.arc((p.x - x) * MAP_PPM, (p.z - z) * MAP_PPM, 6 / scale, 0, Math.PI * 2);
       ctx.fill();
+    }
+    // Amici (multiplayer): punto del loro colore; chi è fuori dalla minimappa resta sul bordo, nella sua direzione
+    const R = (Math.min(W, H) / 2 - 9) / scale;
+    for (const f of friends) {
+      let fx = (f.x - x) * MAP_PPM, fz = (f.z - z) * MAP_PPM;
+      const d = Math.hypot(fx, fz);
+      const edge = d > R;
+      if (edge) { fx *= R / d; fz *= R / d; }
+      ctx.fillStyle = f.color || '#ffffff';
+      ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+      ctx.lineWidth = 2 / scale;
+      ctx.beginPath();
+      ctx.arc(fx, fz, (edge ? 4.5 : 5.5) / scale, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
     }
     ctx.restore();
     ctx.rotate(Math.PI - facing);

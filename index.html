@@ -18,6 +18,8 @@
     }
   }
   </script>
+  <!-- Multiplayer (stanza amici): PeerJS/WebRTC da CDN, caricato in parallelo. Se non arriva il gioco in singolo funziona lo stesso -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" async></script>
 </head>
 <body>
   <canvas id="game-canvas"></canvas>
@@ -72,6 +74,10 @@
             </span>
           </button>
         </div>
+        <button id="btn-multiplayer" class="btn-main btn-sub" type="button">
+          <span class="btn-main-label">MULTIPLAYER (STANZA AMICI)</span>
+          <span class="btn-main-arrow">👥</span>
+        </button>
         <button id="btn-shop" class="btn-main btn-sub" type="button">
           <span class="btn-main-label">SHOP</span>
           <span class="btn-main-arrow">🛒</span>
@@ -130,7 +136,39 @@
         <div class="credits-line"></div>
         <p class="muted">Grazie per aver giocato.</p>
       </div>
-    </div>  
+    </div>
+  </section>
+
+  <!-- MULTIPLAYER: stanza amici con codice (PeerJS, dal menu principale e dal menu di pausa) -->
+  <section id="mp-panel" class="hidden" aria-label="Multiplayer">
+    <div class="ms-box mp-box">
+      <div class="ms-head"><div class="ms-title">Multiplayer · Stanza amici</div><button class="btn-ghost small" data-mp="close" type="button">Chiudi</button></div>
+      <p class="muted mp-intro">Free-roam con gli amici nella stessa città: chi crea la stanza ospita la sua città, chi entra la visita con il proprio personaggio (soldi, Aura e salvataggio restano suoi).</p>
+      <div class="mp-status" id="mp-status" data-state="off"><i></i><span id="mp-status-text">Non connesso</span></div>
+      <label class="mp-field"><span>Nickname</span><input id="mp-name" type="text" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Il tuo nome"></label>
+      <div class="mp-grid">
+        <div class="mp-card" id="mp-host-card">
+          <div class="mp-card-title">Crea una stanza</div>
+          <p class="muted">Ricevi un codice da condividere con gli amici (fino a 8 giocatori).</p>
+          <button class="btn-solid" data-mp="host" type="button">Crea Stanza</button>
+          <div class="mp-code-box hidden" id="mp-code-box">
+            <div class="mp-code-label">Codice stanza</div>
+            <div class="mp-code" id="mp-code" data-notr>SFP-0000</div>
+            <button class="btn-ghost small" data-mp="copy" type="button">Copia Codice</button>
+          </div>
+        </div>
+        <div class="mp-card" id="mp-join-card">
+          <div class="mp-card-title">Entra in una stanza</div>
+          <label class="mp-field"><span>Inserisci Codice Stanza</span><input id="mp-join-code" type="text" maxlength="9" autocomplete="off" spellcheck="false" placeholder="SFP-1234"></label>
+          <button class="btn-solid" data-mp="join" type="button">Unisciti</button>
+        </div>
+      </div>
+      <div class="mp-players">
+        <div class="mp-card-title">Giocatori Connessi <span class="mp-count" id="mp-count" data-notr></span></div>
+        <ul id="mp-list"></ul>
+      </div>
+      <div class="mp-actions"><button class="btn-ghost small mp-leave hidden" id="mp-leave" data-mp="leave" type="button">Disconnetti</button></div>
+    </div>
   </section>
 
   <!-- SCELTA DEL SESSO (sfondo universo, colori rilassanti) -->
@@ -281,6 +319,11 @@
       <div class="vital"><span class="vital-ico">⚡</span><div class="vital-bar stamina"><i id="vital-stamina"></i></div><b id="vital-stamina-v">100</b></div>
     </div>
 
+    <!-- Multiplayer: chat rapida (T a piedi, Y o Invio ovunque) e fumetti sopra gli amici -->
+    <div id="mp-chat" class="hidden">
+      <div id="mp-chat-log" aria-live="polite"></div>
+      <form id="mp-chat-form" class="hidden" autocomplete="off"><input id="mp-chat-input" type="text" maxlength="120" spellcheck="false" placeholder="Scrivi agli amici… (Invio per inviare, Esc per annullare)"></form>
+    </div>
     <div id="interact-prompt" class="hidden">
       <div id="prompt-e">Premi <kbd>E</kbd> per <span id="prompt-e-text"></span></div>
       <div id="prompt-f" class="hidden">Premi <kbd>F</kbd> per <span id="prompt-f-text"></span></div>
@@ -349,6 +392,7 @@
         <span><kbd>TAB</kbd> Inventario · Telefono</span>
         <span><kbd>C</kbd> Scheda</span>
         <span><kbd>ESC</kbd> Mappa · Menu</span>
+        <span class="ctp-mp"><kbd>T</kbd><kbd>Y</kbd><kbd>INVIO</kbd> Chat con gli amici (multiplayer)</span>
       </div>
     </div>
   </div>

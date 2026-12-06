@@ -2,6 +2,15 @@
 
 // CTRL sinistro (stoppie) incluso: si blocca la scorciatoia del browser Ctrl+S mentre si frena
 const GAME_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight', 'Tab', 'ControlLeft', 'KeyH', 'KeyT', 'KeyR']);
+// Campi in cui si scrive (chat e pannello multiplayer): i tasti restano al campo e non muovono il personaggio
+const TEXT_TYPES = new Set(['text', 'search', 'email', 'number', 'password', 'tel', 'url']);
+export function isTypingTarget(t) {
+  if (!t || !t.tagName) return false;
+  if (t.isContentEditable) return true;
+  if (t.tagName === 'TEXTAREA') return !t.readOnly && !t.disabled;
+  if (t.tagName === 'INPUT') return TEXT_TYPES.has(String(t.type || 'text').toLowerCase()) && !t.readOnly && !t.disabled;
+  return false;
+}
 
 export class Input {
   constructor() {
@@ -13,7 +22,7 @@ export class Input {
     this.enabled = true;
 
     this._down = (e) => {
-      if (!this.enabled) return;
+      if (!this.enabled || isTypingTarget(e.target)) return;
       if (GAME_KEYS.has(e.code) || (e.ctrlKey && document.pointerLockElement)) e.preventDefault();
       if (!e.repeat) this.pressed.add(e.code);
       this.keys.add(e.code);

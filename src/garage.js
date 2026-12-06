@@ -102,6 +102,14 @@ export class HomeGarage {
     if (!d || g.interior || g.transitioning || !v || v.inGarage) return false;
     if (v.owner !== 'player' && v.owner !== 'stolen') return false;
     const p = v.body.position;
+    // I veicoli a noleggio si restituiscono alla stazione: niente box di casa
+    if (v.rental) {
+      if (Math.abs(p.x - d.x) < 2.6 && (p.z - d.z) * d.nz > 0 && (p.z - d.z) * d.nz < 6 && this.fullWarnT <= 0) {
+        this.fullWarnT = 5;
+        g.toast("Questo veicolo è a noleggio: restituiscilo all'autonoleggio della stazione.", 3000);
+      }
+      return false;
+    }
     const ahead = (p.z - d.z) * d.nz; // distanza davanti alla facciata
     if (Math.abs(p.x - d.x) > 2.6 || ahead < 0 || ahead > v.spec.len / 2 + 2.2) return false;
     const h = v.heading;

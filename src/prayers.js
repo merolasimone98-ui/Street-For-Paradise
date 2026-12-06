@@ -121,10 +121,10 @@ export class PrayerReader {
    * Recita in sequenza le preghiere indicate (chiavi di PRAYERS). Ritorna una Promise:
    * true se arrivate fino all'Amen, false se interrotte (Esc / pulsante Interrompi).
    */
-  async recite(keys, { heading = 'Preghiera' } = {}) {
+  async recite(keys, { heading = 'Preghiera', low = false } = {}) {
     if (this.active) return false;
     const g = this.game;
-    this.build(heading);
+    this.build(heading, low);
     g.openUi('prayer');
     this.active = { cancelled: false };
     const state = this.active;
@@ -144,10 +144,12 @@ export class PrayerReader {
     return completed && !state.cancelled;
   }
 
-  build(heading) {
+  /** low = riquadro in basso e sfondo trasparente: la scena 3D resta visibile (benedizione della casa). */
+  build(heading, low = false) {
     this.close();
     const root = document.createElement('div');
     root.id = 'prayer-overlay';
+    if (low) root.className = 'pr-low';
     root.innerHTML = `<div class="pr-box">
       <div class="pr-kicker">${heading}</div>
       <div class="pr-title" id="pr-title"></div>
@@ -180,7 +182,11 @@ export class PrayerReader {
     const hint = this.root.querySelector('#pr-hint');
     title.textContent = prayer.title;
     text.innerHTML = prayer.lines.map((l, i) => `<p data-i="${i}">${l}</p>`).join('');
-    const mark = (i) => text.querySelectorAll('p').forEach((p, k) => { p.classList.toggle('on', k === i); p.classList.toggle('done', k < i); });
+    const mark = (i) => text.querySelectorAll('p').forEach((p, k) => {
+      p.classList.toggle('on', k === i);
+      p.classList.toggle('done', k < i);
+      if (k === i && this.root && this.root.classList.contains('pr-low')) p.scrollIntoView({ block: 'nearest' });
+    });
     const voice = hasVoice ? pickVoice(prayer.voice) : null;
     const settings = this.game.settings || {};
     // Volume della voce: generale × effetti, con un minimo udibile

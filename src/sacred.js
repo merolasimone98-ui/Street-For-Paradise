@@ -380,3 +380,44 @@ export function frescoTexture(scene = 0, size = 512) {
   t.anisotropy = 4;
   return t;
 }
+
+/**
+ * Ramoscello d'ulivo benedetto (Domenica delle Palme): rametto curvo con foglie strette e argentate.
+ * Origine alla base del rametto, lungo circa `len` metri verso l'alto.
+ */
+export function makeOliveBranch(len = 0.42) {
+  const g = new THREE.Group();
+  g.name = 'olive';
+  const bark = std(0x6b5a3e, { roughness: 0.9 });
+  const leafTop = std(0x5f7040, { roughness: 0.55, side: THREE.DoubleSide });
+  const leafBack = std(0x9aa68a, { roughness: 0.7, side: THREE.DoubleSide });
+  // Rametto: tre segmenti leggermente curvi
+  const pts = [];
+  for (let i = 0; i <= 8; i++) {
+    const k = i / 8;
+    pts.push(new THREE.Vector3(Math.sin(k * 1.2) * 0.06, k * len, Math.sin(k * 2.1) * 0.015));
+  }
+  const curve = new THREE.CatmullRomCurve3(pts);
+  const stem = new THREE.Mesh(new THREE.TubeGeometry(curve, 16, 0.005, 5, false), bark);
+  g.add(stem);
+  // Foglie lanceolate alternate lungo il rametto
+  const leafGeo = new THREE.SphereGeometry(1, 8, 4);
+  leafGeo.scale(0.009, 0.042, 0.003);
+  leafGeo.translate(0, 0.04, 0);
+  const n = 18;
+  for (let i = 0; i < n; i++) {
+    const k = 0.12 + (i / n) * 0.88;
+    const p = curve.getPoint(k);
+    const leaf = new THREE.Mesh(leafGeo, i % 3 === 0 ? leafBack : leafTop);
+    leaf.position.copy(p);
+    const side = i % 2 ? 1 : -1;
+    leaf.rotation.set(0.25 * side, i * 0.9, side * (0.75 + (i % 3) * 0.12));
+    g.add(leaf);
+  }
+  const tipLeaf = new THREE.Mesh(leafGeo, leafTop);
+  tipLeaf.position.copy(curve.getPoint(1));
+  tipLeaf.rotation.z = 0.15;
+  g.add(tipLeaf);
+  g.traverse((o) => { if (o.isMesh) o.castShadow = false; });
+  return g;
+}

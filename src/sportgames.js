@@ -8,6 +8,32 @@ const rand = (a, b) => a + Math.random() * (b - a);
 const hex = (c) => `#${(c >>> 0).toString(16).padStart(6, '0')}`;
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
+/**
+ * Curva di difficoltà progressiva comune a tutti gli sport: l'abilità del bot parte dalla difficoltà scelta,
+ * sale quando il giocatore è in vantaggio (fino a +0,12) e con l'avanzare della partita (+0,05), cala appena se il
+ * giocatore è indietro (al massimo −0,06: mai impossibile, mai regalata) e per qualche secondo dopo un errore del
+ * giocatore il bot attacca di più (+0,08). Le finali per il titolo sono un po' più dure (+0,04).
+ */
+export class AdaptiveSkill {
+  constructor(base, round = '') {
+    this.base = clamp(base, 0, 1);
+    this.bonus = /finale/i.test(round) && !/3/.test(round) ? 0.04 : 0;
+    this.punishT = 0;
+  }
+
+  /** Errore del giocatore: il bot ne approfitta per `seconds` secondi. */
+  punish(seconds = 4) { this.punishT = Math.max(this.punishT, seconds); }
+
+  tick(dt) { this.punishT = Math.max(0, this.punishT - dt); }
+
+  /** a = punti del giocatore, b = punti del bot, progress = avanzamento della partita 0..1. */
+  value(a = 0, b = 0, progress = 0) {
+    const lead = Math.tanh((a - b) / 2.5);
+    const adj = lead > 0 ? lead * 0.12 : lead * 0.06;
+    return clamp(this.base + this.bonus + adj + clamp(progress, 0, 1) * 0.05 + (this.punishT > 0 ? 0.08 : 0), 0.05, 0.99);
+  }
+}
+
 /** Avvia una partita e risolve con { win, a, b } (a = giocatore, b = avversario). */
 export function playArcade(sport, opts) {
   return new Promise((resolve) => {
@@ -196,7 +222,7 @@ function sideAthlete(c, x, y, s, { shirt, pants, skin = '#e0b48c', face = 1, pos
 const TG = 9.8;
 class Tennis {
   constructor(opts) {
-    this.skill = opts.skill;
+    this.ad = new AdaptiveSkill(opts.skill, opts.round);
     this.nameA = opts.playerName;
     this.nameB = opts.away.name;
     this.colorA = '#f0b43c';
@@ -215,6 +241,8 @@ class Tennis {
   }
 
   info() { return tr('Primo a 5 punti'); }
+
+  get skill() { return this.ad.value(this.scoreA, this.scoreB, Math.max(this.scoreA, this.scoreB) / 5); }
 
   newPoint() {
     this.me.x = 0; this.me.z = 12.4; this.bot.x = 0; this.bot.z = -12.4;
@@ -249,14 +277,14 @@ class Tennis {
     if (this.phase === 'serve') {
       tx = clamp(aim * 2.6 + rand(-1, 1), -3.6, 3.6);
       tz = toward * rand(3.2, 6.1);
-      T = who === 'bot' ? 0.9 - this.skill * 0.15 : 0.85;
+      T = who === 'bot' ? 0.88 - this.skill * 0.18 : 0.85;
     } else {
       tx = aim !== 0 ? aim * rand(2.6, 3.7) : clamp(-(b.x) * 0.35 + rand(-2.6, 2.6), -3.7, 3.7);
       tz = toward * rand(6.5, 10.8);
-      T = who === 'bot' ? 1.12 - this.skill * 0.3 + rand(-0.05, 0.1) : 1.0 + rand(-0.06, 0.08);
+      T = who === 'bot' ? 1.08 - this.skill * 0.32 + rand(-0.05, 0.08) : 1.0 + rand(-0.06, 0.08);
     }
     // Errori: colpo sporco (giocatore lontano dalla palla) o sbaglio del bot
-    const err = who === 'bot' ? Math.random() < 0.2 - this.skill * 0.15 : quality < 0.35 && Math.random() < 0.55;
+    const err = who === 'bot' ? Math.random() < 0.16 - this.skill * 0.13 : quality < 0.35 && Math.random() < 0.55;
     if (err) {
       if (Math.random() < 0.5) tx = Math.sign(tx || 1) * rand(4.5, 5.6);
       else tz = toward * rand(12.4, 13.4);
@@ -276,6 +304,8 @@ class Tennis {
     this.phase = 'point';
     this.pointT = 0;
     if (winner === 'me') this.scoreA++; else this.scoreB++;
+    // Punto perso per un proprio errore (rete, fuori): il bot ne approfitta
+    if (winner === 'bot' && this.lastHitter === 'me') this.ad.punish(5);
     this.api.message(tr(msg), 1100);
     if (winner === 'me') audio.cheer();
     const a = this.scoreA, b = this.scoreB;
@@ -291,6 +321,7 @@ class Tennis {
 
   update(dt, inp) {
     const me = this.me, bot = this.bot, b = this.ball;
+    this.ad.tick(dt);
     // Giocatore
     const sx = (inp.down('KeyD', 'ArrowRight') ? 1 : 0) - (inp.down('KeyA', 'ArrowLeft') ? 1 : 0);
     const sz = (inp.down('KeyS', 'ArrowDown') ? 1 : 0) - (inp.down('KeyW', 'ArrowUp') ? 1 : 0);
@@ -323,10 +354,10 @@ class Tennis {
     // Bot: si sposta verso il punto di arrivo previsto
     if (b.vz < 0) {
       bot.delay += dt;
-      if (bot.delay > 0.28 - this.skill * 0.18) {
+      if (bot.delay > Math.max(0.04, 0.22 - this.skill * 0.17)) {
         const tt = Math.max(0, (bot.z - b.z) / b.vz);
         const target = clamp(b.x + b.vx * tt, -7, 7) + 0.35;
-        const sp = 3.6 + this.skill * 3.2;
+        const sp = 4 + this.skill * 3.4;
         bot.x += clamp(target - bot.x, -sp * dt, sp * dt);
       }
       bot.z += clamp(-12.2 - bot.z, -3 * dt, 3 * dt);
@@ -341,8 +372,14 @@ class Tennis {
     }
     if (this.lastHitter !== 'bot' && b.vz < 0) {
       const r = this.reach(bot);
-      const whiff = r.d > 1.15 && Math.random() < (1 - this.skill) * 0.6;
-      if (r.ok && r.d < 1.45 && !whiff && b.z > bot.z - 0.6) { bot.swing = 0.32; this.hit('bot', 1, rand(-1, 1) * (0.4 + this.skill * 0.6)); }
+      const whiff = r.d > 1.15 && Math.random() < (1 - this.skill) * 0.45;
+      if (r.ok && r.d < 1.45 && !whiff && b.z > bot.z - 0.6) {
+        bot.swing = 0.32;
+        // I bot bravi giocano lontano dal giocatore (lato opposto del campo)
+        const away = -Math.sign(this.me.x || rand(-1, 1));
+        const aim = Math.random() < this.skill * 0.6 ? away * rand(0.6, 1) : rand(-1, 1) * (0.4 + this.skill * 0.6);
+        this.hit('bot', 1, aim);
+      }
     }
     this.physics(dt);
   }
@@ -478,7 +515,7 @@ class Tennis {
    ===================================================================== */
 class Volley {
   constructor(opts) {
-    this.skill = opts.skill;
+    this.ad = new AdaptiveSkill(opts.skill, opts.round);
     this.nameA = opts.playerName;
     this.nameB = opts.away.name;
     this.colorA = '#f0b43c';
@@ -498,6 +535,8 @@ class Volley {
 
   info() { return tr('Set a 11 punti'); }
 
+  get skill() { return this.ad.value(this.scoreA, this.scoreB, Math.max(this.scoreA, this.scoreB) / 11); }
+
   newRally() {
     this.me.x = -5; this.bot.x = 5; this.me.y = this.bot.y = 0; this.me.vy = this.bot.vy = 0;
     const s = this.server === 'me' ? this.me : this.bot;
@@ -515,6 +554,7 @@ class Volley {
     this.phase = 'point';
     this.pointT = 0;
     if (winner === 'me') { this.scoreA++; audio.cheer(); } else this.scoreB++;
+    if (winner === 'bot' && this.last === 'me') this.ad.punish(5); // palla fuori o 4 tocchi del giocatore
     this.server = winner;
     this.api.message(tr(msg), 1100);
     const a = this.scoreA, b = this.scoreB;
@@ -523,7 +563,7 @@ class Volley {
 
   movePlayer(p, dir, jump, dt) {
     const minX = p.side < 0 ? -9.8 : 0.4, maxX = p.side < 0 ? -0.4 : 9.8;
-    const sp = p === this.bot ? 4.6 + this.skill * 2.4 : 6.4;
+    const sp = p === this.bot ? 5 + this.skill * 2.6 : 6.4;
     p.vx = dir * sp;
     p.x = clamp(p.x + p.vx * dt, minX, maxX);
     if (jump && p.ground) { p.vy = 6.6; p.ground = false; audio.footstep('wood', false); }
@@ -573,6 +613,7 @@ class Volley {
 
   update(dt, inp) {
     const me = this.me, bot = this.bot, b = this.ball;
+    this.ad.tick(dt);
     this.cool = Math.max(0, this.cool - dt);
     const dir = (inp.down('KeyD', 'ArrowRight') ? 1 : 0) - (inp.down('KeyA', 'ArrowLeft') ? 1 : 0);
     const jump = inp.pressed('KeyW', 'ArrowUp', 'Space');
@@ -580,11 +621,11 @@ class Volley {
     // Bot
     bot.think -= dt;
     if (bot.think <= 0) {
-      bot.think = 0.22 - this.skill * 0.14;
+      bot.think = 0.18 - this.skill * 0.12;
       const land = this.predictLanding();
-      const err = (1 - this.skill) * rand(-1.1, 1.1);
+      const err = (1 - this.skill) * rand(-0.9, 0.9);
       bot.target = land > 0.3 ? clamp(land + 0.32 + err, 0.6, 9.4) : 5;
-      bot.wantJump = land > 0.3 && Math.abs(b.x - bot.x) < 1.6 && b.y > 2.3 && b.y < 4.2 && b.vy < 2 && Math.random() < 0.35 + this.skill * 0.6;
+      bot.wantJump = land > 0.3 && Math.abs(b.x - bot.x) < 1.6 && b.y > 2.3 && b.y < 4.2 && b.vy < 2 && Math.random() < 0.45 + this.skill * 0.55;
     }
     const bdir = Math.abs(bot.target - bot.x) < 0.12 ? 0 : Math.sign(bot.target - bot.x);
     this.movePlayer(bot, bdir, !!bot.wantJump && this.phase === 'rally', dt);
@@ -608,7 +649,7 @@ class Volley {
       else { b.vx = -b.vx * 0.5; b.x = Math.sign(b.x || 1) * (0.06 + this.R + 0.01); audio.ballBounce(0.3); }
     }
     this.contact(me, inp.down('Space'));
-    this.contact(bot, Math.random() < this.skill * 0.7);
+    this.contact(bot, Math.random() < 0.15 + this.skill * 0.75);
     if (b.y <= this.R) {
       b.y = this.R;
       audio.ballBounce(0.9);
@@ -680,7 +721,7 @@ class Volley {
    ===================================================================== */
 class Fencing {
   constructor(opts) {
-    this.skill = opts.skill;
+    this.ad = new AdaptiveSkill(opts.skill, opts.round);
     this.nameA = opts.playerName;
     this.nameB = opts.away.name;
     this.colorA = '#5ee07a';
@@ -694,6 +735,8 @@ class Fencing {
   }
 
   info() { return tr('Assalto a 5 stoccate'); }
+
+  get skill() { return this.ad.value(this.scoreA, this.scoreB, Math.max(this.scoreA, this.scoreB) / 5); }
 
   reset() {
     this.me = { x: -2, face: 1, st: 'idle', t: 0, cd: 0, hit: false };
@@ -720,8 +763,11 @@ class Fencing {
     f.cd = Math.max(0, f.cd - dt);
     if (f.st === 'idle') return;
     f.t += dt;
-    if (f.st === 'lunge' && f.t > 0.42) { f.st = 'idle'; f.cd = 0.35; }
-    else if (f.st === 'parry' && f.t > 0.3) { f.st = 'idle'; f.cd = 0.4; }
+    if (f.st === 'lunge' && f.t > 0.42) {
+      if (f === this.me && !f.hit) this.missed = true; // affondo a vuoto: il bot può punirlo
+      f.st = 'idle';
+      f.cd = 0.35;
+    } else if (f.st === 'parry' && f.t > (f === this.me ? 0.25 : 0.3)) { f.st = 'idle'; f.cd = 0.4; }
     else if (f.st === 'stun' && f.t > 0.6) { f.st = 'idle'; }
   }
 
@@ -742,6 +788,7 @@ class Fencing {
 
   update(dt, inp) {
     const me = this.me, bot = this.bot;
+    this.ad.tick(dt);
     this.lights.a = Math.max(0, this.lights.a - dt);
     this.lights.b = Math.max(0, this.lights.b - dt);
     if (this.phase === 'halt') {
@@ -758,12 +805,12 @@ class Fencing {
     // Bot: distanza, affondi e parate
     const dist = bot.x - me.x;
     bot.think -= dt;
-    if (me.st === 'lunge' && bot.react < 0 && me.t < 0.1) bot.react = 0.2 - this.skill * 0.12;
+    if (me.st === 'lunge' && bot.react < 0 && me.t < 0.1) bot.react = Math.max(0.03, 0.17 - this.skill * 0.12);
     if (bot.react >= 0) {
       bot.react -= dt;
       if (bot.react < 0) {
         bot.react = -1;
-        if (Math.random() < 0.15 + this.skill * 0.6) this.act(bot, 'parry');
+        if (Math.random() < 0.18 + this.skill * 0.55) this.act(bot, 'parry');
         else if (Math.random() < 0.4) bot.retreat = 0.35;
       }
     }
@@ -772,16 +819,22 @@ class Fencing {
     else if (bot.think <= 0) {
       bot.think = rand(0.25, 0.6);
       bot.want = dist > 3.3 ? -1 : dist < 2.2 ? 1 : (Math.random() < 0.5 ? -1 : 1) * (Math.random() < 0.6 ? 1 : 0);
-      if (dist < 2.75 && Math.random() < 0.25 + this.skill * 0.5) this.act(bot, 'lunge');
+      if (dist < 2.75 && Math.random() < 0.3 + this.skill * 0.55) this.act(bot, 'lunge');
     }
     if (!bot.retreat || bot.retreat <= 0) bdir = bot.want || 0;
-    if (bot.st === 'idle' || bot.st === 'parry') bot.x += bdir * (2.1 + this.skill * 0.8) * dt;
+    if (bot.st === 'idle' || bot.st === 'parry') bot.x += bdir * (2.3 + this.skill * 0.9) * dt;
     // Riposta dopo una parata riuscita
     if (bot.riposte > 0) { bot.riposte -= dt; if (bot.riposte <= 0 && dist < 3) this.act(bot, 'lunge'); }
     // Distanza minima tra i corpi
     if (bot.x - me.x < 0.6) { const m = (bot.x + me.x) / 2; me.x = m - 0.3; bot.x = m + 0.3; }
     this.step(me, dt);
     this.step(bot, dt);
+    // Affondo del giocatore andato a vuoto: il bot contrattacca mentre si ricompone
+    if (this.missed) {
+      this.missed = false;
+      this.ad.punish(3);
+      if (dist < 3.2 && Math.random() < 0.2 + this.skill * 0.6) bot.riposte = 0.08;
+    }
     // Fine pedana: chi esce subisce la stoccata
     if (me.x < -7) { me.x = -7; this.touch(['b'], 'Fuori pedana!'); return; }
     if (bot.x > 7) { bot.x = 7; this.touch(['a'], 'Fuori pedana!'); return; }
@@ -870,7 +923,7 @@ const FORM11 = [[-0.95, 0], [-0.66, -0.62], [-0.7, -0.22], [-0.7, 0.22], [-0.66,
 class Football {
   constructor(opts, big) {
     this.big = big;
-    this.skill = opts.skill;
+    this.ad = new AdaptiveSkill(opts.skill, opts.round);
     this.home = opts.home;
     this.away = opts.away;
     this.nameA = opts.home.name;
@@ -905,6 +958,8 @@ class Football {
     return this.extra ? `${tr('Golden goal')} · ${this.minutes}+` : `${m}'`;
   }
 
+  get skill() { return this.ad.value(this.scoreA, this.scoreB, this.time / this.dur); }
+
   kickoff(team) {
     for (const a of this.agents) {
       a.x = a.hx * (a.gk ? 1 : 0.85);
@@ -938,7 +993,7 @@ class Football {
 
   speedOf(a, sprint) {
     if (a === this.ctrl) return sprint ? 8.6 : 6.6;
-    if (a.team === 1) return (a.gk ? 6 : 5.2) + this.skill * 2.2;
+    if (a.team === 1) return (a.gk ? 6.2 : 5.4) + this.skill * 2.3;
     return a.gk ? 6.5 : 6.1;
   }
 
@@ -967,7 +1022,7 @@ class Football {
   shoot(a, aimY = null) {
     const dir = this.attackDir(a.team);
     const gx = dir * this.FL / 2 + dir * 0.6;
-    const acc = a.team === 1 ? 0.3 + this.skill * 0.6 : (a === this.ctrl ? 0.85 : 0.6);
+    const acc = a.team === 1 ? 0.4 + this.skill * 0.55 : (a === this.ctrl ? 0.85 : 0.6);
     const want = aimY != null ? aimY * this.GW * 0.42 : rand(-0.35, 0.35) * this.GW;
     const ty = want + (1 - acc) * rand(-this.GW, this.GW) * 0.9;
     this.kick(a, gx, ty, this.big ? 27 : 22);
@@ -1018,6 +1073,7 @@ class Football {
 
   update(dt, inp) {
     const b = this.ball;
+    this.ad.tick(dt);
     if (this.celebrate > 0) {
       this.celebrate -= dt;
       this.integrateBall(dt, true);
@@ -1056,8 +1112,8 @@ class Football {
         else if (inp.pressed('KeyK', 'KeyJ')) this.pass(c, mx || my ? { x: c.fx, y: c.fy } : null);
       } else if (inp.pressed('Space', 'Mouse0') && b.owner && b.owner.team === 1 && Math.hypot(b.owner.x - c.x, b.owner.y - c.y) < 1.5) {
         // Contrasto
-        if (Math.random() < 0.55) { b.owner.stun = 0.7; b.owner = c; b.last = 0; audio.kick(0.4); }
-        else c.stun = 0.45;
+        if (Math.random() < 0.6 - this.skill * 0.15) { b.owner.stun = 0.7; b.owner = c; b.last = 0; audio.kick(0.4); }
+        else { c.stun = 0.45; this.ad.punish(3); } // contrasto sbagliato: il bot riparte veloce
       }
     }
 
@@ -1077,7 +1133,7 @@ class Football {
     if (b.owner && !b.owner.gk) {
       const opp = this.nearest(1 - b.owner.team, b.x, b.y);
       if (opp.a && opp.a !== c && opp.d < 0.9 && opp.a.stun <= 0) {
-        const rate = opp.a.team === 1 ? 0.5 + this.skill * 1.5 : 1.1;
+        const rate = opp.a.team === 1 ? 0.7 + this.skill * 1.6 : 1.1;
         if (Math.random() < rate * dt) { b.owner.stun = 0.6; b.owner = opp.a; b.last = opp.a.team; audio.kick(0.35); }
       }
     }
@@ -1115,7 +1171,7 @@ class Football {
       const dGoal = Math.hypot(gx - a.x, b.y);
       const press = this.nearest(1 - a.team, a.x, a.y).d;
       const range = this.big ? 22 : 12;
-      const smart = a.team === 1 ? 0.4 + this.skill * 0.6 : 0.75;
+      const smart = a.team === 1 ? 0.5 + this.skill * 0.5 : 0.75;
       if (dGoal < range && Math.random() < dt * (1.5 + smart * 2)) { this.shoot(a); return; }
       if (press < 2.6 && Math.random() < dt * (1 + smart * 3)) { if (this.pass(a)) return; }
       if (Math.random() < dt * 0.25) { if (this.pass(a)) return; }
@@ -1166,7 +1222,7 @@ class Football {
         const r = a.gk ? 1.05 : 0.7;
         if (d > r) continue;
         if (a.gk && sp > 9) {
-          const saveP = a.team === 1 ? 0.3 + this.skill * 0.45 : 0.6;
+          const saveP = a.team === 1 ? 0.35 + this.skill * 0.45 : 0.6;
           if (Math.random() < saveP) { b.owner = a; b.last = a.team; this.holdT = 0; audio.catchBall(); this.api.message(tr('Parata!'), 900); }
           else { a.stun = 0.4; }
           break;
@@ -1197,7 +1253,7 @@ class Football {
 
   /** Rigori (dopo il golden goal senza reti): serie simulata, 5 a testa e poi a oltranza. */
   penalties() {
-    const pA = 0.78, pB = 0.62 + this.skill * 0.18;
+    const pA = 0.78, pB = 0.66 + this.skill * 0.2;
     let a = 0, b = 0, n = 0;
     while (n < 5 || a === b) {
       if (Math.random() < pA) a++;

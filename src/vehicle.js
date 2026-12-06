@@ -101,7 +101,7 @@ function twoWheel(r, tubeR) {
  * Dettagli piccoli raggruppati per materiale: tante parti (passaruota, minigonne, montanti, frecce…)
  * diventano UNA mesh per materiale, così i dettagli non moltiplicano le draw call dei veicoli parcheggiati.
  */
-class DetailBatch {
+export class DetailBatch {
   constructor() {
     this.buckets = new Map();
     this._m = new THREE.Matrix4();
@@ -348,10 +348,233 @@ function buildVespa(group, s, paint, black, chrome, headMat, tailMat, wheels, st
  * cupolino con doppio faro, plexiglass fumé, fianchetti, codone rialzato, telaio a traliccio verde (hyper),
  * forcella a steli dorati, semimanubri, dischi freno, forcellone e scarico laterale.
  */
-function buildSportBike(group, s, paint, black, chrome, headMat, tailMat, wheels, steerNodes, hyper) {
+/** Cilindro (tubo) da a a b già trasformato: per unire braccetti e halo in un DetailBatch. */
+function tubeGeo(a, b, r, seg = 8) {
+  const dir = new THREE.Vector3().subVectors(b, a);
+  const g = new THREE.CylinderGeometry(r, r, dir.length(), seg);
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize()));
+  g.translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
+  return g;
+}
+
+/** Numero di gara su tela (sfondo opzionale): muso della monoposto, cupolino e codone della MotoGP. */
+function raceNumberTexture(number, fg = '#ffffff', bg = null) {
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 64;
+  const g = c.getContext('2d');
+  if (bg) {
+    g.fillStyle = bg;
+    g.beginPath();
+    g.ellipse(64, 32, 60, 30, 0, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.font = '700 46px Oswald, Impact, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.lineWidth = 5;
+  g.strokeStyle = bg ? 'rgba(0,0,0,0)' : 'rgba(0,0,0,0.75)';
+  if (!bg) g.strokeText(String(number), 64, 35);
+  g.fillStyle = fg;
+  g.fillText(String(number), 64, 35);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Gomma da gara: spalla alta, cerchio scuro, copricerchio e banda colorata della mescola. */
+function raceWheel(r, width, band) {
+  const g = new THREE.Group();
+  const tire = new THREE.Mesh(new THREE.CylinderGeometry(r, r, width, 26), std(0x111113, { roughness: 0.88 }));
+  tire.rotation.z = Math.PI / 2;
+  const rimMat = std(0x1d1f23, { metalness: 0.75, roughness: 0.35 });
+  rimMat.userData.rim = true;
+  const rim = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.56, r * 0.56, width + 0.008, 18), rimMat);
+  rim.rotation.z = Math.PI / 2;
+  g.add(tire, rim);
+  const bandMat = std(band, { roughness: 0.6 });
+  const coverMat = std(0x2a2c31, { metalness: 0.6, roughness: 0.4 });
+  for (const sx of [-1, 1]) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(r * 0.8, 0.012, 4, 30), bandMat);
+    ring.rotation.y = Math.PI / 2;
+    ring.position.x = sx * (width / 2 + 0.002);
+    const cover = new THREE.Mesh(new THREE.CircleGeometry(r * 0.5, 18), coverMat);
+    cover.rotation.y = sx * Math.PI / 2;
+    cover.position.x = sx * (width / 2 + 0.006);
+    // Scritta sul fianco (si vede girare la ruota)
+    const logo = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.035, r * 0.42), bandMat);
+    logo.position.set(sx * (width / 2 + 0.003), r * 0.9, 0);
+    g.add(ring, cover, logo);
+  }
+  g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  return g;
+}
+
+/**
+ * Monoposto di Formula 1 (procedurale): fondo piatto, muso affusolato, ala anteriore e posteriore, pance,
+ * cofano motore con pinna e airbox, halo, ruote scoperte con braccetti e pilota con il casco (driver:
+ * nascosto in prima persona). L'abitacolo per la prima persona ha il volante con display (marcia, velocità,
+ * posizione e led di cambiata). Coordinate locali: muso verso +Z.
+ */
+function buildFormulaCar(group, s, paint, black, tailMat, wheels, steerNodes, extra) {
+  const accent = new THREE.MeshPhysicalMaterial({ color: extra.accent ?? 0xf2f2f2, metalness: 0.35, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.05 });
+  accent.userData.accent = true;
+  const carbon = std(0x15161a, { metalness: 0.35, roughness: 0.32 });
   const r = s.wheelR;
-  const fw = twoWheel(r, 0.07);
-  const rw = twoWheel(r, hyper ? 0.095 : 0.085);
+  const fz = 1.78, rz = -1.86; // assi anteriore e posteriore
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const D = new DetailBatch();
+  // Fondo piatto con i bordi
+  D.add(carbon, new THREE.BoxGeometry(1.42, 0.035, 3.3), 0, 0.075, -0.15);
+  for (const sx of [-1, 1]) D.add(carbon, new THREE.BoxGeometry(0.03, 0.06, 2.6), sx * 0.71, 0.1, -0.3);
+  // Cella di sopravvivenza e muso: sezioni arrotondate che si stringono verso la punta
+  const tub = new THREE.CylinderGeometry(0.31, 0.36, 1.7, 18);
+  tub.rotateX(Math.PI / 2);
+  tub.scale(1, 0.72, 1);
+  D.add(paint, tub, 0, 0.36, 0.45);
+  const nose = new THREE.CylinderGeometry(0.075, 0.3, 1.45, 16);
+  nose.rotateX(Math.PI / 2);
+  nose.scale(1, 0.62, 1);
+  D.add(paint, nose, 0, 0.3, 1.98, 0.07, 0, 0);
+  D.add(black, new THREE.BoxGeometry(0.42, 0.02, 0.72), 0, 0.625, -0.04); // bordo dell'abitacolo
+  // Pance laterali con le prese d'aria, coda "a bottiglia" e deviatori di flusso
+  for (const sx of [-1, 1]) {
+    D.add(paint, new THREE.BoxGeometry(0.4, 0.34, 1.55), sx * 0.52, 0.3, -0.35);
+    D.add(black, new THREE.BoxGeometry(0.34, 0.24, 0.04), sx * 0.52, 0.33, 0.43);
+    D.add(accent, new THREE.BoxGeometry(0.405, 0.05, 1.2), sx * 0.52, 0.42, -0.4);
+    D.add(paint, new THREE.BoxGeometry(0.26, 0.26, 0.9), sx * 0.36, 0.27, -1.35, 0, sx * 0.18, 0);
+    D.add(carbon, new THREE.BoxGeometry(0.02, 0.22, 0.5), sx * 0.74, 0.22, 0.75);
+  }
+  // Cofano motore con airbox sopra la testa del pilota e pinna
+  D.add(paint, extrudeProfile([[-0.32, 0.6], [-0.3, 0.9], [-0.6, 0.93], [-1.2, 0.7], [-1.95, 0.5], [-2.2, 0.36], [-2.2, 0.2], [-0.32, 0.2]], 0.38, 0.04), 0, 0, 0);
+  D.add(black, new THREE.BoxGeometry(0.2, 0.14, 0.05), 0, 0.8, -0.27);
+  D.add(accent, new THREE.BoxGeometry(0.13, 0.045, 0.09), 0, 0.97, -0.45);
+  D.add(accent, new THREE.BoxGeometry(0.012, 0.2, 1.25), 0, 0.82, -1.35, -0.3, 0, 0);
+  // Ala anteriore a tre elementi con le paratie
+  D.add(accent, new THREE.BoxGeometry(1.84, 0.025, 0.36), 0, 0.11, 2.5);
+  D.add(paint, new THREE.BoxGeometry(1.7, 0.02, 0.2), 0, 0.17, 2.36, 0.3, 0, 0);
+  D.add(accent, new THREE.BoxGeometry(1.6, 0.02, 0.14), 0, 0.22, 2.26, 0.5, 0, 0);
+  for (const sx of [-1, 1]) {
+    D.add(carbon, new THREE.BoxGeometry(0.025, 0.2, 0.55), sx * 0.93, 0.18, 2.45);
+    D.add(carbon, new THREE.BoxGeometry(0.02, 0.14, 0.3), sx * 0.1, 0.18, 2.45);
+  }
+  // Ala posteriore (piano principale + flap del DRS), paratie, pilone, beam wing e diffusore
+  D.add(accent, new THREE.BoxGeometry(1.0, 0.03, 0.32), 0, 0.82, -2.38, 0.12, 0, 0);
+  D.add(paint, new THREE.BoxGeometry(1.0, 0.02, 0.2), 0, 0.93, -2.47, 0.45, 0, 0);
+  for (const sx of [-1, 1]) D.add(paint, new THREE.BoxGeometry(0.025, 0.55, 0.6), sx * 0.51, 0.7, -2.4);
+  D.add(carbon, new THREE.BoxGeometry(0.06, 0.45, 0.12), 0, 0.55, -2.3);
+  D.add(carbon, new THREE.BoxGeometry(0.9, 0.025, 0.18), 0, 0.42, -2.38, 0.2, 0, 0);
+  D.add(carbon, new THREE.BoxGeometry(1.2, 0.03, 0.5), 0, 0.17, -2.3, 0.32, 0, 0);
+  // Halo in titanio: arco davanti al pilota, pilone centrale e attacchi alla scocca
+  const halo = new THREE.TorusGeometry(0.31, 0.022, 8, 26, Math.PI);
+  halo.rotateX(Math.PI / 2);
+  D.add(carbon, halo, 0, 0.76, 0.0);
+  D.add(carbon, tubeGeo(V(0, 0.76, 0.31), V(0, 0.58, 0.56), 0.024), 0, 0, 0);
+  for (const sx of [-1, 1]) D.add(carbon, tubeGeo(V(sx * 0.31, 0.76, 0), V(sx * 0.28, 0.6, -0.22), 0.024), 0, 0, 0);
+  // Specchietti sulle pance
+  const mirrorGlass = std(0x9fb0bf, { metalness: 0.9, roughness: 0.05 });
+  for (const sx of [-1, 1]) {
+    D.add(carbon, tubeGeo(V(sx * 0.36, 0.58, 0.42), V(sx * 0.5, 0.63, 0.36), 0.012), 0, 0, 0);
+    D.add(paint, new THREE.BoxGeometry(0.16, 0.07, 0.06), sx * 0.52, 0.64, 0.34);
+    D.add(mirrorGlass, new THREE.BoxGeometry(0.14, 0.055, 0.01), sx * 0.52, 0.64, 0.305);
+  }
+  // Sospensioni a braccetti (anteriori e posteriori)
+  for (const sx of [-1, 1]) {
+    for (const [z0, z1] of [[1.62, fz], [1.95, fz]]) {
+      D.add(carbon, tubeGeo(V(sx * 0.25, 0.5, z0), V(sx * 0.68, r + 0.1, z1), 0.014), 0, 0, 0);
+      D.add(carbon, tubeGeo(V(sx * 0.22, 0.3, z0), V(sx * 0.68, r - 0.08, z1), 0.014), 0, 0, 0);
+    }
+    for (const [z0, z1] of [[-1.62, rz], [-2.1, rz]]) {
+      D.add(carbon, tubeGeo(V(sx * 0.22, 0.48, z0), V(sx * 0.6, r + 0.1, z1), 0.014), 0, 0, 0);
+      D.add(carbon, tubeGeo(V(sx * 0.2, 0.26, z0), V(sx * 0.6, r - 0.08, z1), 0.014), 0, 0, 0);
+    }
+  }
+  // Luce posteriore antipioggia (si accende in frenata come uno stop)
+  D.add(tailMat, new THREE.BoxGeometry(0.12, 0.05, 0.03), 0, 0.33, -2.47);
+  D.build(group);
+  // Numero di gara sul muso
+  if (extra.number != null) {
+    const num = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.11), new THREE.MeshStandardMaterial({ map: raceNumberTexture(extra.number), transparent: true, roughness: 0.4, depthWrite: false }));
+    num.position.set(0, 0.486, 1.6);
+    num.rotation.set(-Math.PI / 2 + 0.165, 0, Math.PI); // segue la pendenza del muso, leggibile da dietro
+    num.userData.noShadow = true;
+    group.add(num);
+  }
+  // Ruote: anteriori più strette (sterzano), posteriori larghe
+  for (const [sx, z, front] of [[-1, fz, true], [1, fz, true], [-1, rz, false], [1, rz, false]]) {
+    const holder = new THREE.Group();
+    holder.position.set(sx * (front ? 0.79 : 0.76), r, z);
+    const w = raceWheel(r, front ? 0.3 : 0.4, extra.compound ?? 0xe8202a);
+    holder.add(w);
+    group.add(holder);
+    wheels.push({ node: w, front });
+    if (front) steerNodes.push(holder);
+  }
+  // Pilota: spalle nella scocca e casco con visiera fumé (nascosto in prima persona)
+  const driver = new THREE.Group();
+  driver.name = 'driver';
+  const suit = std(extra.accent ?? 0x2a2c31, { roughness: 0.75 });
+  const shoulders = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.26, 4, 10), suit);
+  shoulders.rotation.z = Math.PI / 2;
+  shoulders.position.set(0, 0.6, -0.2);
+  const helmetMat = new THREE.MeshPhysicalMaterial({ color: extra.helmet ?? extra.accent ?? 0xf2f2f2, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.05 });
+  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.135, 20, 14), helmetMat);
+  helmet.scale.set(0.95, 1, 1.1);
+  helmet.position.set(0, 0.76, -0.12);
+  const visor = new THREE.Mesh(new THREE.SphereGeometry(0.138, 18, 6, Math.PI / 2 - 0.85, 1.7, Math.PI / 2 - 0.42, 0.42), new THREE.MeshPhysicalMaterial({ color: 0x0c1016, roughness: 0.05, metalness: 0.5, clearcoat: 1 }));
+  visor.scale.copy(helmet.scale);
+  visor.position.copy(helmet.position);
+  const stripe = new THREE.Mesh(new THREE.TorusGeometry(0.137, 0.012, 6, 30, Math.PI), paint);
+  stripe.rotation.set(0, Math.PI / 2, 0);
+  stripe.scale.copy(helmet.scale);
+  stripe.position.copy(helmet.position);
+  driver.add(shoulders, helmet, visor, stripe);
+  group.add(driver);
+  // Abitacolo per la prima persona: volante con display, impugnature e palette
+  const cg = new THREE.Group();
+  cg.name = 'cockpit';
+  const wheelPivot = new THREE.Group();
+  // Sopra il bordo dell'abitacolo e inclinato verso gli occhi del pilota: il display resta leggibile
+  wheelPivot.position.set(0, 0.668, 0.3);
+  wheelPivot.rotation.x = 0.45;
+  const spin = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.12, 0.035), std(0x121317, { roughness: 0.5, metalness: 0.3 }));
+  spin.add(body);
+  const rubber = std(0x1b1b1d, { roughness: 0.95 });
+  for (const sx of [-1, 1]) {
+    const grip = new THREE.Mesh(new THREE.CapsuleGeometry(0.024, 0.07, 4, 10), rubber);
+    grip.position.set(sx * 0.155, -0.012, 0);
+    spin.add(grip);
+    for (const k of [0, 1]) {
+      const btn = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.01, 10), std([0xe8202a, 0x2b6cb0, 0xf2c200, 0x2f855a][k + (sx > 0 ? 2 : 0)], { roughness: 0.4 }));
+      btn.rotation.x = Math.PI / 2;
+      btn.position.set(sx * 0.095, -0.03 + k * 0.035, -0.02);
+      spin.add(btn);
+    }
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = 128; canvas.height = 64;
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const disp = new THREE.Mesh(new THREE.PlaneGeometry(0.11, 0.055), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+  disp.position.set(0, 0.008, -0.019);
+  disp.rotation.y = Math.PI;
+  spin.add(disp);
+  wheelPivot.add(spin);
+  cg.add(wheelPivot);
+  cg.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = true; } });
+  cg.visible = false;
+  const cockpit = {
+    group: cg, wheel: spin, needle: new THREE.Group(), radioTex: tex, radioCanvasText: '', formula: true,
+    display: { canvas, tex, key: '', t: 0 },
+    eye: new THREE.Vector3(0, 0.84, -0.12),
+  };
+  return { cockpit, driver };
+}
+
+function buildSportBike(group, s, paint, black, chrome, headMat, tailMat, wheels, steerNodes, hyper, race = null) {
+  const r = s.wheelR;
+  const fw = twoWheel(r, race ? 0.085 : 0.07);
+  const rw = twoWheel(r, hyper || race ? 0.1 : 0.085);
   const fHolder = new THREE.Group();
   fHolder.position.set(0, r, s.wheelBase / 2);
   fHolder.add(fw);
@@ -371,10 +594,18 @@ function buildSportBike(group, s, paint, black, chrome, headMat, tailMat, wheels
   const screen = add(new THREE.Mesh(new THREE.SphereGeometry(0.2, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), smoke), 0, 0.95, 0.42, -1.0, 0, 0);
   screen.scale.set(0.68, 0.6, 1.1);
   // Fianchetti, pancia, serbatoio, sella, codone
+  const accent = race ? new THREE.MeshPhysicalMaterial({ color: race.accent ?? 0xf2f2f2, metalness: 0.3, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.05 }) : null;
+  if (accent) accent.userData.accent = true;
   for (const sx of [-1, 1]) {
     add(new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.4, 0.78), paint), sx * 0.19, 0.62, 0.18, 0, sx * 0.08, sx * -0.1);
     if (hyper) add(new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.012, 0.1), carbon), sx * 0.25, 0.86, 0.5, 0, 0, sx * 0.25); // alette
-    add(new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.05, 0.02), black), sx * 0.24, 0.96, 0.43); // specchietti
+    if (race) {
+      // Prototipo da gara: doppie alette aerodinamiche, banda del colore della squadra, niente specchietti
+      for (const k of [0, 1]) add(new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.012, 0.11), accent), sx * 0.26, 0.82 + k * 0.07, 0.5 - k * 0.04, 0, 0, sx * (0.2 + k * 0.1));
+      add(new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.08, 0.72), accent), sx * 0.2, 0.7, 0.18, 0, sx * 0.08, sx * -0.1);
+    } else {
+      add(new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.05, 0.02), black), sx * 0.24, 0.96, 0.43); // specchietti
+    }
   }
   add(new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.12, 0.62), carbon), 0, 0.36, 0.05);
   const tank = add(new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.26, 6, 12), paint), 0, 0.9, 0.12, Math.PI / 2 - 0.25, 0, 0);
@@ -385,11 +616,27 @@ function buildSportBike(group, s, paint, black, chrome, headMat, tailMat, wheels
   // Fari: due proiettori nel cupolino; fanale e targa
   for (const sx of [-1, 1]) add(new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.035, 0.03), headMat), sx * 0.07, 0.79, 0.8, 0.25, 0, 0);
   add(new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.035, 0.03), tailMat), 0, 1.0, -0.9, -0.3, 0, 0);
-  add(new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.11, 0.01), std(0xf2f2ee)), 0, 0.72, -0.98, -0.6, 0, 0);
-  // Scarico: laterale e massiccio sulla H2R, corto sotto il codone sulla 1000
+  if (!race) add(new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.11, 0.01), std(0xf2f2ee)), 0, 0.72, -0.98, -0.6, 0, 0);
+  // Scarico: laterale e massiccio sulla H2R, corto sotto il codone sulla 1000, in titanio sul prototipo
   if (hyper) add(new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.09, 0.55, 16), chrome), 0.2, 0.52, -0.42, Math.PI / 2 - 0.35, 0, 0);
+  else if (race) add(new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.42, 14), std(0x8a8f96, { metalness: 0.9, roughness: 0.3 })), 0.12, 0.62, -0.72, Math.PI / 2 - 0.35, 0, 0);
   else add(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.35, 14), black), 0.16, 0.42, -0.5, Math.PI / 2 - 0.15, 0, 0);
-  parts.forEach((m) => { m.castShadow = true; group.add(m); });
+  // Numero di gara: tabella ovale sul cupolino e sui fianchi del codone
+  if (race && race.number != null) {
+    const front = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.08), new THREE.MeshStandardMaterial({ map: raceNumberTexture(race.number, '#111111', '#f4f4f0'), transparent: true, roughness: 0.45 }));
+    front.position.set(0, 0.87, 0.805);
+    front.rotation.x = -0.55;
+    front.userData.noShadow = true;
+    parts.push(front);
+    for (const sx of [-1, 1]) {
+      const side = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.11), new THREE.MeshStandardMaterial({ map: raceNumberTexture(race.number), transparent: true, roughness: 0.45, depthWrite: false }));
+      side.position.set(sx * 0.103, 0.97, -0.6);
+      side.rotation.set(0, sx * Math.PI / 2, -0.32 * sx);
+      side.userData.noShadow = true;
+      parts.push(side);
+    }
+  }
+  parts.forEach((m) => { m.castShadow = !m.userData.noShadow; group.add(m); });
   // Telaio a traliccio (verde Kawasaki sulla H2R) e forcellone
   for (const sx of [-1, 1]) {
     tube(group, new THREE.Vector3(sx * 0.15, 0.82, 0.42), new THREE.Vector3(sx * 0.16, 0.5, -0.18), 0.018, frameMat);
@@ -414,13 +661,14 @@ function buildSportBike(group, s, paint, black, chrome, headMat, tailMat, wheels
  * Costruisce il modello 3D.
  * Ritorna { group, wheels: [{ node, front }], steerNodes: [], lights: { head, tail }, crank, cockpit }
  */
-export function buildVehicleMesh(kind, color, style = null) {
-  const s = SPECS[kind];
+export function buildVehicleMesh(kind, color, style = null, extra = {}) {
+  const s = extra.spec || SPECS[kind];
   const group = new THREE.Group();
   const wheels = [];
   const steerNodes = [];
   let crank = null;
   let cockpit = null;
+  let driver = null;
   // Vernice a due strati: base metallizzata + trasparente lucido (clearcoat) che riflette cielo e città
   const paint = new THREE.MeshPhysicalMaterial({ color, metalness: 0.45, roughness: 0.38, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.25 });
   const black = std(0x16171a, { roughness: 0.5 });
@@ -432,7 +680,9 @@ export function buildVehicleMesh(kind, color, style = null) {
   const headMat = new THREE.MeshStandardMaterial({ color: 0xeef2f6, emissive: 0xfff2d6, emissiveIntensity: 0.05, roughness: 0.08, metalness: 0.2 });
   const tailMat = new THREE.MeshStandardMaterial({ color: 0x5a0606, emissive: 0xff1a1a, emissiveIntensity: 0.06, roughness: 0.15 });
 
-  if (!s.ride) {
+  if (!s.ride && style === 'formula') {
+    ({ cockpit, driver } = buildFormulaCar(group, s, paint, black, tailMat, wheels, steerNodes, extra));
+  } else if (!s.ride) {
     const L = s.len, W = s.wid, k = s.h / 1.45;
     const rear = -L / 2, front = L / 2;
     const bodyPts = [
@@ -529,8 +779,8 @@ export function buildVehicleMesh(kind, color, style = null) {
     if (kind === 'suv') for (const sx of [-1, 1]) D.add(chrome, new THREE.BoxGeometry(0.04, 0.05, roofLen * 0.95), sx * (W / 2 - 0.25), roofY + 0.04, roof.position.z);
     if (kind === 'sport') D.add(paint, new THREE.BoxGeometry(W * 0.75, 0.03, 0.22), 0, 0.97 * k + 0.08, rear + 0.12, 0.12, 0, 0); // spoiler
     D.build(group);
-  } else if (kind === 'moto' && (style === 'sport' || style === 'hyper')) {
-    buildSportBike(group, s, paint, black, chrome, headMat, tailMat, wheels, steerNodes, style === 'hyper');
+  } else if (kind === 'moto' && (style === 'sport' || style === 'hyper' || style === 'motogp')) {
+    buildSportBike(group, s, paint, black, chrome, headMat, tailMat, wheels, steerNodes, style === 'hyper', style === 'motogp' ? extra : null);
   } else if (kind === 'moto') {
     const r = s.wheelR;
     const fw = twoWheel(r, 0.065);
@@ -703,9 +953,9 @@ export function buildVehicleMesh(kind, color, style = null) {
     bell.position.set(-0.2, 0.68, -0.15);
     fork.add(bell);
   }
-  group.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  group.traverse((o) => { if (o.isMesh) { o.castShadow = !o.userData.noShadow; o.receiveShadow = true; } });
   if (cockpit) group.add(cockpit.group);
-  return { group, wheels, steerNodes, lights: { head: headMat, tail: tailMat }, crank, cockpit };
+  return { group, wheels, steerNodes, lights: { head: headMat, tail: tailMat }, crank, cockpit, driver };
 }
 
 let UID = 1;
@@ -728,8 +978,16 @@ export class Vehicle {
     this.color = o.color ?? def.colors[0];
     this.owner = o.owner || 'npc';
     this.uid = o.uid || `v${Date.now().toString(36)}${(UID++).toString(36)}`;
-    const built = buildVehicleMesh(this.kind, this.color, def.style || null);
+    // Città in cui si trova il mezzo (viaggi in treno) e noleggio ({ day, price, desk }) per i mezzi presi in affitto
+    this.city = o.city || null;
+    this.rental = o.rental ? { ...o.rental } : null;
+    // Mezzi da gara (monoposto F1, prototipo MotoGP): colore secondario della squadra e numero di gara
+    this.accent = o.accent ?? null;
+    this.number = o.number ?? null;
+    this.race = def.style === 'formula' || def.style === 'motogp';
+    const built = buildVehicleMesh(this.kind, this.color, def.style || null, { spec: this.baseSpec, accent: o.accent, number: o.number, helmet: o.helmet });
     this.mesh = built.group;
+    this.driverDummy = built.driver || null;
     this.wheels = built.wheels;
     this.steerNodes = built.steerNodes;
     this.lightMats = built.lights;
@@ -744,7 +1002,7 @@ export class Vehicle {
     this.fallen = false; // moto/motorino a terra dopo una caduta
     this.setLights(0, false);
     // Modello .glb opzionale (assets/models/manifest.json): sostituisce la carrozzeria procedurale
-    this.glb = models.createVehicle(this.model, this.kind, this.spec, this.color);
+    this.glb = this.race ? null : models.createVehicle(this.model, this.kind, this.spec, this.color);
     if (this.glb) {
       const keep = this.glb.replacesWheels ? [] : [...this.wheels.map((w) => w.node), ...this.steerNodes];
       for (const child of [...this.mesh.children]) {
@@ -847,7 +1105,7 @@ export class Vehicle {
   /** Display della radio nell'abitacolo. */
   setRadioText(text) {
     const c = this.cockpit;
-    if (!c || c.radioCanvasText === text) return;
+    if (!c || c.formula || c.radioCanvasText === text) return;
     c.radioCanvasText = text;
     const canvas = c.radioTex.image;
     const g = canvas.getContext('2d');
@@ -860,11 +1118,51 @@ export class Vehicle {
   /** Volante e tachimetro dell'abitacolo (prima persona). */
   updateCockpit(visible) {
     const c = this.cockpit;
+    // Monoposto: il pilota (casco e spalle) sparisce quando la camera è al suo posto
+    if (this.driverDummy) this.driverDummy.visible = !visible;
     if (!c) return;
     c.group.visible = visible;
     if (!visible) return;
     c.wheel.rotation.z = -this.steer * 2.4;
     c.needle.rotation.z = Math.PI * 0.75 - Math.min(1, Math.abs(this.speed) / 70) * Math.PI * 1.5;
+    if (c.display) this.drawWheelDisplay(c.display);
+  }
+
+  /** Display del volante della monoposto: led di cambiata, marcia, velocità e posizione in gara (~11 Hz). */
+  drawWheelDisplay(d) {
+    const now = performance.now();
+    const mph = this.speedUnit === 'mph';
+    const spd = Math.round(Math.abs(this.speed) * (mph ? 2.23694 : 3.6));
+    const leds = Math.round(Math.min(1, this.rpm || 0) * 12);
+    const key = `${this.gearLabel}|${spd}|${leds}|${this.racePos || 0}`;
+    if (key === d.key || now - d.t < 90) return;
+    d.key = key;
+    d.t = now;
+    const g = d.canvas.getContext('2d');
+    g.fillStyle = '#05070a';
+    g.fillRect(0, 0, 128, 64);
+    for (let i = 0; i < 12; i++) {
+      g.fillStyle = i < leds ? (i < 4 ? '#2bd14a' : i < 8 ? '#ff3b30' : '#3d7bff') : '#1a1d22';
+      g.fillRect(6 + i * 9.8, 4, 7, 7);
+    }
+    g.textBaseline = 'middle';
+    g.fillStyle = '#ffffff';
+    g.font = '700 34px Oswald, Impact, sans-serif';
+    g.textAlign = 'center';
+    g.fillText(this.gearLabel || 'N', 64, 40);
+    g.font = '600 15px Oswald, Impact, sans-serif';
+    g.textAlign = 'left';
+    g.fillText(String(spd), 5, 36);
+    g.fillStyle = '#8a9099';
+    g.font = '600 10px Oswald, Impact, sans-serif';
+    g.fillText(mph ? 'MPH' : 'KM/H', 5, 52);
+    if (this.racePos) {
+      g.textAlign = 'right';
+      g.fillStyle = '#ffd200';
+      g.font = '700 17px Oswald, Impact, sans-serif';
+      g.fillText(`P${this.racePos}`, 123, 40);
+    }
+    d.tex.needsUpdate = true;
   }
 
   /** Traffico: corpo cinematico mosso dal gestore del traffico (spinge il giocatore, non viene spinto). */
@@ -1086,6 +1384,7 @@ export class Vehicle {
   /** Punto del motore (locale) da cui esce il fumo. */
   smokePoint() {
     const s = this.spec;
+    if (this.def.style === 'formula') return new THREE.Vector3(0, 0.75, -1.5); // motore dietro il pilota
     return s.ride ? new THREE.Vector3(0, 0.55, 0.1) : new THREE.Vector3(0, s.h * 0.62, s.len / 2 - 0.7);
   }
 
@@ -1171,7 +1470,7 @@ export class Vehicle {
     const lost = Math.abs(this.speed) - Math.abs(measured);
     this.impact = (this.occupied || ctl) && lost > 6 ? lost : 0;
     // Danni progressivi in base alla forza dell'urto
-    if (this.impact > 0) this.applyDamage((this.impact - 4) * (s.ride ? 3.2 : 2.4));
+    if (this.impact > 0) this.applyDamage((this.impact - 4) * (s.ride ? 3.2 : 2.4) * (s.damageMul ?? 1));
     let speed = measured;
     // Motore danneggiato: meno potenza e velocità; in panne non accelera più
     const power = this.broken ? 0 : this.health < 50 ? 0.45 + this.health / 100 : 1;
@@ -1249,7 +1548,8 @@ export class Vehicle {
     }
     speed = THREE.MathUtils.clamp(speed, -s.reverseMax, Math.max(vmax, Math.min(speed, s.maxSpeed)));
     // Moto e motorini sterzano di più alle alte velocità (piega): curva più reattiva e fluida
-    const speedDamp = this.motorTwoWheel ? 1 + Math.abs(speed) / 50 : 1 + Math.abs(speed) / 30;
+    // (i mezzi da gara hanno il proprio valore: più aderenza, curvano forte anche ad alta velocità)
+    const speedDamp = 1 + Math.abs(speed) / (s.damp || (this.motorTwoWheel ? 50 : 30));
     const yawRate = this.steer * s.steer * (this.motorTwoWheel ? 1.18 : 1) * THREE.MathUtils.clamp(speed / 5, -1, 1) / speedDamp;
     v.x = fx * speed;
     v.z = fz * speed;
@@ -1271,7 +1571,7 @@ export class Vehicle {
         this.mesh.position.y += 0.05;
       } else {
         // Piega in curva stile MotoGP: molto marcata su moto e motorini, leggera sulla bici
-        const maxLean = this.kind === 'moto' ? 0.88 : this.kind === 'scooter' ? 0.66 : 0.42;
+        const maxLean = this.spec.maxLean || (this.kind === 'moto' ? 0.88 : this.kind === 'scooter' ? 0.66 : 0.42);
         const leanK = this.motorTwoWheel ? 0.09 : 0.06;
         const targetLean = this.isStatic ? 0 : THREE.MathUtils.clamp(-(this.yawRate || 0) * this.speed * leanK, -maxLean, maxLean);
         this.lean += (targetLean - this.lean) * Math.min(1, dt * (this.motorTwoWheel ? 7.5 : 5));
@@ -1396,6 +1696,10 @@ export class VehicleManager {
     this.list = [];
     this.smoke = new SmokeFX(scene);
     this._p = new THREE.Vector3();
+    // Viaggi: città attuale e veicoli rimasti in altre città (salvati così come sono, mai in scena)
+    this.city = null;
+    this.homeCity = null;
+    this.offsite = [];
   }
 
   /** Emette fumo/fuoco dai veicoli danneggiati vicini al punto di vista. */
@@ -1419,6 +1723,7 @@ export class VehicleManager {
 
   add(opts) {
     const v = new Vehicle(this.scene, this.physics, opts);
+    if (!v.city && v.owner !== 'npc') v.city = this.city;
     this.list.push(v);
     return v;
   }
@@ -1437,8 +1742,25 @@ export class VehicleManager {
     }
   }
 
+  /**
+   * Veicoli salvati: compaiono solo quelli della città attuale (i salvataggi senza città sono della città natale);
+   * gli altri restano «altrove» e tornano nel salvataggio invariati. I noleggi di altre città sono già stati resi.
+   */
   spawnSaved(saved) {
-    for (const s of saved) this.add({ ...s, owner: s.owner === 'stolen' ? 'stolen' : 'player' });
+    this.offsite = [];
+    for (const s of saved || []) {
+      const city = s.city || this.homeCity;
+      if (this.city && city && city !== this.city) {
+        if (!s.rental) this.offsite.push({ ...s, city });
+        continue;
+      }
+      this.add({ ...s, city: city || this.city, owner: s.owner === 'stolen' ? 'stolen' : 'player' });
+    }
+  }
+
+  /** Veicoli posseduti lasciati in un'altra città (per il telefono e la mappa). */
+  elsewhere() {
+    return this.offsite.map((s) => ({ ...s, name: (VEHICLE_MODELS[s.model] || VEHICLE_MODELS.berlina).name }));
   }
 
   /** Veicolo più vicino entro maxDist dal bordo. */
@@ -1468,13 +1790,20 @@ export class VehicleManager {
   }
 
   serializeOwned() {
-    return this.list
+    const here = this.list
       .filter((v) => v.owner === 'player' || v.owner === 'stolen')
-      .map((v) => ({
-        uid: v.uid, model: v.model, color: v.color, owner: v.owner, health: Math.round(v.health),
-        x: +v.body.position.x.toFixed(2), z: +v.body.position.z.toFixed(2), heading: +v.heading.toFixed(3),
-        inGarage: v.inGarage, bay: v.bay, tune: { ...v.tune },
-      }));
+      .map((v) => {
+        const o = {
+          uid: v.uid, model: v.model, color: v.color, owner: v.owner, health: Math.round(v.health),
+          x: +v.body.position.x.toFixed(2), z: +v.body.position.z.toFixed(2), heading: +v.heading.toFixed(3),
+          inGarage: v.inGarage, bay: v.bay, tune: { ...v.tune },
+        };
+        const city = v.city || this.city;
+        if (city) o.city = city;
+        if (v.rental) o.rental = { ...v.rental };
+        return o;
+      });
+    return [...here, ...this.offsite.map((s) => ({ ...s }))];
   }
 
   dispose() {

@@ -54,6 +54,10 @@ export const ITEMS = {
   medaglia_oro: { name: "Medaglia d'oro", cat: 'varie', price: 0, icon: '🥇', desc: '1° posto in un torneo della Cittadella dello Sport.', keepsake: true },
   medaglia_argento: { name: "Medaglia d'argento", cat: 'varie', price: 0, icon: '🥈', desc: '2° posto in un torneo della Cittadella dello Sport.', keepsake: true },
   medaglia_bronzo: { name: 'Medaglia di bronzo', cat: 'varie', price: 0, icon: '🥉', desc: '3° posto in un torneo della Cittadella dello Sport.', keepsake: true },
+  // Autodromo: trofei del podio di un Gran Premio (F1 o MotoGP)
+  trofeo_oro: { name: 'Trofeo del vincitore', cat: 'varie', price: 0, icon: '🏆', desc: "1° posto in un Gran Premio all'Autodromo.", keepsake: true },
+  trofeo_argento: { name: 'Trofeo del 2° classificato', cat: 'varie', price: 0, icon: '🏆', desc: "2° posto in un Gran Premio all'Autodromo.", keepsake: true },
+  trofeo_bronzo: { name: 'Trofeo del 3° classificato', cat: 'varie', price: 0, icon: '🏆', desc: "3° posto in un Gran Premio all'Autodromo.", keepsake: true },
   // Sostanze illegali (spacciatori nei vicoli). Più sono pesanti, più costano e più alterano vista e guida:
   // high = secondi di effetto · power = intensità visiva (0..1,6) · wobble = sbandamento dello sterzo (0..1)
   // · cliff = secondi di guida prima dell'allucinazione del burrone (null = solo sbandate, niente burrone)
@@ -131,7 +135,20 @@ export const VEHICLE_MODELS = {
   sportiva: { name: 'Coupé sportiva', cc: 3800, kind: 'sport', price: 135000, colors: [0xc53030, 0xd69e2e, 0x1a1a1c] },
   // Non in vendita: volanti delle pattuglie
   polizia: { name: 'Volante della Polizia', kind: 'car', price: 0, colors: [0xf2f4f7], hidden: true },
+  // Autodromo (non in vendita): monoposto e prototipo forniti dalla squadra per prove e Gran Premi.
+  // spec: aderenza (damp), piega massima (maxLean) e danni ridotti (damageMul) da mezzo da corsa
+  f1: {
+    name: 'Monoposto F1', kind: 'sport', style: 'formula', gears: 8, sound: 'formula', price: 0, colors: [0xf0b43c], hidden: true,
+    spec: { len: 5.4, wid: 1.95, h: 0.95, mass: 798, maxSpeed: 90, accel: 17, brake: 34, steer: 1.8, damp: 34, wheelR: 0.36, reverseMax: 3, damageMul: 0.35 },
+  },
+  motogp: {
+    name: 'Prototipo MotoGP', cc: 1000, kind: 'moto', style: 'motogp', gears: 6, sound: 'motogp', price: 0, colors: [0xf0b43c], hidden: true,
+    spec: { maxSpeed: 85, accel: 15.5, brake: 28, steer: 1.5, damp: 33, mass: 157, maxLean: 1.0, damageMul: 0.35 },
+  },
 };
+
+/** Casco da gara dato dalla squadra all'Autodromo (non è un oggetto dell'inventario). */
+export const RACE_HELMET = { name: 'Casco da gara', type: 'integrale', color: 0xf0b43c, accent: 0x14161a };
 
 /** Consegna a domicilio dei veicoli ordinati al telefono. */
 export const VEHICLE_DELIVERY_FEE = 250;
@@ -158,6 +175,8 @@ export const PENALTIES = {
   cigaretteAura: 2, // ogni pacchetto di sigarette comprato
   graveAura: 5, // fiori e tre «L'eterno riposo» sulla tomba di mamma e papà, una volta a settimana
   animaChristiAura: 2, // «Anima di Cristo» davanti al Cristo Velato (Napoli), una volta al giorno
+  blessingAura: 5, // benedizione pasquale della casa, una volta l'anno
+  fareEvasionAura: 5, // sul treno senza biglietto (oltre alla multa)
   sundayPrayerAura: 10, // Padre Nostro e Ave Maria in chiesa la domenica
   processionAura: 10, // fine della processione del Venerdì Santo in cattedrale
   substanceAura: 1, // appena bevi alcol o assumi una sostanza (oltre agli effetti su vista e guida)

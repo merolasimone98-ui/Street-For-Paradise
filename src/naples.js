@@ -84,7 +84,7 @@ function muralTexture(makeCanvas) {
  * Aggiunge festoni azzurri e bianchi, panni stesi, un altarino con lumini e la targa «Largo Maradona».
  */
 export function buildMaradonaQuarter(world, { signTexture, makeCanvas }) {
-  const home = world.mapData.home || { x: 0, z: 0 };
+  const home = world.mapData.home || world.homeAnchor || { x: 0, z: 0 };
   let best = null, bestD = Infinity;
   for (const b of world.mapData.buildings) {
     if (b.district !== 'poor' && b.district !== 'worker') continue;

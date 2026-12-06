@@ -500,6 +500,20 @@ export function makeHeldItem(kind) {
   } else if (kind === 'flashlight') {
     add(new THREE.CylinderGeometry(0.018, 0.022, 0.16, 12), mat(0x2a2b2e, { metalness: 0.6 }), 0, -0.02, 0.05, Math.PI / 2);
     add(new THREE.CircleGeometry(0.02, 12), new THREE.MeshBasicMaterial({ color: 0xfff6d8 }), 0, -0.02, 0.131);
+  } else if (kind && kind.startsWith('food')) {
+    // Street food nel cartoccio: carta a righe e il cibo (colore dal suffisso: food:rrggbb) che cala a ogni morso
+    const color = kind.includes(':') ? Number('0x' + kind.split(':')[1]) : 0xd9a441;
+    const paper = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.018, 0.13, 14, 1, true), mat(0xf3eee2, { roughness: 0.9, side: THREE.DoubleSide }));
+    paper.position.set(0, -0.01, 0.04);
+    g.add(paper);
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.0505, 0.044, 0.025, 14, 1, true), mat(0xc53030, { roughness: 0.8, side: THREE.DoubleSide }));
+    band.position.set(0, 0.03, 0.04);
+    g.add(band);
+    const food = new THREE.Mesh(new THREE.SphereGeometry(0.052, 14, 10), mat(color, { roughness: 0.7 }));
+    food.name = 'food';
+    food.scale.set(1, 0.8, 1);
+    food.position.set(0, 0.07, 0.04);
+    g.add(food);
   } else if (kind && kind.startsWith('glass')) {
     // Bicchiere con bevanda, ghiaccio e cannuccia (colore dal suffisso: glass:#rrggbb)
     const color = kind.includes(':') ? Number('0x' + kind.split(':')[1]) : 0xffb347;

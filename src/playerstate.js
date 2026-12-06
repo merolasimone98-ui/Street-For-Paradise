@@ -79,6 +79,20 @@ export class PlayerState {
     this.inferno = { jesus: 0, rescues: 0, ...(s.inferno || {}) };
     // Cimitero: settimana dell'ultima preghiera con i fiori sulla tomba dei genitori e fiori posati
     this.cemetery = { week: -999, flowers: null, ...(s.cemetery || {}) };
+    // Benedizione pasquale della casa: anno dell'ultima benedizione (+5 Aura una volta l'anno), rifiuti e avvisi
+    this.blessing = { year: 0, declinedDay: -1, noticeDay: -1, count: 0, ...(s.blessing || {}) };
+    // Viaggi in treno: città in cui ti trovi (null = città natale), biglietto in tasca, notti in albergo
+    this.location = { city: null, arrivedDay: 0, ...(s.location || {}) };
+    this.ticket = s.ticket && s.ticket.to ? { ...s.ticket } : null;
+    this.hotel = { city: null, nightDay: -1, ...(s.hotel || {}) };
+    this.stats.trips = this.stats.trips || 0;
+    this.stats.fares = this.stats.fares || 0;
+    // Autodromo: gare già disputate oggi (chiave "serie:giorno"), trofei, giri veloci e gare corse
+    const rc = s.racing || {};
+    this.racing = {
+      played: { ...(rc.played || {}) }, trophies: { gold: 0, silver: 0, bronze: 0, ...(rc.trophies || {}) },
+      best: { f1: null, motogp: null, ...(rc.best || {}) }, races: rc.races || 0, wins: rc.wins || 0,
+    };
     // Il telefono è un oggetto dell'inventario: si apre solo cliccandolo nel menu TAB
     if (!this.has('telefono')) this.inventory.unshift({ id: 'telefono', qty: 1 });
   }
@@ -121,6 +135,8 @@ export class PlayerState {
       hospitalBill: this.hospitalBill, high: Math.round(this.high), helmet: this.helmet, highDrug: this.highDrug,
       churchOfferings: this.churchOfferings, impound: this.impound,
       sports: { ...this.sports, played: pruneKeys(this.sports.played) }, arts: this.arts, inferno: this.inferno, cemetery: this.cemetery,
+      blessing: this.blessing, location: this.location, ticket: this.ticket, hotel: this.hotel,
+      racing: { ...this.racing, played: pruneKeys(this.racing.played) },
     };
   }
 

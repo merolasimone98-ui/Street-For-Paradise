@@ -1,7 +1,7 @@
 // Finestre di dialogo del gameplay: negozi, concessionario, banca, ATM, menù ristorante, scontrino, donazioni, guardaroba.
 import { ITEMS, CLOTHES, CLOTH_SLOTS, VEHICLE_MODELS, MENUS, SHOP_STOCK, DRINKS, TUNING, VEHICLE_DELIVERY_FEE, BARBER, DEALER_STOCK, ENGINE_STAGES, HELMETS, PENALTIES, TOW_REPAIR, itemInfo } from './items.js';
 import { calendarHtml, dayInfo, formatDate, MONTHS_IT } from './calendar.js';
-import { formatMoney } from './birthdata.js';
+import { formatMoney, getCity } from './birthdata.js';
 import { $ } from './ui.js';
 import { audio, bindUiSounds } from './audio.js';
 import { SPECS } from './vehicle.js';
@@ -547,7 +547,8 @@ export class Dialogs {
   sellVehicle() {
     const g = this.game;
     const render = (msg = '') => {
-      const list = g.vehicles.list.filter((v) => v.owner === 'player' || v.owner === 'stolen');
+      // I veicoli a noleggio non sono tuoi: si restituiscono alla stazione
+      const list = g.vehicles.list.filter((v) => (v.owner === 'player' || v.owner === 'stolen') && !v.rental);
       const rows = list.map((v) => {
         const offer = g.vehicleSellPrice(v);
         const stolen = v.owner === 'stolen';
@@ -592,11 +593,14 @@ export class Dialogs {
         </div>`;
       }).join('') || '<p class="muted">Tutti i tuoi veicoli sono in perfette condizioni.</p>';
       // Veicoli portati qui dal carro attrezzi dopo un incidente con ricovero: si ritirano riparati pagando
-      const towed = g.state.impound.map((t, i) => `<div class="shop-row">
+      // (ogni città ha la sua officina: qui solo quelli di questa città; i vecchi salvataggi sono della città natale)
+      const homeId = g.homeCity ? g.homeCity.id : g.city.id;
+      const elsewhere = g.state.impound.filter((t) => (t.city || homeId) !== g.city.id);
+      const towed = g.state.impound.map((t, i) => ((t.city || homeId) !== g.city.id ? '' : `<div class="shop-row">
           <div class="shop-icon">🚚</div>
           <div class="shop-info"><b>${esc(t.name)}</b><span>Recuperato dal carro attrezzi dopo l'incidente: riparato e pronto davanti all'officina.</span></div>
           <button class="btn-solid small" data-act="redeem" data-i="${i}">Ritira · ${formatMoney(t.cost)}</button>
-        </div>`).join('');
+        </div>`)).join('') + (elsewhere.length ? `<p class="muted">In deposito in altre città: ${elsewhere.map((t) => `${esc(t.name)} (${esc(getCity(t.city || homeId).city)})`).join(', ')}.</p>` : '');
       this.show({
         title: 'Officina · accettazione',
         subtitle: 'Il meccanico ripara carrozzeria e motore: il veicolo torna come nuovo ovunque sia parcheggiato.',

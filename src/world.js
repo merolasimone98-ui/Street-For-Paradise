@@ -9,6 +9,9 @@ import { stadiumFor } from './stadiums.js';
 import { buildCemetery } from './cemetery.js';
 import { buildRiviera } from './riviera.js';
 import { buildMaradonaQuarter } from './naples.js';
+import { buildFoodTruck } from './streetfood.js';
+import { buildStation, stationMask, stationBerm, STATION } from './railway.js';
+import { buildCircuit, circuitMask, CIRCUIT } from './circuit.js';
 
 export const BLOCK = 44;
 export const ROAD = 14;
@@ -128,10 +131,14 @@ export function terrainHeight(x, z) {
   const r = Math.max(Math.abs(x), Math.abs(z));
   if (r > PLAY_EDGE - 20) h += THREE.MathUtils.smoothstep(r, PLAY_EDGE - 20, PLAY_EDGE + 500) * (90 + 220 * terrainNoise(x * 0.6 + 300, z * 0.6 - 200));
   // Piazza del Monumento e strada d'accesso in piano
-  if (r < PLAY_EDGE) h *= 1 - Math.max(plazaMask(x, z), sportsMask(x, z), cemeteryMask(x, z));
+  if (r < PLAY_EDGE) h *= 1 - Math.max(plazaMask(x, z), sportsMask(x, z), cemeteryMask(x, z), circuitMask(x, z));
   // Riviera: spiaggia in piano e fondale marino, anche oltre il confine (si vede il mare aperto)
   const rm = rivieraMask(x, z);
   if (rm > 0) h = THREE.MathUtils.lerp(h, rivieraHeight(z), rm);
+  // Stazione: piazzale, fascio binari fino alla galleria e strada d'accesso in piano; collina sopra la galleria
+  const sm = stationMask(x, z);
+  if (sm > 0) h *= 1 - sm;
+  h += stationBerm(x, z);
   return h;
 }
 const TILE_W = 16; // metri coperti da una ripetizione della texture di facciata
@@ -147,6 +154,8 @@ export const DISTRICTS = {
   cemetery: { id: 'cemetery', name: 'Cimitero', style: 'none', minH: 0, maxH: 0, lots: [0, 0], sidewalk: 0xb9b6ae, trees: false },
   riviera: { id: 'riviera', name: 'Riviera · Lungomare', style: 'none', minH: 0, maxH: 0, lots: [0, 0], sidewalk: 0xd9cba8, trees: false },
   sport: { id: 'sport', name: 'Cittadella dello Sport', style: 'none', minH: 0, maxH: 0, lots: [0, 0], sidewalk: 0xb9b6ae, trees: false },
+  station: { id: 'station', name: 'Stazione Centrale', style: 'none', minH: 0, maxH: 0, lots: [0, 0], sidewalk: 0xb9b4aa, trees: false },
+  circuit: { id: 'circuit', name: 'Autodromo', style: 'none', minH: 0, maxH: 0, lots: [0, 0], sidewalk: 0xa9a7a1, trees: false },
   country: { id: 'country', name: 'Campagna e colline', style: 'none', minH: 0, maxH: 0, lots: [0, 0], sidewalk: 0x8f8b83, trees: false },
   plaza: { id: 'plaza', name: 'Piazza del Monumento', style: 'none', minH: 0, maxH: 0, lots: [0, 0], sidewalk: 0xb9ad97, trees: true },
 };
@@ -184,6 +193,8 @@ export const BUILDING_TYPES = {
   florist: { name: 'Fiorista', sign: '✿ FIORI', signColor: '#a6f08a', signBg: 'rgba(14,40,18,0.95)', w: 11, d: 9 },
   tobacco: { name: 'Tabacchi', sign: 'T TABACCHI', signColor: '#ffffff', signBg: 'rgba(16,30,90,0.97)', w: 10, d: 8 },
   sansevero: { name: 'Cappella Sansevero', sign: 'CAPPELLA SANSEVERO', signColor: '#f6e7b0', signBg: 'rgba(30,24,14,0.96)', w: 10, d: 16 },
+  // Lontano da casa la casa di famiglia diventa un albergo (stessa sagoma: la città non cambia)
+  hotel: { name: 'Grand Hotel', sign: 'HOTEL ★★★★', signColor: '#ffd98a', signBg: 'rgba(60,14,20,0.96)', w: 16, d: 14 },
 };
 
 /** Icone/colori per minimappa e mappa grande. */
@@ -200,8 +211,10 @@ export const MAP_ICONS = {
   dance: { color: '#ff9ad5', letter: '✦' }, music: { color: '#ffd27a', letter: '♫' },
   pastry: { color: '#ffc2d6', letter: '◕' }, florist: { color: '#a6f08a', letter: '✿' }, tobacco: { color: '#7fa2ff', letter: 'T' },
   sansevero: { color: '#f6e7b0', letter: '✝' }, cemetery: { color: '#cfd3d8', letter: '✟' }, mural: { color: '#5cc8ff', letter: '⑩' },
-  riviera: { color: '#ffe08a', letter: '☀' },
+  riviera: { color: '#ffe08a', letter: '☀' }, food: { color: '#ffb35c', letter: '♨' },
   fountain: { color: '#7fd0ff', letter: '≈' }, madonna: { color: '#9fc4ff', letter: 'M' }, crucifix: { color: '#ffe2b0', letter: '✝' },
+  station: { color: '#ff8f6b', letter: '🚆' }, hotel: { color: '#ffd98a', letter: '🛏' },
+  circuit: { color: '#e53935', letter: '🏁' },
 };
 
 function signTexture(text, color, bg) {
@@ -479,8 +492,10 @@ export class CityWorld {
    * @param {CANNON.World} physics
    * @param {{ city: object, familyId: string, seed: number }} opts
    */
-  constructor(scene, physics, { city, familyId, seed, surname = '' }) {
+  constructor(scene, physics, { city, familyId, seed, surname = '', abroad = false }) {
     this.characterSurname = surname;
+    // In viaggio (città diversa da quella natale): albergo al posto di casa, nessun garage, case in vendita con id propri
+    this.abroad = !!abroad;
     this.scene = scene;
     this.physics = physics;
     this.city = city;
@@ -537,7 +552,8 @@ export class CityWorld {
     // Monumento tipico in una piazza dedicata (solido), sfondo naturale oltre il confine.
     // Tutto ciò che segue non usa il generatore della città: disposizione e salvataggi restano identici.
     this.buildPlaza();
-    this.buildHomeGarage();
+    if (this.abroad) this.convertHomeToHotel();
+    else this.buildHomeGarage();
     this.buildTraffic();
     this.buildBarber();
     this.buildShopFront('helmets', 45);
@@ -550,12 +566,22 @@ export class CityWorld {
     this.buildShopFront('florist', 92);
     this.buildShopFront('tobacco', 104);
     const tools = { signTexture, makeCanvas, asphaltTextures, seededRandom, terrainHeight };
+    this.tools = tools;
+    this.spots = []; // punti d'interazione all'aperto ([E]): street food, stazione, autodromo…
     this.cemetery = buildCemetery(this, tools);
     this.riviera = seaCity ? buildRiviera(this, tools) : null;
     if (this.city.id === 'napoli') {
       this.buildShopFront('sansevero', 116);
       this.mural = buildMaradonaQuarter(this, tools);
     }
+    // Street food: furgoncini in piazza, fuori dallo stadio e sul lungomare (stazione e autodromo li aggiungono i loro piazzali)
+    this.buildStreetFood();
+    // Stazione ferroviaria a ovest (generatore separato: la città e i salvataggi non cambiano)
+    this.station = buildStation(this, tools);
+    this.stationDistrict = { ...DISTRICTS.station, name: this.station.name };
+    // Autodromo a nord-est (F1 e MotoGP): generatore separato, la città e i salvataggi non cambiano
+    this.circuit = buildCircuit(this, tools);
+    this.circuitDistrict = { ...DISTRICTS.circuit, name: this.circuit.name };
     this.pickDealerSpots();
     this.buildSacredSites();
   }
@@ -618,6 +644,29 @@ export class CityWorld {
       this.addShrine('crucifix', cands[j]);
     }
     this.buildExtraTrees();
+  }
+
+  /* ---------- Street food ---------- */
+  /** Furgoncino con il menù tipico della città: interazione [E] e icona sulla mappa. */
+  addFoodTruck(x, z, facing, place) {
+    const t = buildFoodTruck(this, { x, z, facing, cityId: this.city.id, place });
+    this.foodTrucks = this.foodTrucks || [];
+    this.foodTrucks.push(t);
+    this.spots.push({ kind: 'food', x: t.x, z: t.z, r: 2.3, truck: t });
+    this.mapData.landmarks = this.mapData.landmarks || [];
+    this.mapData.landmarks.push({ x, z, type: 'food', name: `Street food · ${t.name}` });
+    return t;
+  }
+
+  buildStreetFood() {
+    this.foodTrucks = this.foodTrucks || [];
+    const P = PLAZA, S = SPORTS_PARK;
+    // Piazza del Monumento: lato est del viale d'ingresso, bancone verso ovest
+    this.addFoodTruck(P.x + 36, P.z + 60, -Math.PI / 2, 'piazza');
+    // Fuori dallo stadio: tra l'ingresso dello stadio e il Centro Polisportivo
+    this.addFoodTruck(S.x - 26, S.z - S.hz + 30, -Math.PI / 2, 'stadio');
+    // Lungomare (solo città sul mare): sul lato a monte della strada, bancone verso il mare
+    if (this.riviera) this.addFoodTruck((RIVIERA.x0 + RIVIERA.x1) / 2 + 70, RIVIERA.roadZ - ROAD / 2 - 4.5, 0, 'lungomare');
   }
 
   /** Punto libero (lontano da alberi, panchine e da un punto da evitare) dentro un quadrato attorno a (cx, cz). */
@@ -804,7 +853,7 @@ export class CityWorld {
    * a casa oltre minDist metri, lontano dalle altre porte e dai bancomat. La porta va in coda all'elenco.
    */
   buildShopFront(type, minDist) {
-    const home = this.mapData.home || { x: 0, z: 0 };
+    const home = this.mapData.home || this.homeAnchor || { x: 0, z: 0 };
     let best = null, bestD = Infinity;
     for (const b of this.mapData.buildings) {
       if (b.district !== 'middle' && b.district !== 'rich' && b.district !== 'worker') continue;
@@ -1392,11 +1441,13 @@ export class CityWorld {
    * raggruppati in un corpo composto per zona di 44 m: le collisioni sono identiche, ma la fase di broadphase
    * di Cannon-es gestisce poche centinaia di corpi invece di migliaia (fisica molto più leggera e fluida).
    */
-  addStaticBox(x, y, z, hx, hy, hz) {
+  /** Scatola statica (eventualmente ruotata di rotY attorno all'asse verticale), raggruppata per zona. */
+  addStaticBox(x, y, z, hx, hy, hz, rotY = 0) {
     if (Math.max(hx, hz) > 30) {
       const body = new CANNON.Body({ mass: 0, type: CANNON.Body.STATIC, material: this.staticMaterial });
       body.addShape(new CANNON.Box(new CANNON.Vec3(hx, hy, hz)));
       body.position.set(x, y, z);
+      if (rotY) body.quaternion.setFromEuler(0, rotY, 0);
       this.physics.addBody(body);
       this.bodies.push(body);
       return body;
@@ -1413,7 +1464,8 @@ export class CityWorld {
       this.bodies.push(body);
       this.staticBuckets.set(key, body);
     }
-    body.addShape(new CANNON.Box(new CANNON.Vec3(hx, hy, hz)), new CANNON.Vec3(x - body.position.x, y, z - body.position.z));
+    const q = rotY ? new CANNON.Quaternion().setFromEuler(0, rotY, 0) : undefined;
+    body.addShape(new CANNON.Box(new CANNON.Vec3(hx, hy, hz)), new CANNON.Vec3(x - body.position.x, y, z - body.position.z), q);
     return body;
   }
 
@@ -1538,7 +1590,9 @@ export class CityWorld {
     for (let v = 0; v < mp.count; v++) {
       const x = mp.getX(v), z = mp.getZ(v);
       const r = Math.max(Math.abs(x), Math.abs(z));
-      const h = r < PLAY_EDGE + 15 ? -2 : terrainHeight(x, z);
+      // Davanti alla galleria ferroviaria le montagne (maglia larga) si abbassano: binari e imbocco restano visibili
+      const nearTunnel = Math.abs(x - STATION.x) < 60 && z > STATION.tunnelZ - 40;
+      const h = r < PLAY_EDGE + 15 || nearTunnel ? -2 : terrainHeight(x, z);
       mp.setY(v, h);
       if (h > 230) c.setRGB(0.95, 0.96, 0.98);
       else if (h > 140) c.setRGB(0.48, 0.46, 0.44);
@@ -1583,11 +1637,13 @@ export class CityWorld {
       const s = 0.8 + rng() * 0.6;
       p.set(x, y - 0.2, z);
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rng() * Math.PI * 2);
-      sc.set(s, s, s);
+      // Niente alberi su stazione e autodromo (stesse estrazioni: il generatore non cambia)
+      const onStation = stationMask(x, z) > 0.01 || circuitMask(x, z) > 0.01;
+      sc.setScalar(onStation ? 0 : s);
       m4.compose(p, q, sc);
       trunks.setMatrixAt(i, m4);
       if (pine) pineM.setMatrixAt(pi++, m4); else leaves.setMatrixAt(li++, m4);
-      this.addStaticBox(x, y + 2, z, 0.35, 2, 0.35);
+      if (!onStation) this.addStaticBox(x, y + 2, z, 0.35, 2, 0.35);
     });
     leaves.count = li;
     pineM.count = pi;
@@ -2254,7 +2310,8 @@ export class CityWorld {
             // (una sola estrazione dal generatore, come prima: la città e i salvataggi non cambiano)
             const listPrice = villas ? (390 + rng() * 500) * 1000 : (165 + rng() * 165) * 1000;
             const price = Math.round((listPrice * 0.65) / 5000) * 5000;
-            const id = `h${gj}_${gi}_${nz}_${k}`;
+            // Città visitate in viaggio: id con il prefisso della città (le case comprate a casa restano distinte)
+            const id = this.abroad ? `${this.city.id}:h${gj}_${gi}_${nz}_${k}` : `h${gj}_${gi}_${nz}_${k}`;
             const name = villas ? 'Villetta in vendita' : 'Casa in vendita';
             const door = this.addDoor('house', lx, frontZ + nz * 0.02, { ...BUILDING_TYPES.house, name }, 1.4, nz);
             door.house = { id, kind, price, tier: villas ? 'rich' : 'middle' };
@@ -2388,6 +2445,8 @@ export class CityWorld {
   /* ---------- Query ---------- */
   getDistrictAt(x, z) {
     if (Math.abs(x - PLAZA.x) < PLAZA.half + 4 && Math.abs(z - PLAZA.z) < PLAZA.half + 4) return DISTRICTS.plaza;
+    if (this.stationDistrict && x > STATION.cx0 - 6 && x < STATION.cx1 + 6 && z > STATION.platZ1 - 10 && z < STATION.courtZ1 + 6) return this.stationDistrict;
+    if (this.circuitDistrict && x > CIRCUIT.x0 && x < CIRCUIT.x1 && z > CIRCUIT.z0 && z < CIRCUIT.z1 + 2) return this.circuitDistrict;
     if (Math.abs(x - SPORTS_PARK.x) < SPORTS_PARK.hx + 4 && Math.abs(z - SPORTS_PARK.z) < SPORTS_PARK.hz + 4) return DISTRICTS.sport;
     if (Math.abs(x - CEMETERY.x) < CEMETERY.hx + 4 && Math.abs(z - CEMETERY.z) < CEMETERY.hz + 4) return DISTRICTS.cemetery;
     if (this.riviera && x > RIVIERA.x0 - 10 && x < RIVIERA.x1 + 10 && z > RIVIERA.roadZ - 12) return DISTRICTS.riviera;
@@ -2428,12 +2487,14 @@ export class CityWorld {
     this.sky.visible = v;
   }
 
-  update(t) {
+  update(t, focus = null) {
+    for (const ft of this.foodTrucks || []) ft.update(t, focus);
     // Fontane (acqua animata) ed edicole votive (lumini, fascio di luce più forte di notte)
     for (const f of this.fountains || []) f.f.update(t);
     for (const s of this.shrines || []) s.s.update(t, this.night || 0);
     if (this.riviera) this.riviera.update(t);
     if (this.cemetery) this.cemetery.update(t, this.night || 0);
+    if (this.circuit) this.circuit.update(t, focus);
     for (let i = 0; i < this.doorRings.length; i++) {
       const r = this.doorRings[i];
       r.material.opacity = 0.32 + Math.sin(t * 2.6 + i) * 0.16;
@@ -2443,10 +2504,51 @@ export class CityWorld {
   }
 
   dispose() {
+    if (this.station) this.station.dispose();
+    if (this.circuit) this.circuit.dispose();
     for (const b of this.bodies) this.physics.removeBody(b);
     this.bodies.length = 0;
     this.scene.remove(this.root);
     this.scene.remove(this.sky);
+  }
+
+  /**
+   * Lontano da casa: la casa di famiglia della griglia diventa il Grand Hotel (stessa sagoma, nessuna estrazione
+   * dal generatore). Insegna luminosa, tappeto rosso e piante all'ingresso; icona dell'albergo sulla mappa.
+   */
+  convertHomeToHotel() {
+    const door = this.doors.find((d) => d.type === 'home');
+    if (!door) return;
+    const def = BUILDING_TYPES.hotel;
+    door.type = 'hotel';
+    door.id = `hotel-${this.doors.indexOf(door)}`;
+    door.name = def.name;
+    const g = new THREE.Group();
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 1.6), new THREE.MeshBasicMaterial({ map: signTexture(def.sign, def.signColor, def.signBg), toneMapped: false }));
+    sign.position.set(0, 4.55, 0.16);
+    const carpet = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.02, 3.2), new THREE.MeshStandardMaterial({ color: 0x8a1424, roughness: 0.9 }));
+    carpet.position.set(0, 0.01, 1.7);
+    carpet.receiveShadow = true;
+    g.add(sign, carpet);
+    const pot = new THREE.MeshStandardMaterial({ color: 0xd8d2c4, roughness: 0.6 });
+    const leaf = new THREE.MeshStandardMaterial({ color: 0x2f6b35, roughness: 0.9, flatShading: true });
+    for (const sx of [-1, 1]) {
+      const vase = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.26, 0.7, 14), pot);
+      vase.position.set(sx * 1.9, 0.35, 0.6);
+      const bush = new THREE.Mesh(new THREE.IcosahedronGeometry(0.55, 1), leaf);
+      bush.position.set(sx * 1.9, 1.05, 0.6);
+      bush.castShadow = true;
+      g.add(vase, bush);
+      this.addStaticBox(door.x + sx * 1.9 * (door.nz < 0 ? -1 : 1), SIDEWALK_H + 0.5, door.z + door.nz * 0.6, 0.36, 0.5, 0.36);
+    }
+    g.position.set(door.x, SIDEWALK_H, door.z);
+    if (door.nz < 0) g.rotation.y = Math.PI;
+    this.root.add(g);
+    this.mapData.hotel = { x: door.x, z: door.z, name: def.name };
+    // I negozi aggiunti dopo la città si orientano ancora sulla casa: stessa città, stessi indirizzi
+    this.homeAnchor = this.mapData.home;
+    this.mapData.home = null;
+    this.hotelDoor = door;
   }
 }
 

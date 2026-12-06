@@ -122,7 +122,10 @@ export class Menu {
       const loc = getLocale();
       const when = date.toLocaleDateString(loc, { day: '2-digit', month: 'short' }) + ' ' +
         date.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' });
-      this.continueSub.textContent = `${c.name} ${c.surname} · ${save.age} anni · ${city.city} · ${formatMoney(save.money)} · ${when}`;
+      // In viaggio: città natale e città in cui ti trovi
+      const away = save.state && save.state.location ? save.state.location.city : null;
+      const where = away && away !== c.cityId ? `${city.city} · in viaggio a ${getCity(away).city}` : city.city;
+      this.continueSub.textContent = `${c.name} ${c.surname} · ${save.age} anni · ${where} · ${formatMoney(save.money)} · ${when}`;
     } else {
       this.continueSub.textContent = 'Nessun salvataggio trovato';
     }

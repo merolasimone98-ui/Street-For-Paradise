@@ -34,9 +34,18 @@ Poi apri `http://localhost:8080`. I moduli ES6 non funzionano aprendo `index.htm
 | ESC | Mappa · Impostazioni · Statistiche (Aura) |
 | C | Scheda personaggio |
 | V (tenuto premuto) | Salta la panoramica 0-18 anni |
+| C (all'Autodromo) | Cambia inquadratura durante prove e gare |
+| F (all'Autodromo) | Fine prove libere / ritiro dalla gara (premi due volte) |
+| E (in stazione, sul treno) | Sali sul treno in imbarco · durante il viaggio: mostra il biglietto o salta il viaggio |
 
 ## Novità
 
+- **Autodromo F1 e MotoGP** (a nord-est della città): cordoli, tribune con pubblico, box e corsia box (limite 60 km/h), semaforo di partenza, tabellone dei tempi e paddock. All'Ufficio Gare (8-20) scegli prove libere o il Gran Premio del giorno: qualifica con un giro lanciato, gara di 5 giri contro 9 piloti dell'IA, penalità per il taglio delle curve, telemetria (marcia, settori, giro migliore, delta). Ai primi 3 premi in denaro, Aura, trofeo e cerimonia sul podio.
+- **Difficoltà più impegnativa**: bot e piloti partono dal livello scelto e si adattano alla partita (più forti se sei in vantaggio e verso la fine, ti puniscono dopo un errore, mai impossibili).
+- **Stazione internazionale** (a ovest): tabellone delle partenze, annunci, biglietteria ed emettitrici, biglietto con treno, binario, carrozza e posto. Sali con E e viaggia in Alta Velocità, EuroCity o Treno Notte (paesaggio che scorre, controllo del capotreno: senza biglietto multa e −5 Aura), oppure in aereo verso le città lontane.
+- **In viaggio**: nelle altre città dormi al **Grand Hotel** e noleggi auto, moto e Vespe al piazzale della stazione (massimo 2, si paga a giorni); i tuoi veicoli restano dove li hai lasciati.
+- **Street food**: furgoncini con il cibo tipico della città (cuoppo e panuozzo a Napoli, crêpes a Parigi, ramen a Tokyo…) in piazza, allo stadio, sul lungomare, all'autodromo e in stazione: mangia subito o porta via.
+- **Benedizione pasquale della casa**: nella settimana di Pasqua il parroco passa a benedire la casa (9-19); se lo fai entrare recita la preghiera e lascia ulivo e crocifisso sulla parete (+5 Aura, una volta l'anno).
 - **Pasticceria, Fiorista e Tabacchi** in centro: i dolci rendono più felici, i fiori si portano al cimitero, le sigarette costano € 10 e −2 Aura a pacchetto.
 - **Cimitero** a est della città: posa i fiori sulla tomba di mamma e papà e recita tre «L'eterno riposo» (+5 Aura, una volta a settimana).
 - **Riviera** nelle città sul mare: lungomare con palme, spiaggia con ombrelloni, pontile e mare fino all'orizzonte.
@@ -82,7 +91,8 @@ Poi apri `http://localhost:8080`. I moduli ES6 non funzionano aprendo `index.htm
 
 Casa con garage, Ospedale, Minimarket, Concessionario, Armeria, Boutique, 2 Farmacie, Banca con ATM, Trattoria, Pizzeria,
 Chiesa, Stazione di Polizia, Locale, Officina, case in vendita (interni diversi), Piazza del Monumento, bancomat sui marciapiedi,
-Scuola di Danza, Laboratorio Musicale, Cittadella dello Sport (Stadio e Centro Polisportivo), pedoni, senzatetto e veicoli parcheggiati.
+Scuola di Danza, Laboratorio Musicale, Cittadella dello Sport (Stadio e Centro Polisportivo), Autodromo, Stazione internazionale con autonoleggio,
+furgoncini dello street food, pedoni, senzatetto e veicoli parcheggiati. Nelle città lontane da casa: Grand Hotel.
 
 ## Struttura
 

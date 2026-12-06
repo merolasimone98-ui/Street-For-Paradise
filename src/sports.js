@@ -21,9 +21,9 @@ export const SPORTS = {
 
 /** Difficoltà dei bot (abilità 0..1). */
 export const DIFFICULTIES = {
-  facile: { label: 'Facile', skill: 0.3 },
-  media: { label: 'Media', skill: 0.6 },
-  difficile: { label: 'Difficile', skill: 0.9 },
+  facile: { label: 'Facile', skill: 0.45, desc: 'Bot reattivi: sbagliano ancora qualche colpo.' },
+  media: { label: 'Media', skill: 0.72, desc: 'Bot veloci e precisi: ogni tuo errore si paga.' },
+  difficile: { label: 'Difficile', skill: 0.95, desc: 'Bot quasi perfetti: si adattano alla gara e non mollano.' },
 };
 
 /** Premi in denaro per piazzamento [1°, 2°, 3°] (valori della richiesta). */
@@ -141,6 +141,7 @@ export class SportsCenter {
       const p = TOURNAMENT_PRIZES[id];
       return `<button class="diff-card" data-act="go" data-d="${id}">
         <b>${d.label}</b>
+        <em>${d.desc}</em>
         ${tournament ? `<span>1° ${formatMoney(p[0])} · +${TOURNAMENT_AURA[0]} Aura</span><span>2° ${formatMoney(p[1])} · +${TOURNAMENT_AURA[1]} Aura</span><span>3° ${formatMoney(p[2])} · +${TOURNAMENT_AURA[2]} Aura</span>` : '<span>Allenamento: nessun premio</span>'}
       </button>`;
     }).join('');

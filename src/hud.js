@@ -71,6 +71,18 @@ export class HUD {
       g.fillStyle = z.color;
       g.fillRect(tx(z.x0), tx(z.z0), (z.x1 - z.x0) * MAP_PPM, (z.z1 - z.z0) * MAP_PPM);
     }
+    // Tracciati (autodromo): linea spessa con bordo chiaro
+    for (const p of this.world.mapData.paths || []) {
+      g.lineJoin = 'round';
+      g.lineCap = 'round';
+      g.beginPath();
+      p.pts.forEach(([x, z], i) => (i ? g.lineTo(tx(x), tx(z)) : g.moveTo(tx(x), tx(z))));
+      if (p.closed) g.closePath();
+      if (p.edge) { g.strokeStyle = p.edge; g.lineWidth = (p.width + 3) * MAP_PPM; g.stroke(); }
+      g.strokeStyle = p.color;
+      g.lineWidth = p.width * MAP_PPM;
+      g.stroke();
+    }
     const sp = this.world.mapData.sportsPark;
     if (sp) {
       g.fillStyle = '#23262b';
@@ -100,12 +112,13 @@ export class HUD {
     this.mapImage = c;
   }
 
-  setCharacter(character, city, family) {
+  /** city = città natale; current = città in cui ti trovi (viaggi in treno), se diversa. */
+  setCharacter(character, city, family, current = null) {
     this.character = character;
     this.city = city;
     this.family = family;
     this.el.name.textContent = `${character.name} ${character.surname}`;
-    this.el.city.textContent = `${city.city}, ${city.country}`;
+    this.el.city.textContent = current && current.id !== city.id ? `${city.city}, ${city.country} · ✈ ${current.city}` : `${city.city}, ${city.country}`;
     $('hud-family').textContent = family.label;
     this.setStats(character.stats);
   }

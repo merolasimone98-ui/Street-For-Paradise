@@ -41,6 +41,10 @@ import { saintForLevel } from './saints.js';
 import { SportsCenter, stadiumFor, weekKey } from './sports.js';
 import { ArtsStudio } from './arts.js';
 import { InfernoScene } from './inferno.js';
+import { openFoodTruck } from './streetfood.js';
+import { BlessingService } from './blessing.js';
+import { RailwayService } from './journey.js';
+import { RaceService } from './racing.js';
 
 const LOOT_ITEMS = ['torcia', 'coperta', 'kit_pronto_soccorso', 'candela'];
 
@@ -53,7 +57,11 @@ const PEDESTRIANS = 52;
 // Furti (−10 Aura) e passaggio con il rosso (€ 500, −3 Aura): valori in items.js (PENALTIES)
 const THEFT_AURA = PENALTIES.theftAura;
 // Finestre che lasciano il mouse libero ma NON fermano il personaggio (si cammina e si guida)
-const NON_BLOCKING_UI = new Set(['tab', 'phone']);
+const NON_BLOCKING_UI = new Set(['tab', 'phone', 'race']);
+// Finestre con grafica propria (gare, scene, viaggio): l'HUD del gioco si nasconde
+const HUD_HIDDEN_UI = new Set(['sport', 'inferno', 'scene', 'race', 'journey']);
+// Finestre che non rilasciano il Pointer Lock (in gara la visuale col mouse resta attiva)
+const KEEP_LOCK_UI = new Set(['race']);
 const DRUNK_FAINT = 50; // oltre il 50% di ubriachezza si sviene
 const DRUNK_DECAY = 0.12; // punti di ubriachezza smaltiti al secondo
 const DRINK_SIPS = 3;
@@ -64,19 +72,27 @@ const SURFACE_BY_DOOR = {
   home: 'wood', hospital: 'tile', market: 'tile', bank: 'marble', bar: 'wood', garage: 'asphalt', weapons: 'wood',
   clothing: 'wood', pharmacy: 'tile', restaurant: 'wood', pizzeria: 'tile', church: 'marble', police: 'tile',
   cathedral: 'marble', chapel: 'marble', house: 'wood', workshop: 'asphalt', homegarage: 'asphalt', barber: 'tile', helmets: 'tile', sports: 'tile', stadium: 'grass', dance: 'wood', music: 'wood',
+  hotel: 'marble', carriage: 'tile',
 };
 
 export class Game {
   /**
-   * @param {{ renderer: THREE.WebGLRenderer, character: object, save: object|null, onExitToMenu: () => void }} opts
+   * @param {{ renderer: THREE.WebGLRenderer, character: object, save: object|null, onExitToMenu: () => void,
+   *           onTravel?: (save: object) => void }} opts
    */
-  constructor({ renderer, character, save, onExitToMenu }) {
+  constructor({ renderer, character, save, onExitToMenu, onTravel = null }) {
     this.renderer = renderer;
     this.canvas = renderer.domElement;
     this.onExitToMenu = onExitToMenu;
+    this.onTravel = onTravel; // viaggio in treno: main.js ricostruisce il gioco nella città d'arrivo
     this.character = save ? save.character : character;
-    this.city = getCity(this.character.cityId);
-    setNameCity(this.character.cityId); // nomi degli NPC coerenti con la nazione
+    // Città natale e città in cui ti trovi (viaggi in treno: state.location.city, null = a casa)
+    this.homeCity = getCity(this.character.cityId);
+    const locId = save && save.state && save.state.location ? save.state.location.city : null;
+    const locCity = locId ? getCity(locId) : null;
+    this.city = locCity && locCity.id === locId && locId !== this.homeCity.id ? locCity : this.homeCity;
+    this.abroad = this.city.id !== this.homeCity.id;
+    setNameCity(this.city.id); // nomi degli NPC coerenti con la nazione della città in cui ti trovi
     this.family = getFamily(this.character.familyId);
     this.disposed = false;
     this.locked = false;
@@ -119,8 +135,11 @@ export class Game {
     this.physics.defaultContactMaterial.friction = 0;
     this.physics.defaultContactMaterial.restitution = 0;
 
-    const seed = this.seed = this.hashSeed(`${this.character.name}|${this.character.surname}|${this.character.cityId}|${this.character.birthYear}`);
-    this.world = new CityWorld(this.scene, this.physics, { city: this.city, familyId: this.family.id, seed, surname: this.character.surname });
+    // Nella città natale il seme è quello di sempre (salvataggi invariati); ogni città visitata ha il suo
+    const seed = this.seed = this.hashSeed(`${this.character.name}|${this.character.surname}|${this.city.id}|${this.character.birthYear}`);
+    this.world = new CityWorld(this.scene, this.physics, {
+      city: this.city, familyId: this.family.id, seed, surname: this.abroad ? '' : this.character.surname, abroad: this.abroad,
+    });
     this.dayCycle = new DayCycle(this.scene, this.world);
     this.dayCycle.setupEnvironment(renderer);
 
@@ -132,6 +151,9 @@ export class Game {
     // Veicoli e NPC
     const rng = seededRandom((seed ^ 0x9e3779b9) >>> 0);
     this.vehicles = new VehicleManager(this.scene, this.physics);
+    // Veicoli salvati: in scena solo quelli di questa città, gli altri restano «altrove»
+    this.vehicles.city = this.city.id;
+    this.vehicles.homeCity = this.homeCity.id;
     this.vehicles.spawnParked(this.world.parkingSpots, rng);
     if (this.world.style.taxi) {
       for (const v of this.vehicles.list.filter((x) => !x.spec.ride).slice(0, 5)) v.mesh.traverse((o) => { if (o.isMesh && o.material.clearcoat !== undefined && o.material.opacity === 1) o.material.color.set(this.world.style.taxi); });
@@ -161,6 +183,12 @@ export class Game {
     this.procession = new Procession(this);
     // Taxi giallo chiamato dal telefono (sedile posteriore in prima persona, tassametro)
     this.taxi = new TaxiService(this);
+    // Benedizione pasquale della casa (Settimana Santa: campanello, parroco, preghiera e acqua santa)
+    this.blessing = new BlessingService(this);
+    // Stazione: biglietti, treni in banchina, viaggio in carrozza, autonoleggio e albergo
+    this.railway = new RailwayService(this);
+    // Autodromo: prove libere, qualifiche e Gran Premi di F1 e MotoGP
+    this.racing = new RaceService(this);
     this.lastJunction = null;
     this.redLightCooldown = 0;
     this.tripView = 0;
@@ -183,8 +211,11 @@ export class Game {
       this.rig.dist = this.rig.targetDist = 5.2;
     }
 
+    // Appena arrivato in treno: si scende sulla banchina accanto al treno
+    const arrived = this.railway.placeArrival();
+
     this.hud = new HUD(this.world);
-    this.hud.setCharacter(this.character, this.city, this.family);
+    this.hud.setCharacter(this.character, this.homeCity, this.family, this.city);
     this.hud.show();
 
     this.input = new Input();
@@ -220,7 +251,7 @@ export class Game {
     this.autosaver.saveNow();
 
     this.showClickToPlay(
-      save ? 'Bentornato' : `${this.character.name}, 18 anni`,
+      arrived ? (this.abroad ? `Benvenuto a ${this.city.city}` : `Bentornato a ${this.city.city}`) : save ? 'Bentornato' : `${this.character.name}, 18 anni`,
       save
         ? `${this.city.city} · ${this.currentPlaceName()} · ${formatMoney(this.state.cash)}`
         : `${this.city.city}. Esci di casa con ${formatMoney(this.state.cash)} in tasca. Clicca per iniziare.`,
@@ -248,21 +279,21 @@ export class Game {
     this._onLockChange = () => {
       this.locked = document.pointerLockElement === this.canvas;
       if (this.locked) {
-        // Una finestra si è aperta mentre il lock era in arrivo: si rilascia subito il mouse.
-        if (this.openUis.size) { document.exitPointerLock(); return; }
+        // Una finestra si è aperta mentre il lock era in arrivo: si rilascia subito il mouse (non in gara: si guida col mouse)
+        if (this.lockBlockingUis()) { document.exitPointerLock(); return; }
         this.el.ctp.classList.add('hidden');
         this.input.enabled = true;
-      } else if (!this.disposed && !this.exiting && this.openUis.size === 0 && !this.transitioning) {
+      } else if (!this.disposed && !this.exiting && this.lockBlockingUis() === 0 && !this.transitioning) {
         // ESC durante il gioco: si apre la mappa a schermo intero (il gioco NON va in pausa).
         this.openMap();
       }
     };
     this._onLockError = () => {
-      if (this.disposed || this.openUis.size) return;
+      if (this.disposed || this.lockBlockingUis()) return;
       this.showClickToPlay('Clicca per riprendere', '');
     };
     this._onCtpClick = () => this.requestLock();
-    this._onCanvasClick = () => { if (!this.locked && this.openUis.size === 0) this.requestLock(); };
+    this._onCanvasClick = () => { if (!this.locked && this.lockBlockingUis() === 0) this.requestLock(); };
     this._onVisibility = () => { if (document.visibilityState === 'hidden') this.autosaver.saveNow(); };
     this._onPageHide = () => this.autosaver.saveNow();
     this._onKey = (e) => {
@@ -325,8 +356,15 @@ export class Game {
     return n;
   }
 
+  /** Finestre aperte che hanno bisogno del cursore libero (la gara no: si guida e si guarda col mouse). */
+  lockBlockingUis() {
+    let n = 0;
+    for (const k of this.openUis) if (!KEEP_LOCK_UI.has(k)) n++;
+    return n;
+  }
+
   requestLock() {
-    if (this.disposed || this.locked || this.openUis.size) return;
+    if (this.disposed || this.locked || this.lockBlockingUis()) return;
     try {
       const r = this.canvas.requestPointerLock();
       if (r && typeof r.catch === 'function') r.catch(() => this._onLockError());
@@ -338,16 +376,16 @@ export class Game {
   /** Una finestra/menu ha bisogno del cursore: si rilascia il Pointer Lock (il mondo continua a vivere). */
   openUi(kind) {
     this.openUis.add(kind);
-    // Gare, premiazioni e lezioni hanno la propria grafica: l'HUD del gioco si nasconde
-    if (kind === 'sport' || kind === 'inferno') $('hud').style.visibility = 'hidden';
-    this.el.ctp.classList.add('hidden');
+    // Gare, premiazioni, lezioni, scene e viaggi hanno la propria grafica: l'HUD del gioco si nasconde
+    if (HUD_HIDDEN_UI.has(kind)) $('hud').style.visibility = 'hidden';
+    if (!KEEP_LOCK_UI.has(kind)) this.el.ctp.classList.add('hidden');
     if (!NON_BLOCKING_UI.has(kind)) {
       this.input.enabled = false;
       this.input.reset();
       this.hud.hidePrompt();
       audio.chainsaw(false);
     }
-    if (document.pointerLockElement) document.exitPointerLock();
+    if (document.pointerLockElement && !KEEP_LOCK_UI.has(kind)) document.exitPointerLock();
   }
 
   /**
@@ -356,9 +394,9 @@ export class Game {
    */
   closeUi(kind) {
     this.openUis.delete(kind);
-    if ((kind === 'sport' || kind === 'inferno') && !this.openUis.has('sport') && !this.openUis.has('inferno')) $('hud').style.visibility = '';
+    if (HUD_HIDDEN_UI.has(kind) && ![...this.openUis].some((k) => HUD_HIDDEN_UI.has(k))) $('hud').style.visibility = '';
     if (this.blockingUis() === 0) this.input.enabled = true;
-    if (this.openUis.size === 0 && !this.locked && !this.disposed) {
+    if (this.lockBlockingUis() === 0 && !this.locked && !this.disposed) {
       this.showClickToPlay('Clicca per riprendere', '');
       this.requestLock();
     }
@@ -409,6 +447,26 @@ export class Game {
     this.onExitToMenu();
   }
 
+  /** Notifica sul telefono (in alto a destra) con suono: app e testo. */
+  notify(app, text, icon = '📱') {
+    let box = document.getElementById('phone-notifs');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'phone-notifs';
+      document.body.appendChild(box);
+    }
+    const el = document.createElement('div');
+    el.className = 'phone-notif';
+    el.innerHTML = `<div class="pn-icon">${icon}</div><div><b></b><span></span></div>`;
+    el.querySelector('b').textContent = app;
+    el.querySelector('span').textContent = text;
+    box.appendChild(el);
+    while (box.children.length > 3) box.firstChild.remove();
+    audio.phoneNotify();
+    setTimeout(() => el.classList.add('out'), 6000);
+    setTimeout(() => el.remove(), 6500);
+  }
+
   toast(text, ms = 2600) {
     toast(text, ms);
   }
@@ -438,7 +496,12 @@ export class Game {
     if (this.disposed) return null;
     let p = this.player.body.position;
     let facing = this.player.facing;
-    if (this.interior && this.currentDoor) {
+    if (this.racing && this.racing.session && this.world.circuit) {
+      // Durante prove o gare il salvataggio rimette il giocatore nel paddock (il mezzo da gara non si salva)
+      const sp = this.world.circuit.paddockSpawn;
+      p = { x: sp.x, y: 0.65, z: sp.z };
+      facing = sp.facing;
+    } else if (this.interior && this.currentDoor) {
       const spot = this.world.doorExitSpot(this.currentDoor);
       p = { x: spot.x, y: SIDEWALK_H + 0.45, z: spot.z };
       facing = spot.facing;
@@ -499,6 +562,9 @@ export class Game {
       this.taxi.update(dt);
       this.checkRedLight(dt);
       this.hospital.update(dt);
+      // Gare dell'Autodromo (IA cinematica, fuori pista, limitatore) e treni prima del passo della fisica
+      if (this.racing.session) this.racing.update(dt);
+      this.railway.update(dt);
       this.physics.step(1 / 60, dt, 5);
       if (!this.driving && this.player.bodyInWorld && this.player.body.position.y < -20) {
         const sp = this.world.getSpawn();
@@ -531,7 +597,7 @@ export class Game {
       audio.chainsaw(false);
     }
     // Recupero: se il mouse non è catturato e nessun menu è aperto, l'invito a cliccare deve essere sempre visibile.
-    if (!this.locked && this.openUis.size === 0 && !this.transitioning && this.el.ctp.classList.contains('hidden')) {
+    if (!this.locked && this.lockBlockingUis() === 0 && !this.transitioning && this.el.ctp.classList.contains('hidden')) {
       this.showClickToPlay('Clicca per riprendere', '');
     }
     const mouse = look ? this.input.consumeMouse() : { dx: 0, dy: 0, wheel: 0 };
@@ -539,15 +605,18 @@ export class Game {
     this.input.endFrame();
 
     this.elapsed += dt;
-    this.world.update(this.elapsed);
+    this.world.update(this.elapsed, this.interior ? null : this.player.feet);
     if (this.interior) this.interior.update(dt);
     if (this.restaurant && running) this.restaurant.update(dt);
     if (!this.interior && running) this.npcs.update(dt, this.player.feet);
     if (this.workshop && running) this.workshop.update(dt);
     if (this.sportsCenter) this.sportsCenter.update(running ? dt : 0);
     if (this.arts) this.arts.update(running ? dt : 0);
+    this.blessing.update(running ? dt : 0);
     if (running) this.police.update(dt);
     this.vehicles.sync(dt);
+    this.railway.sync();
+    if (this.racing.session) this.racing.sync(dt);
     this.police.sync(dt);
     if (!this.interior) this.traffic.sync(dt);
     this.taxi.sync(dt);
@@ -829,7 +898,8 @@ export class Game {
     this.updateVehicleExtras(dt, control);
     audio.engineUpdate(v.uid, v.broken ? 0 : v.speed, v.spec.maxSpeed, ctl.throttle && !v.broken, v.gears && !v.broken ? v.rpm : null);
     if (v.impact > 0) {
-      const dmg = (v.impact - 6) * (v.spec.ride ? 5 * this.helmetFactor() : 2.5);
+      // Mezzi da gara: scocca e tuta protettive (spec.damageMul)
+      const dmg = (v.impact - 6) * (v.spec.ride ? 5 * this.helmetFactor() : 2.5) * (v.spec.damageMul ?? 1);
       audio.crash(v.impact / 10);
       if (dmg > 1) {
         this.state.damage(dmg);
@@ -1020,7 +1090,8 @@ export class Game {
       this.player.rideQuat = v.mesh.quaternion;
       this.player.rideLean = v.lean;
       this.player.pedalPhase = v.crank ? v.pedalPhase : null; // bici: le gambe pedalano
-      this.player.showHelmet(this.state.helmet && this.state.has(this.state.helmet) ? this.state.helmet : null);
+      // In gara il casco da gara della squadra, altrimenti quello scelto nell'inventario
+      this.player.showHelmet((this.racing && this.racing.helmetFor(v)) || (this.state.helmet && this.state.has(this.state.helmet) ? this.state.helmet : null));
       this.player.setPose('ride', seat, v.heading);
     } else {
       const p = v.position;
@@ -1076,11 +1147,35 @@ export class Game {
     this.toast(`Il barista ti serve: ${drink.name}`, 1800);
   }
 
+  /** Street food "Mangia qui": il piatto in mano, tre morsi (stessa animazione del bere), poi salute, energia e Felicità. */
+  startEating(food) {
+    if (this.drinking || this.transitioning) return false;
+    this.rig.firstPerson = false;
+    this.player.phone = false;
+    this.player.setHeld('food:' + food.color);
+    this.player.drinkT = 0;
+    this.drinking = { drink: food, food: true, t: 0, dur: DRINK_SIPS * SIP_TIME, sip: -1 };
+    this.toast(`Buon appetito: ${food.name}`, 1800);
+    return true;
+  }
+
   updateDrinking(dt) {
     const d = this.drinking;
     d.t += dt;
     const sip = Math.floor(d.t / SIP_TIME);
     this.player.drinkT = (d.t % SIP_TIME) / SIP_TIME;
+    if (d.food) {
+      if (sip !== d.sip && sip < DRINK_SIPS) {
+        d.sip = sip;
+        setTimeout(() => { if (!this.disposed) audio.eat(); }, SIP_TIME * 450);
+        const held = this.player.mesh.userData.holdR.children[0];
+        const bite = held && held.getObjectByName('food');
+        if (bite) bite.scale.setScalar(Math.max(0.35, 1 - sip * 0.25));
+      }
+      this.hud.setProgress(Math.min(1, d.t / d.dur), `Mangi: ${d.drink.name}`);
+      if (d.t >= d.dur) this.finishEating();
+      return;
+    }
     if (sip !== d.sip && sip < DRINK_SIPS) {
       d.sip = sip;
       setTimeout(() => { if (!this.disposed) audio.drink(); }, SIP_TIME * 450);
@@ -1091,6 +1186,19 @@ export class Game {
     }
     this.hud.setProgress(Math.min(1, d.t / d.dur), `Bevi: ${d.drink.name}`);
     if (d.t >= d.dur) this.finishDrink();
+  }
+
+  finishEating() {
+    const f = this.drinking.drink;
+    const st = this.state;
+    this.drinking = null;
+    this.player.drinkT = null;
+    this.hud.setProgress(null);
+    this.player.updateHeld(st.equipped);
+    st.heal(f.heal || 0);
+    if (f.stamina) st.restoreStamina(f.stamina);
+    st.changeHappiness(Math.max(1, Math.min(4, (f.heal || 0) / 6)) + (f.happy || 0), `Street food: ${f.name}`);
+    this.toast(`${f.name}: +${f.heal || 0} salute${f.stamina ? ` · +${f.stamina} energia` : ''} · +Felicità`, 2600);
   }
 
   finishDrink() {
@@ -1187,6 +1295,8 @@ export class Game {
       this.toast(`Buon compleanno! Ora hai ${this.age} anni.`, 3500);
     }
     this.checkChurchAbsence();
+    // Autonoleggio: un altro giorno di noleggio per i veicoli presi alla stazione
+    if (this.railway) this.railway.onNewDay();
     // Aura a zero: penalità di € 1.000 al giorno finché non risali (i contanti possono andare in debito)
     if (this.state.aura <= 0.05) {
       const pen = SERVICE_PRICES.zeroAuraPenalty;
@@ -1266,6 +1376,11 @@ export class Game {
     if (this.driving) {
       fLabel = `scendere ${{ bike: 'dalla bici', scooter: 'dal motorino', moto: 'dalla moto' }[this.driving.kind] || `dall'${KIND_LABEL[this.driving.kind]}`}`;
       fAction = () => this.exitVehicle();
+      // All'Autodromo con il mezzo da gara: F = fine prove / rinuncia alla qualifica / ritiro (con conferma)
+      if (this.racing.session && this.driving === this.racing.vehicle) {
+        fLabel = this.racing.session.mode === 'practice' ? 'terminare le prove libere' : 'ritirarti dalla gara';
+        fAction = () => this.racing.retire();
+      }
       // Davanti alla serranda di casa: suggerimento (una volta per avvicinamento) per entrare in garage guidando
       const gd = this.garage.door;
       if (gd && !this.interior && (this.driving.owner === 'player' || this.driving.owner === 'stolen')) {
@@ -1327,11 +1442,19 @@ export class Game {
         if (d < 2.0) consider(d - 0.3, this.statueLabel(s.kind), () => this.prayAtShrine(s));
       }
       // Cimitero: tomba di mamma e papà
-      const tomb = this.world.cemetery && this.world.cemetery.tomb;
+      // La tomba di mamma e papà è nel cimitero della città natale
+      const tomb = !this.abroad && this.world.cemetery && this.world.cemetery.tomb;
       if (tomb) {
         const d = Math.hypot(feet.x - tomb.px, feet.z - tomb.pz);
         if (d < 1.8) consider(d - 0.2, this.graveLabel(), () => this.visitParentsGrave());
       }
+      // Punti d'interesse all'aperto: furgoncini dello street food, stazione, autodromo…
+      for (const sp of this.world.spots || []) {
+        const d = Math.hypot(feet.x - sp.x, feet.z - sp.z);
+        if (d < sp.r) consider(d - 0.1, this.spotLabel(sp), () => this.runSpot(sp));
+      }
+      // Stazione: salire sul treno in banchina («Imbarco»)
+      this.railway.consider(feet, consider);
       // Napoli: murales di Maradona
       const mural = this.world.mural;
       if (mural) {
@@ -1384,6 +1507,17 @@ export class Game {
     if (fAction && this.input.consumePressed('KeyF')) fAction();
   }
 
+  /** Etichetta del prompt [E] per un punto d'interesse all'aperto (world.spots). */
+  spotLabel(sp) {
+    if (sp.kind === 'food') return `ordinare da ${sp.truck.name} (street food)`;
+    return typeof sp.label === 'function' ? sp.label() : sp.label || '';
+  }
+
+  runSpot(sp) {
+    if (sp.kind === 'food') openFoodTruck(this, sp.truck);
+    else if (sp.act) sp.act(this);
+  }
+
   runInteraction(it) {
     const st = this.state;
     switch (it.action) {
@@ -1398,8 +1532,18 @@ export class Game {
           this.toast('Questa casa non è tua: comprala per poterci dormire.', 2600);
           break;
         }
+        // Albergo: si dorme solo con la camera prenotata alla reception (una notte)
+        if (this.currentDoor && this.currentDoor.type === 'hotel') {
+          if (!this.railway.hotelBooked()) {
+            this.toast('Prima prenota la camera alla reception.', 2600);
+            break;
+          }
+          if (this.transitioning) break;
+          st.hotel.nightDay = -1;
+        }
         this.sleep(it.data);
         break;
+      case 'hoteldesk': this.railway.hotelDesk(); break;
       case 'bar': this.dialogs.barMenu((drink) => this.startDrink(drink)); break;
       case 'sellcar': this.dialogs.sellVehicle(); break;
       case 'mechanic':
@@ -1811,6 +1955,7 @@ export class Game {
   canStartInferno() {
     if (this.transitioning || this.paradise || this.action || this.drinking || this.knockdown) return false;
     if (this.openUis.has('sport') || this.openUis.has('prayer') || this.prayers.active) return false;
+    if (this.openUis.has('journey') || this.openUis.has('race') || (this.railway && this.railway.trip)) return false;
     if (this.taxi && this.taxi.car && (this.taxi.riding || this.taxi.state === 'boarded')) return false;
     if (this.hospital && this.hospital.seq != null) return false;
     return true;
@@ -1984,7 +2129,7 @@ export class Game {
       .map((v) => {
         const inG = v.inGarage && gd;
         return {
-          uid: v.uid, name: v.name + (v.owner === 'stolen' ? ' (rubato)' : ''), inGarage: v.inGarage, health: v.health, kind: v.kind,
+          uid: v.uid, name: v.name + (v.owner === 'stolen' ? ' (rubato)' : ''), inGarage: v.inGarage, health: v.health, kind: v.kind, rental: !!v.rental,
           x: inG ? gd.x : v.body.position.x, z: inG ? gd.z : v.body.position.z,
         };
       });
@@ -2114,9 +2259,19 @@ export class Game {
   towToWorkshop(v) {
     if (!v || v.owner !== 'player' || v.inGarage || !this.vehicles.list.includes(v)) return null;
     if (v.health >= 99) return null;
+    // Veicolo a noleggio: il carro attrezzi lo riporta all'autonoleggio, si pagano i danni
+    if (v.rental) {
+      const fee = this.railway.damageFee(v);
+      this.state.cash -= fee;
+      if (this.lastRide && this.lastRide.v === v) this.lastRide = null;
+      this.vehicles.remove(v);
+      this.state.vehicles = this.vehicles.serializeOwned();
+      return { name: v.name, cost: fee, rental: true };
+    }
     const dmg = Math.min(1, Math.max(0, (100 - v.health) / 100));
     const cost = Math.round((TOW_REPAIR.min + (TOW_REPAIR.max - TOW_REPAIR.min) * dmg) / 50) * 50;
-    this.state.impound.push({ uid: v.uid, model: v.model, name: v.name, color: v.color, tune: { ...v.tune }, cost });
+    // Deposito dell'officina della città in cui è avvenuto l'incidente
+    this.state.impound.push({ uid: v.uid, model: v.model, name: v.name, color: v.color, tune: { ...v.tune }, cost, city: this.city.id });
     if (this.lastRide && this.lastRide.v === v) this.lastRide = null;
     this.vehicles.remove(v);
     this.state.vehicles = this.vehicles.serializeOwned();
@@ -2205,8 +2360,8 @@ export class Game {
       this.toast(`${v.name} è in panne: il motore non parte. Serve il meccanico dell'Officina.`, 3200);
       return;
     }
-    audio.engineIgnition(v.kind);
-    audio.engineStart(v.uid, v.kind);
+    audio.engineIgnition(v.def.sound || v.kind);
+    audio.engineStart(v.uid, v.def.sound || v.kind);
     if (v.spec.ride && v.kind !== 'bike' && !this.state.stats.wheelieTip) {
       this.state.stats.wheelieTip = 1;
       this.toast(v.kind === 'bike'
@@ -2283,7 +2438,9 @@ export class Game {
         }
         v.teleport(spot.x, spot.z, spot.heading, 0);
         if (this.interior) v.mesh.visible = false;
-        this.toast(`Il garage è pieno: ${v.name} ti aspetta in strada davanti a casa.`, 4200);
+        this.toast(this.abroad
+          ? `${v.name} ti aspetta in strada davanti al concessionario di ${this.city.city}. Il garage di casa è a ${this.homeCity.city}.`
+          : `Il garage è pieno: ${v.name} ti aspetta in strada davanti a casa.`, 4200);
       }
       this.state.vehicles = this.vehicles.serializeOwned();
     } catch (e) {
@@ -2304,6 +2461,8 @@ export class Game {
   taxiDestinations() {
     const st = this.state;
     const list = [this.plazaTaxiDoor()];
+    if (this.world.station) list.push(this.world.station.taxiDoor);
+    if (this.world.circuit) list.push(this.world.circuit.taxiDoor);
     for (const d of this.world.doors) {
       if (d.type === 'house' && !st.houses.includes(d.house.id)) continue;
       if (d.type === 'homegarage') continue;
@@ -2587,7 +2746,9 @@ export class Game {
   announceTow(towed) {
     if (!towed || this.disposed) return;
     setTimeout(() => {
-      if (!this.disposed) this.toast(`Il carro attrezzi ha portato ${towed.name} all'Officina (O sulla mappa): ritiralo riparato pagando ${formatMoney(towed.cost)}.`, 5200);
+      if (this.disposed) return;
+      if (towed.rental) this.toast(`Il carro attrezzi ha riportato ${towed.name} all'autonoleggio della stazione: addebito per i danni ${formatMoney(towed.cost)}.`, 5200);
+      else this.toast(`Il carro attrezzi ha portato ${towed.name} all'Officina (O sulla mappa): ritiralo riparato pagando ${formatMoney(towed.cost)}.`, 5200);
     }, 4500);
   }
 
@@ -2775,6 +2936,10 @@ export class Game {
           festive: dayInfo(this.today()).red,
           // Stadio: nome reale e squadre della città
           stadium: stadiumFor(this.city.id),
+          // Casa benedetta a Pasqua: crocifisso e ramoscello d'ulivo
+          blessed: door.type === 'home' && !!this.state.blessing.year,
+          // Carrozza del treno: tipo di treno, classe, treno + volo
+          journey: door.journey || null,
         },
       });
     } catch (e) {
@@ -2893,7 +3058,7 @@ export class Game {
   }
 
   homeDistrictName() {
-    const h = this.world.mapData.home;
+    const h = this.world.mapData.home || this.world.mapData.hotel;
     return h ? this.world.getDistrictAt(h.x, h.z).name : '—';
   }
 
@@ -2935,6 +3100,11 @@ export class Game {
     this.traffic.dispose();
     this.hospital.dispose();
     this.prayers.dispose();
+    if (this.railway) this.railway.dispose();
+    if (this.racing) this.racing.dispose();
+    this.blessing.dispose();
+    const notifs = document.getElementById('phone-notifs');
+    if (notifs) notifs.remove();
     this.procession.dispose();
     this.taxi.dispose();
     this.renderer.toneMappingExposure = 1; // il menu principale torna all'esposizione neutra

@@ -82,7 +82,7 @@ async function enterGame({ character, save }) {
     app.intro = null;
   }
   try {
-    app.game = new Game({ renderer, character, save, onExitToMenu: () => backToMenu() });
+    app.game = new Game({ renderer, character, save, onExitToMenu: () => backToMenu(), onTravel: (s) => travel(s) });
   } catch (e) {
     console.error(e);
     app.game = null;
@@ -95,6 +95,22 @@ async function enterGame({ character, save }) {
   app.game.resize(window.innerWidth, window.innerHeight);
   app.state = 'game';
   await fadeTo(0, 1.3);
+}
+
+/**
+ * Viaggio in treno (o treno + aereo): la partita si salva, il mondo della città di partenza si smonta e si
+ * ricostruisce quello della città d'arrivo con lo stesso salvataggio (lo schermo è già nero).
+ */
+async function travel(save) {
+  if (app.state !== 'game' || !save) return;
+  app.state = 'transition';
+  await fadeTo(1, 0.15, '#000');
+  audio.stopAllLoops();
+  if (app.game) {
+    app.game.dispose();
+    app.game = null;
+  }
+  await enterGame({ character: null, save });
 }
 
 async function backToMenu() {

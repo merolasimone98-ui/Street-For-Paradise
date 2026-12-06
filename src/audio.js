@@ -190,6 +190,20 @@ class AudioEngine {
     this.tone({ type: 'sine', freq: 1760, start: 0.03, dur: 0.25, gain: 0.08, reverb: 0.3 });
     this.tone({ type: 'sine', freq: 2637, start: 0.08, dur: 0.3, gain: 0.06, reverb: 0.3 });
   }
+  /** Campanello di casa: «din-don». */
+  doorbell() {
+    this.tone({ type: 'sine', freq: 659, dur: 0.95, gain: 0.16, reverb: 0.25 });
+    this.tone({ type: 'sine', freq: 1318, dur: 0.6, gain: 0.035, reverb: 0.2 });
+    this.tone({ type: 'sine', freq: 523, start: 0.6, dur: 1.3, gain: 0.16, reverb: 0.3 });
+    this.tone({ type: 'sine', freq: 1046, start: 0.6, dur: 0.8, gain: 0.035, reverb: 0.25 });
+  }
+
+  /** Aspersione con l'acqua santa: fruscio e gocce leggere. */
+  sprinkle() {
+    this.burst({ dur: 0.3, gain: 0.06, type: 'highpass', freq: 3200, q: 0.8, reverb: 0.3 });
+    for (let i = 0; i < 6; i++) this.burst({ start: 0.12 + i * 0.05 + Math.random() * 0.05, dur: 0.03, gain: 0.035, type: 'bandpass', freq: 3800 + Math.random() * 2600, q: 3 });
+  }
+
   phoneNotify() {
     this.tone({ type: 'sine', freq: 1318.5, dur: 0.18, gain: 0.14, reverb: 0.25 });
     this.tone({ type: 'sine', freq: 1760, start: 0.14, dur: 0.32, gain: 0.14, reverb: 0.25 });
@@ -480,20 +494,21 @@ class AudioEngine {
       o1.type = kind === 'scooter' ? 'square' : 'sawtooth';
       o2.type = 'sawtooth';
       sub.type = 'sine';
-      o2.detune.value = kind === 'moto' ? 9 : 14;
-      const dist = this.distortion(kind === 'moto' ? 18 : kind === 'scooter' ? 25 : kind === 'sport' ? 12 : 6);
+      // formula (monoposto F1) e motogp (prototipo): motori da corsa che salgono molto di giri
+      o2.detune.value = kind === 'moto' || kind === 'motogp' ? 9 : kind === 'formula' ? 6 : 14;
+      const dist = this.distortion({ moto: 18, scooter: 25, sport: 12, formula: 10, motogp: 16 }[kind] || 6);
       const f = c.createBiquadFilter();
       f.type = 'lowpass';
-      f.frequency.value = kind === 'scooter' ? 2200 : 900;
+      f.frequency.value = kind === 'scooter' ? 2200 : kind === 'formula' || kind === 'motogp' ? 1400 : 900;
       f.Q.value = 2;
       const mix = c.createGain(); mix.gain.value = 0.5;
       o1.connect(mix); o2.connect(mix);
       mix.connect(dist).connect(f).connect(out);
-      const subG = c.createGain(); subG.gain.value = kind === 'scooter' ? 0.1 : 0.45;
+      const subG = c.createGain(); subG.gain.value = kind === 'scooter' ? 0.1 : kind === 'formula' ? 0.28 : 0.45;
       sub.connect(subG).connect(out);
       // Scoppiettio del motore (modulazione d'ampiezza)
       const am = c.createOscillator(); am.type = 'square';
-      const amG = c.createGain(); amG.gain.value = kind === 'moto' || kind === 'scooter' ? 0.35 : 0.15;
+      const amG = c.createGain(); amG.gain.value = { moto: 0.35, scooter: 0.35, motogp: 0.28, formula: 0.1 }[kind] ?? 0.15;
       const amBias = c.createGain(); amBias.gain.value = 1;
       am.connect(amG).connect(mix.gain);
       // Armonico superiore (ronzio meccanico ai giri alti) e aspirazione/scarico (rumore filtrato che segue i giri)
@@ -531,23 +546,24 @@ class AudioEngine {
       return;
     }
     // Cambio automatico simulato: il regime sale e scende a ogni marcia
-    const gears = e.kind === 'scooter' ? 1 : e.kind === 'moto' ? 6 : 5;
+    const gears = { scooter: 1, moto: 6, motogp: 6, formula: 8 }[e.kind] || 5;
     const g = Math.min(gears - 1, Math.floor(ratio * gears));
     const inGear = rpmOverride != null ? Math.max(0, Math.min(1, rpmOverride)) : gears === 1 ? ratio : ratio * gears - g;
     const rpm = 0.18 + inGear * 0.75 + (throttle ? 0.07 : 0);
-    const base = { car_small: 34, car: 30, suv: 26, sport: 40, moto: 46, scooter: 70 }[e.kind] || 30;
-    const span = { car_small: 95, car: 90, suv: 70, sport: 150, moto: 170, scooter: 210 }[e.kind] || 90;
+    const base = { car_small: 34, car: 30, suv: 26, sport: 40, moto: 46, scooter: 70, formula: 72, motogp: 70 }[e.kind] || 30;
+    const span = { car_small: 95, car: 90, suv: 70, sport: 150, moto: 170, scooter: 210, formula: 330, motogp: 300 }[e.kind] || 90;
+    const racer = e.kind === 'formula' || e.kind === 'motogp';
     const f = base + rpm * span;
     e.o1.frequency.setTargetAtTime(f, t, 0.06);
     e.o2.frequency.setTargetAtTime(f * 1.005, t, 0.06);
     e.sub.frequency.setTargetAtTime(f / 2, t, 0.06);
-    e.am.frequency.setTargetAtTime(f / (e.kind === 'moto' ? 2 : 4), t, 0.06);
-    e.filter.frequency.setTargetAtTime((e.kind === 'scooter' ? 1500 : 500) + rpm * (throttle ? 2200 : 1100), t, 0.08);
-    const vol = (e.kind === 'scooter' ? 0.07 : e.kind === 'moto' ? 0.12 : 0.1) * (0.55 + rpm * 0.6 + (throttle ? 0.25 : 0));
+    e.am.frequency.setTargetAtTime(f / (e.kind === 'moto' || e.kind === 'motogp' ? 2 : 4), t, 0.06);
+    e.filter.frequency.setTargetAtTime((e.kind === 'scooter' ? 1500 : racer ? 900 : 500) + rpm * (throttle ? (racer ? 3200 : 2200) : 1100), t, 0.08);
+    const vol = (e.kind === 'scooter' ? 0.07 : e.kind === 'moto' || e.kind === 'motogp' ? 0.12 : e.kind === 'formula' ? 0.11 : 0.1) * (0.55 + rpm * 0.6 + (throttle ? 0.25 : 0));
     e.out.gain.setTargetAtTime(vol * level, t, 0.08);
     // Armonico e aspirazione: crescono con i giri e con il gas
     e.o3.frequency.setTargetAtTime(f * 2.02, t, 0.06);
-    e.o3g.gain.setTargetAtTime((0.02 + rpm * 0.08) * (e.kind === 'sport' || e.kind === 'moto' ? 1.4 : 1), t, 0.08);
+    e.o3g.gain.setTargetAtTime((0.02 + rpm * 0.08) * (racer ? 1.7 : e.kind === 'sport' || e.kind === 'moto' ? 1.4 : 1), t, 0.08);
     e.inF.frequency.setTargetAtTime(300 + rpm * (e.kind === 'scooter' ? 2600 : 1800), t, 0.08);
     e.inG.gain.setTargetAtTime((throttle ? 0.18 : 0.06) * (0.3 + rpm), t, 0.1);
     // Cambiata: il regime crolla di colpo → breve "sbuffo" dello scarico
@@ -571,6 +587,47 @@ class AudioEngine {
     this.tone({ type: 'sawtooth', freq: 40, freqEnd: 90, start: 0.4, dur: 0.5, gain: 0.08 });
   }
 
+  /**
+   * Autodromo: rombo dei cordoli (la frequenza segue la velocità) e stridio delle gomme in frenata/curva al limite.
+   * Livelli 0..1 (0 = silenzio); chiamare ogni fotogramma durante prove e gare.
+   */
+  raceSurface(kerb, squeal, speed = 0) {
+    this.setLoopLevel('kerb', kerb, () => {
+      const c = this.ctx;
+      const src = c.createBufferSource(); src.buffer = this.brownBuf; src.loop = true;
+      const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 280;
+      const am = c.createGain(); am.gain.value = 0.5;
+      const lfo = c.createOscillator(); lfo.type = 'square'; lfo.frequency.value = 30;
+      const lfoG = c.createGain(); lfoG.gain.value = 0.5;
+      lfo.connect(lfoG).connect(am.gain);
+      const g = c.createGain();
+      src.connect(f).connect(am).connect(g);
+      src.start(); lfo.start();
+      return { nodes: [src, lfo], gain: g, max: 0.32, lfo };
+    });
+    const k = this.loops.kerb;
+    if (k && k.lfo) k.lfo.frequency.setTargetAtTime(8 + Math.min(60, Math.abs(speed) * 0.9), this.t, 0.1);
+    this.setLoopLevel('squeal', squeal, () => {
+      const c = this.ctx;
+      const src = c.createBufferSource(); src.buffer = this.noiseBuf; src.loop = true;
+      const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 2300; f.Q.value = 9;
+      const lfo = c.createOscillator(); lfo.frequency.value = 7;
+      const lfoG = c.createGain(); lfoG.gain.value = 260;
+      lfo.connect(lfoG).connect(f.frequency);
+      const g = c.createGain();
+      src.connect(f).connect(g);
+      src.start(); lfo.start();
+      return { nodes: [src, lfo], gain: g, max: 0.3 };
+    });
+  }
+
+  /** Semaforo di partenza: un bip per ogni luce rossa che si accende, poi (n = 0) lo spegnimento: via! */
+  startLight(n) {
+    if (!this.ready) return;
+    if (n > 0) this.tone({ type: 'square', freq: 620, dur: 0.16, gain: 0.06 });
+    else this.tone({ type: 'square', freq: 1240, dur: 0.34, gain: 0.07 });
+  }
+
   stopAllLoops() {
     for (const id of [...this.engines.keys()]) this.engineStop(id);
     this.chainsaw(false);
@@ -578,7 +635,7 @@ class AudioEngine {
     this.radioStop();
     this.heartMonitor(false);
     if (this.fountainGain) this.fountainGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.1);
-    for (const name of ['crowd', 'city', 'wind']) this.setLoopLevel(name, 0, () => null);
+    for (const name of ['crowd', 'city', 'wind', 'train', 'trainCabin', 'planeCabin', 'kerb', 'squeal']) this.setLoopLevel(name, 0, () => null);
   }
 
   /* ---------- Musica ---------- */
@@ -1230,6 +1287,161 @@ class AudioEngine {
       for (const b of [1, 2]) for (const n of ch) this.note(out, { type: 'triangle', freq: midi(n), start: t + b * beat, dur: 0.28, gain: 0.03, attack: 0.005 });
       this.note(out, { type: 'sawtooth', freq: midi(mel[m % mel.length]), start: t, dur: beat * 3, gain: 0.04, attack: 0.12, filter: 2400, vibrato: 14 });
     }
+  }
+
+  /* ---------- Treni, stazione e aereo ---------- */
+  /** Nota tenuta (attacco, sostegno, rilascio) verso una destinazione: trombe dei treni e avvisi. */
+  held(dest, { type = 'sine', freq, start = 0, dur = 1, gain = 0.1, attack = 0.04, release = 0.15, filter = 0 }) {
+    const c = this.ctx;
+    const t0 = this.t + start;
+    const o = c.createOscillator();
+    o.type = type;
+    o.frequency.value = freq;
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(gain, t0 + attack);
+    g.gain.setValueAtTime(gain, t0 + Math.max(attack, dur - release));
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    let node = o.connect(g);
+    if (filter) { const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = filter; node = node.connect(f); }
+    node.connect(dest);
+    o.start(t0);
+    o.stop(t0 + dur + 0.05);
+  }
+
+  /** Uscita temporanea con volume e riverbero propri: si scollega da sola dopo `seconds`. */
+  tempBus(level = 1, reverb = 0.3, seconds = 4) {
+    const c = this.ctx;
+    const g = c.createGain();
+    g.gain.value = level;
+    g.connect(this.sfxBus);
+    let s = null;
+    if (reverb) { s = c.createGain(); s.gain.value = reverb; g.connect(s).connect(this.reverbSend); }
+    setTimeout(() => { try { g.disconnect(); if (s) s.disconnect(); } catch (e) { /* già scollegato */ } }, seconds * 1000);
+    return g;
+  }
+
+  /**
+   * Rotolamento su rotaia (loop): rombo cupo, soffio dell'aria e il «tu-tum» dei giunti, due colpi per periodo
+   * (carrello anteriore e posteriore) sempre più fitti con la velocità (m/s).
+   */
+  railLoop(name, level, speed, { lp = 260, max = 0.5, metal = 700, hissMax = 0.3 } = {}) {
+    this.setLoopLevel(name, level, () => {
+      const c = this.ctx;
+      const g = c.createGain();
+      const rumble = c.createBufferSource(); rumble.buffer = this.brownBuf; rumble.loop = true;
+      const rf = c.createBiquadFilter(); rf.type = 'lowpass'; rf.frequency.value = lp;
+      rumble.connect(rf).connect(g);
+      const hiss = c.createBufferSource(); hiss.buffer = this.noiseBuf; hiss.loop = true;
+      const hf = c.createBiquadFilter(); hf.type = 'bandpass'; hf.frequency.value = 1800; hf.Q.value = 0.5;
+      const hg = c.createGain(); hg.gain.value = 0;
+      hiss.connect(hf).connect(hg).connect(g);
+      const saw = c.createOscillator(); saw.type = 'sawtooth'; saw.frequency.value = 1;
+      const shaper = c.createWaveShaper();
+      const n = 512, curve = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        const x = (i / (n - 1)) * 2 - 1;
+        curve[i] = Math.exp(-(((x - 0.82) / 0.06) ** 2)) + 0.8 * Math.exp(-(((x - 0.42) / 0.06) ** 2));
+      }
+      shaper.curve = curve;
+      const clack = c.createGain(); clack.gain.value = 0;
+      saw.connect(shaper).connect(clack.gain);
+      const tick = c.createBufferSource(); tick.buffer = this.brownBuf; tick.loop = true;
+      const tf = c.createBiquadFilter(); tf.type = 'bandpass'; tf.frequency.value = metal; tf.Q.value = 1.4;
+      const tg = c.createGain(); tg.gain.value = 2.2;
+      tick.connect(tf).connect(tg).connect(clack).connect(g);
+      rumble.start(); hiss.start(); tick.start(); saw.start();
+      return { nodes: [rumble, hiss, tick, saw], gain: g, max, saw, hiss: hg, hissMax };
+    });
+    const l = this.loops[name];
+    if (l && l.saw) {
+      l.saw.frequency.setTargetAtTime(Math.min(7, Math.max(0.25, speed / 24)), this.t, 0.4);
+      l.hiss.gain.setTargetAtTime(Math.min(l.hissMax, speed / 120), this.t, 0.4);
+    }
+  }
+
+  /** Treno che passa vicino (stazione): da chiamare ogni fotogramma con livello 0..1 e velocità in m/s. */
+  trainRumble(level, speed = 0) { this.railLoop('train', level, speed, { lp: 300, max: 0.55, metal: 900, hissMax: 0.35 }); }
+
+  /** Dentro la carrozza: rotolamento attutito e giunti più cupi. */
+  trainCabin(level, speed = 0) { this.railLoop('trainCabin', level, speed, { lp: 170, max: 0.34, metal: 420, hissMax: 0.12 }); }
+
+  /** Tromba del treno: due bicordi (alto e basso), come i segnali dei treni europei. level 0..1 (distanza). */
+  trainHorn(level = 1) {
+    if (!this.ready || level <= 0.02) return;
+    const out = this.tempBus(Math.min(1, level), 0.5, 4);
+    for (const [f, s, d] of [[349, 0, 0.8], [440, 0, 0.8], [294, 0.9, 1.3], [370, 0.9, 1.3]]) {
+      this.held(out, { type: 'sawtooth', freq: f, start: s, dur: d, gain: 0.05, attack: 0.06, release: 0.2, filter: 1500 });
+      this.held(out, { type: 'square', freq: f * 1.003, start: s, dur: d, gain: 0.018, attack: 0.06, release: 0.2, filter: 900 });
+    }
+  }
+
+  /** Frenata del treno in arrivo: stridio metallico dei ceppi e soffio finale dell'aria compressa. */
+  trainBrake(level = 1) {
+    if (!this.ready || level <= 0.02) return;
+    const out = this.tempBus(Math.min(1, level), 0.4, 7);
+    this.held(out, { type: 'sine', freq: 2950, start: 0.3, dur: 3.2, gain: 0.02, attack: 0.8, release: 1.2 });
+    this.held(out, { type: 'sine', freq: 3720, start: 1.1, dur: 2.4, gain: 0.012, attack: 0.6, release: 1.0 });
+    this.burst({ dur: 4.2, gain: 0.05, type: 'bandpass', freq: 1900, q: 4, attack: 1.2, dest: out });
+    this.burst({ start: 4.4, dur: 1.4, gain: 0.12, type: 'highpass', freq: 2500, freqEnd: 900, attack: 0.05, dest: out });
+  }
+
+  /** Porte del treno: segnale acustico di chiusura, soffio pneumatico e battuta delle ante. */
+  trainDoors() {
+    if (!this.ready) return;
+    const out = this.tempBus(0.9, 0.3, 4);
+    for (let i = 0; i < 4; i++) this.held(out, { type: 'square', freq: 1046, start: i * 0.32, dur: 0.18, gain: 0.03, attack: 0.005, release: 0.03, filter: 2500 });
+    this.burst({ start: 1.3, dur: 0.6, gain: 0.12, type: 'highpass', freq: 1800, freqEnd: 600, dest: out });
+    this.burst({ start: 1.75, dur: 0.18, gain: 0.2, type: 'lowpass', freq: 400, brown: true, dest: out });
+  }
+
+  /** Gong degli annunci di stazione (tre note ascendenti con riverbero). */
+  stationChime() {
+    if (!this.ready) return;
+    const out = this.tempBus(0.8, 0.6, 5);
+    [523, 659, 784].forEach((f, i) => {
+      this.note(out, { type: 'sine', freq: f, start: i * 0.38, dur: 1.6, gain: 0.12, attack: 0.005, partials: [[1, 1], [2.01, 0.25], [3, 0.08]] });
+    });
+  }
+
+  /** Cabina dell'aereo in volo (loop): soffio dell'aria, rombo dei motori e ronzio elettrico. */
+  planeCabin(level) {
+    this.setLoopLevel('planeCabin', level, () => {
+      const c = this.ctx;
+      const g = c.createGain();
+      const src = c.createBufferSource(); src.buffer = this.noiseBuf; src.loop = true;
+      const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 520; f.Q.value = 0.4;
+      src.connect(f).connect(g);
+      const low = c.createBufferSource(); low.buffer = this.brownBuf; low.loop = true;
+      const lf = c.createBiquadFilter(); lf.type = 'lowpass'; lf.frequency.value = 120;
+      low.connect(lf).connect(g);
+      const hum = c.createOscillator(); hum.type = 'sine'; hum.frequency.value = 112;
+      const hg = c.createGain(); hg.gain.value = 0.05;
+      hum.connect(hg).connect(g);
+      src.start(); low.start(); hum.start();
+      return { nodes: [src, low, hum], gain: g, max: 0.32 };
+    });
+  }
+
+  /** «Ding-dong» degli avvisi di bordo (aereo e treno). */
+  cabinDing() {
+    if (!this.ready) return;
+    const out = this.tempBus(0.8, 0.3, 3);
+    this.note(out, { type: 'sine', freq: 1175, start: 0, dur: 1.1, gain: 0.1, partials: [[1, 1], [2, 0.15]] });
+    this.note(out, { type: 'sine', freq: 880, start: 0.42, dur: 1.4, gain: 0.1, partials: [[1, 1], [2, 0.15]] });
+  }
+
+  /** Obliteratrice del capotreno: clic secco e colpo della pinza. */
+  ticketPunch() {
+    this.burst({ dur: 0.035, gain: 0.16, type: 'highpass', freq: 3000 });
+    this.tone({ type: 'square', freq: 180, freqEnd: 90, dur: 0.06, gain: 0.06 });
+    this.burst({ start: 0.12, dur: 0.03, gain: 0.08, type: 'bandpass', freq: 2200, q: 2 });
+  }
+
+  /** Ingresso in galleria: onda di pressione e rombo che si chiude. */
+  tunnelWhoosh() {
+    this.burst({ dur: 1.6, gain: 0.22, type: 'lowpass', freq: 1400, freqEnd: 180, attack: 0.15, brown: true });
+    this.tone({ type: 'sine', freq: 52, freqEnd: 34, dur: 0.9, gain: 0.18 });
   }
 
   stopMusic() {

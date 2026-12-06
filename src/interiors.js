@@ -5,7 +5,7 @@ import * as CANNON from 'cannon-es';
 import { makePerson, HumanAnimator, randomLook, makeHelmet } from './characters.js';
 import { HELMETS } from './items.js';
 import { buildVehicleMesh } from './vehicle.js';
-import { makeCrucifix, makeMadonna, frescoTexture } from './sacred.js';
+import { makeCrucifix, makeMadonna, frescoTexture, makeOliveBranch } from './sacred.js';
 import { disposeObject3D } from './ui.js';
 import { seededRandom } from './birthdata.js';
 import { tr } from './i18n.js';
@@ -13,6 +13,7 @@ import { buildSportsHall, buildStadium } from './sportscenes.js';
 import { buildDanceSchool, buildMusicLab } from './arts.js';
 import { buildPastry, buildFlorist, buildTobacco } from './townshops.js';
 import { buildSansevero } from './naples.js';
+import { buildCarriage, buildHotel } from './carriage.js';
 
 export const INTERIOR_ORIGIN = new THREE.Vector3(4000, 0, 4000);
 /** Garage di casa: 4 box affiancati, muso verso la serranda (+Z). */
@@ -516,6 +517,35 @@ export class Interior {
  * Arredi e decorazioni in più per le case: quadri, libreria, lampada da terra, tappeto d'ingresso,
  * orologio da parete, mensola con soprammobili, piante e scarpiera. Il livello (tier) cambia colori e quantità.
  */
+/**
+ * Segni della benedizione pasquale: piccolo crocifisso benedetto con il ramoscello d'ulivo infilato dietro,
+ * sopra il letto (sulla parete laterale nelle case più povere). Usato dalla casa benedetta e a fine benedizione.
+ */
+export function addBlessingSigns(I, size, tier) {
+  if (I.blessingSigns) return;
+  const { w, d } = size;
+  const g = new THREE.Group();
+  const cross = makeCrucifix(0.46, { wood: 0x4a2f1c, body: 0xe9dcc4 });
+  g.add(cross);
+  const olive = makeOliveBranch(0.4);
+  olive.position.set(0.05, 0.12, -0.015);
+  olive.rotation.z = -0.55;
+  g.add(olive);
+  const olive2 = makeOliveBranch(0.3);
+  olive2.position.set(-0.04, 0.16, -0.02);
+  olive2.rotation.z = 0.6;
+  g.add(olive2);
+  if (tier === 'poor') {
+    g.position.set(w / 2 - 0.05, 1.55, d / 2 - 2.6);
+    g.rotation.y = -Math.PI / 2;
+  } else {
+    g.position.set(w / 2 - 1.4, 1.5, -d / 2 + 0.06);
+  }
+  g.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = true; } });
+  I.group.add(g);
+  I.blessingSigns = g;
+}
+
 function decorateHome(I, w, d, h, tier) {
   const rng = I.rng;
   const poor = tier === 'poor';
@@ -595,6 +625,9 @@ const BUILDERS = {
   florist: (I) => buildFlorist(I),
   tobacco: (I) => buildTobacco(I),
   sansevero: (I) => buildSansevero(I),
+  /* ---------------- TRENO E ALBERGO (carriage.js) ---------------- */
+  carriage: (I, ctx) => buildCarriage(I, ctx),
+  hotel: (I) => buildHotel(I),
   /* ---------------- CASA / APPARTAMENTO ---------------- */
   home(I, ctx) {
     const tier = ctx.familyId;
@@ -689,6 +722,8 @@ const BUILDERS = {
       }
     }
     decorateHome(I, w, d, h, tier);
+    // Casa benedetta a Pasqua: crocifisso con il ramoscello d'ulivo (solo nella casa principale)
+    if (ctx.blessed && I.door.type === 'home') addBlessingSigns(I, { w, d, h }, tier);
     // Porta interna verso il garage (solo nella casa principale: il garage è accanto alla sua porta)
     if (I.door.type === 'home') I.innerDoor(w / 2, d / 2 - 1.9, 1, 'andare in garage (porta interna)', 'togarage', 'GARAGE');
     return { w, d, h };

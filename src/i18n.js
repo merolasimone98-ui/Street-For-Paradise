@@ -127,10 +127,11 @@ function translateCore(text, depth) {
   if (hit !== undefined) return hit;
   const date = translateDate(k);
   if (date) return date;
-  // Testi composti con " · ": se ogni pezzo con lettere si traduce, si uniscono i pezzi tradotti
+  // Testi composti con " · ": se ogni pezzo con parole si traduce, si uniscono i pezzi tradotti
+  // (si traducono anche i pezzi con sole lettere singole, es. "a 120 m", senza che blocchino l'unione)
   if (depth < 4 && k.includes(' · ')) {
     const parts = k.split(' · ');
-    const out = parts.map((p) => (/[A-Za-zÀ-ÿ]{2,}/.test(p) ? translateCore(p, depth + 1) : p));
+    const out = parts.map((p) => (/[A-Za-zÀ-ÿ]/.test(p) ? translateCore(p, depth + 1) : p));
     if (out.every((t, i) => t !== parts[i] || !/[A-Za-zÀ-ÿ]{2,}/.test(parts[i]))) return out.join(' · ');
   }
   // Punteggiatura finale separata (es. "Fondi insufficienti." → chiave senza punto)

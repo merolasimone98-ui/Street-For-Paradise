@@ -1,7 +1,7 @@
 // ESC: mappa a schermo intero (il gioco continua) con pulsante PAUSA (impostazioni, statistiche, torna al menù).
 // TAB: inventario compatto al centro (stile GTA V) + telefono piccolo in basso a sinistra.
-import { itemInfo, CATEGORY_LABELS, ITEMS } from './items.js';
-import { formatMoney } from './birthdata.js';
+import { itemInfo, CATEGORY_LABELS, ITEMS, VEHICLE_MODELS } from './items.js';
+import { formatMoney, getCity } from './birthdata.js';
 import { MAP_ICONS, WORLD_EXT, URBAN_HALF, BUILDING_TYPES } from './world.js';
 import { settingsFormHtml, bindSettingsForm, loadSettings } from './settings.js';
 import { audio, bindUiSounds } from './audio.js';
@@ -9,6 +9,13 @@ import { $, confirmDialog } from './ui.js';
 import { rewardFor, levelTitle, MAX_AURA_LEVEL, PARADISE_LEVEL, PARADISE_PREVIEW_LEVEL } from './aura.js';
 import { tr } from './i18n.js';
 import { saintForLevel, saintFallbackImage, fetchSaintImage } from './saints.js';
+
+/** Nomi della legenda per i simboli che non sono edifici con porta. */
+const LEGEND_NAMES = {
+  atm: 'Bancomat', monument: 'Piazza del Monumento', cemetery: 'Cimitero', mural: 'Murales di Maradona',
+  riviera: 'Riviera · Lungomare', food: 'Street food', fountain: 'Fontana', madonna: 'Madonna', crucifix: 'Crocifisso',
+  station: 'Stazione', circuit: 'Autodromo',
+};
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const EXT = WORLD_EXT;
@@ -108,8 +115,11 @@ export class EscMenu {
   }
 
   renderMap(page) {
+    // Legenda: solo i simboli presenti sulla mappa di questa città
+    const md = this.game.world.mapData;
+    const present = new Set(['atm', ...md.doors.map((d) => d.type), ...(md.landmarks || []).map((l) => l.type)]);
     page.innerHTML = `<div class="map-wrap"><canvas id="big-map" width="900" height="900"></canvas>
-      <div class="map-legend">${Object.entries(MAP_ICONS).map(([k, v]) => `<span><i style="background:${v.color}">${esc(v.letter)}</i>${esc(k === 'atm' ? 'Bancomat' : k === 'monument' ? 'Piazza del Monumento' : (BUILDING_TYPES[k] ? BUILDING_TYPES[k].name : k))}</span>`).join('')}
+      <div class="map-legend">${Object.entries(MAP_ICONS).filter(([k]) => present.has(k)).map(([k, v]) => `<span><i style="background:${v.color}">${esc(v.letter)}</i>${esc(LEGEND_NAMES[k] || (BUILDING_TYPES[k] ? BUILDING_TYPES[k].name : k))}</span>`).join('')}
       <span><i style="background:#ffffff;border-radius:50%"></i>Persone</span><span><i style="background:#c9a77a;border-radius:50%"></i>Senzatetto</span><span><i style="background:#4fd1c5"></i>Tuoi veicoli</span></div></div>`;
     this.drawMap($('big-map'));
   }
@@ -143,6 +153,17 @@ export class EscMenu {
     for (const z of md.zones || []) {
       g.fillStyle = z.color;
       g.fillRect(tx(z.x0), tx(z.z0), (z.x1 - z.x0) * k, (z.z1 - z.z0) * k);
+    }
+    for (const p of md.paths || []) {
+      g.lineJoin = 'round';
+      g.lineCap = 'round';
+      g.beginPath();
+      p.pts.forEach(([x, z], i) => (i ? g.lineTo(tx(x), tx(z)) : g.moveTo(tx(x), tx(z))));
+      if (p.closed) g.closePath();
+      if (p.edge) { g.strokeStyle = p.edge; g.lineWidth = Math.max(2, (p.width + 3) * k); g.stroke(); }
+      g.strokeStyle = p.color;
+      g.lineWidth = Math.max(1.5, p.width * k);
+      g.stroke();
     }
     if (md.sportsPark) {
       const sp = md.sportsPark;
@@ -257,6 +278,7 @@ const PHONE_APPS = [
   ['dealer', '🏬', 'Auto & Moto', '#4a5568'],
   ['wallet', '💳', 'Wallet', '#1a202c'],
   ['taxi', '🚕', 'Taxi', '#f2c200'],
+  ['trains', '🚆', 'Treni', '#c8102e'],
   ['aura', '✨', 'Aura', '#6b46c1'],
   ['levels', '🏆', 'Livelli', '#c05621'],
   ['mood', '😊', 'Umore', '#d53f8c'],
@@ -265,7 +287,7 @@ const PHONE_APPS = [
 ];
 const PHONE_TITLES = {
   contacts: 'Telefono', garage: 'Garage', wallet: 'Wallet', taxi: 'Radio Taxi', aura: 'Aura', levels: 'Livelli Aura',
-  mood: 'Umore', memories: 'Ricordi', notes: 'Note', call: 'Chiamata in corso', saint: 'Santi e Sante',
+  mood: 'Umore', memories: 'Ricordi', notes: 'Note', call: 'Chiamata in corso', saint: 'Santi e Sante', trains: 'Treni e viaggi',
 };
 
 export class TabMenu {
@@ -456,6 +478,19 @@ export class TabMenu {
         <div class="lv-list">${rows.join('')}</div><p class="lv-msg" id="lv-msg">${esc(this.levelMsg || '')}</p>`;
     } else if (this.phoneScreen === 'contacts') {
       screen = groups.map(([title, list]) => section(title, `<div class="ph-list">${list.map(([id, ic, name, sub]) => row(`data-tb="call" data-id="${id}"`, ic, name, esc(sub), '📞')).join('')}</div>`)).join('');
+    } else if (this.phoneScreen === 'trains') {
+      // Stazione: biglietto, partenze, noleggi e veicoli lasciati in altre città (journey.js)
+      screen = g.railway ? g.railway.phoneHtml() : '<p class="ph-empty">Nessuna stazione in questa città.</p>';
+    } else if (this.phoneScreen === 'garage' && g.abroad) {
+      // In viaggio: il garage è nella città natale; qui solo i veicoli comprati o noleggiati sul posto
+      const icon = (k) => ({ bike: '🚲', scooter: '🛵', moto: '🏍️' }[k] || '🚗');
+      const f = g.mapPosition();
+      const here = g.ownedVehicles();
+      const away = g.vehicles.elsewhere();
+      screen = `<div class="ph-card"><b>Garage di casa · ${esc(g.homeCity.city)}</b><small>Sei in viaggio a ${esc(g.city.city)}: i veicoli restano dove li hai lasciati.</small></div>
+        ${section('In questa città', `<div class="ph-list">${here.map((v) => row('data-tb="noop"', v.rental ? '🔑' : icon(v.kind), v.name, `${v.rental ? 'noleggio · ' : ''}a ${Math.round(Math.hypot(v.x - f.x, v.z - f.z))} m · ${Math.round(v.health)}%`, '📍')).join('') || '<p class="ph-empty">Nessun veicolo qui: noleggiane uno alla stazione.</p>'}</div>`)}
+        ${section('In altre città', `<div class="ph-list">${away.map((v) => row('data-tb="noop"', v.inGarage ? '🏠' : icon((VEHICLE_MODELS[v.model] || {}).kind), v.name, `${v.inGarage ? 'nel garage di casa' : 'parcheggiato'} · ${getCity(v.city).city}`, '›')).join('') || '<p class="ph-empty">Nessuno.</p>'}</div>`)}
+        <button class="ph-btn" data-tb="app" data-s="trains">Treni e autonoleggio</button>`;
     } else if (this.phoneScreen === 'garage') {
       const owned = g.ownedVehicles();
       const garaged = owned.filter((v) => v.inGarage);

@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { makePerson, makeHeldItem, makeHelmet, HumanAnimator } from './characters.js';
-import { CLOTHES, ITEMS, HELMETS } from './items.js';
+import { CLOTHES, ITEMS, HELMETS, RACE_HELMET } from './items.js';
 import { GROUPS } from './playerstate.js';
 import { disposeObject3D } from './ui.js';
 
@@ -113,7 +113,7 @@ export class Player {
     const old = head.getObjectByName('helmet');
     if (old) { head.remove(old); disposeObject3D(old); }
     this.helmetId = id || null;
-    const h = id ? HELMETS[id] : null;
+    const h = id ? HELMETS[id] || (id === 'casco_gara' ? RACE_HELMET : null) : null; // casco_gara: Autodromo
     if (h) head.add(makeHelmet(h.type, h.color, h.accent));
   }
 

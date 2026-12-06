@@ -651,7 +651,7 @@ export class SwimRace extends SceneBase {
       const x = P.lanesX[lane];
       const sw = {
         lane, me, name: me ? (game.character.name || 'Tu') : names[k++], person, cont, x, z: P.z0 + 0.45, y: 0.55, dir: -1, state: 'block',
-        speed: 0, base: me ? 0 : 1.9 + skill * 1.2 + rand(-0.15, 0.15), phase: rand(0, 6), t: 0, time: null, legs: 0,
+        speed: 0, base: me ? 0 : 2.0 + skill * 1.25 + rand(-0.12, 0.12), phase: rand(0, 6), t: 0, time: null, legs: 0,
         u: person.userData,
       };
       this.swimmers.push(sw);
@@ -729,6 +729,13 @@ export class SwimRace extends SceneBase {
       if (this.raceT > 1.5) this.judge.state = 'auto';
       // Ritmo del giocatore: scende se smette di premere
       if (this.t - this.lastTap > 0.3) this.pace *= Math.exp(-2.2 * dt);
+      // Curva progressiva: se il giocatore conduce, i bot accelerano (fino a +5%, pieno nella vasca di ritorno)
+      if (this.me.time == null) {
+        const best = Math.max(...this.swimmers.filter((s) => !s.me).map((s) => this.progress(s)));
+        const lead = this.progress(this.me) - best;
+        const target = clamp(lead / 6, 0, 1) * 0.05 * (this.raceT > 8 ? 1 : 0.5);
+        this.surge = (this.surge || 0) + (target - (this.surge || 0)) * Math.min(1, dt * 0.8);
+      }
       for (const s of this.swimmers) this.stepSwimmer(s, dt);
       if (this.phase === 'race' && this.me.time != null) { this.phase = 'end'; this.endT = 0; audio.cheer(); }
       if (this.phase === 'end') {
@@ -773,7 +780,7 @@ export class SwimRace extends SceneBase {
     }
     // Velocità
     if (s.me) s.speed = clamp(0.35 + this.pace * 0.36, 0.35, 3.35);
-    else s.speed = s.base * (1 + Math.sin(this.raceT * 0.9 + s.lane) * 0.04) * (this.raceT < 2 ? 1.08 : 1);
+    else s.speed = s.base * (1 + Math.sin(this.raceT * 0.9 + s.lane) * 0.04) * (this.raceT < 2 ? 1.08 : 1) * (1 + (this.surge || 0));
     s.z += s.dir * s.speed * dt;
     // Bracciata a stile libero, gambe a battuta, respirazione ogni 3 bracciate
     s.phase += dt * (1.4 + s.speed * 1.7);
@@ -827,7 +834,7 @@ export class BasketContest extends SceneBase {
       const a = THREE.MathUtils.degToRad(deg);
       return { x: this.hoop.x + Math.sin(a) * R, z: this.hoop.z + Math.cos(a) * R };
     });
-    this.bots = names.map((n) => ({ name: n, pts: 0, p: clamp(0.25 + skill * 0.55 + rand(-0.08, 0.08), 0.1, 0.95) }));
+    this.bots = names.map((n) => ({ name: n, pts: 0, p: clamp(0.28 + skill * 0.55 + rand(-0.07, 0.07), 0.1, 0.95) }));
     this.me = { name: game.character.name || 'Tu', pts: 0 };
     this.spot = 0;
     this.shot = 0;
@@ -876,8 +883,8 @@ export class BasketContest extends SceneBase {
     if (this.phase !== 'aim') return;
     const q = Math.abs(this.meter - 0.5);
     let make, label;
-    if (q < 0.035) { make = true; label = tr('Ciuff! Canestro perfetto'); }
-    else if (q < 0.085) { make = Math.random() < 0.65; label = make ? tr('Canestro sul ferro!') : tr('Ferro!'); }
+    if (q < 0.03) { make = true; label = tr('Ciuff! Canestro perfetto'); }
+    else if (q < 0.07) { make = Math.random() < 0.55; label = make ? tr('Canestro sul ferro!') : tr('Ferro!'); }
     else { make = false; label = q > 0.25 ? tr('Air ball!') : tr('Sbagliato!'); }
     this.result = { make, label, off: make ? 0 : (q > 0.25 ? 0.9 : 0.32) * (this.meter < 0.5 ? -1 : 1) };
     this.phase = 'shot';
@@ -906,7 +913,7 @@ export class BasketContest extends SceneBase {
   update(dt) {
     super.update(dt);
     if (this.phase === 'aim') {
-      const sp = 0.95 + this.spot * 0.12 + this.skill * 0.25;
+      const sp = 1.0 + this.spot * 0.13 + this.skill * 0.3;
       this.meter += this.meterDir * sp * dt;
       if (this.meter > 1) { this.meter = 1; this.meterDir = -1; }
       if (this.meter < 0) { this.meter = 0; this.meterDir = 1; }
@@ -959,7 +966,10 @@ export class BasketContest extends SceneBase {
     this.shot++;
     if (this.shot >= 3) {
       // Turno dei bot da questa posizione: risultati sul tabellone
-      for (const b of this.bots) for (let i = 0; i < 3; i++) if (Math.random() < b.p) b.pts++;
+      // Curva progressiva: se il giocatore è in testa i bot alzano la concentrazione (fino a +8%)
+      const lead = this.me.pts - Math.max(...this.bots.map((b) => b.pts));
+      const boost = lead > 0 ? Math.min(0.08, lead * 0.03) : 0;
+      for (const b of this.bots) for (let i = 0; i < 3; i++) if (Math.random() < Math.min(0.97, b.p + boost)) b.pts++;
       this.shot = 0;
       this.spot++;
       if (this.spot >= 5) { this.complete(); return; }

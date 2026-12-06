@@ -47,8 +47,10 @@ export class TaxiService {
   snapToRoad(p) {
     const lx = nearestLine(p.x), lz = nearestLine(p.z);
     const lim = URBAN_HALF;
-    // Fuori città (strada della piazza): si resta sul viale x = linea più vicina
-    if (Math.abs(p.z) > lim || Math.abs(p.x) > lim) return { x: lx, z: p.z };
+    // Fuori città: strade d'accesso nord-sud (piazza, Cittadella, riviera) sul viale x = linea più vicina,
+    // strade d'accesso est-ovest (stazione, cimitero) sulla linea z più vicina
+    if (Math.abs(p.z) > lim) return { x: lx, z: p.z };
+    if (Math.abs(p.x) > lim) return { x: p.x, z: lz };
     return Math.abs(p.x - lx) <= Math.abs(p.z - lz) ? { x: lx, z: Math.max(-lim, Math.min(lim, p.z)) } : { x: Math.max(-lim, Math.min(lim, p.x)), z: lz };
   }
 

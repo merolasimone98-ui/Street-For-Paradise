@@ -426,8 +426,19 @@ class MultiplayerService {
       city: (this.world && this.world.cityName) || this.hostCity || '',
       players_count: this.playerCount,
       max_players: MP_MAX_PLAYERS,
+      host_ping: this.hostPing(),
       v: PROTO,
     };
+  }
+
+  /**
+   * Ping dell'host misurato dall'host stesso (ms, arrotondato): media dei ping verso gli ospiti collegati; senza ospiti,
+   * il ping verso il Coordinatore Lista (lobby.hubRtt). null se non è ancora stato misurato.
+   */
+  hostPing() {
+    const list = [...this.peers.values()].map((r) => r.rtt).filter((v) => Number.isFinite(v));
+    const ms = list.length ? list.reduce((a, b) => a + b, 0) / list.length : lobby.hubRtt;
+    return Number.isFinite(ms) ? Math.max(1, Math.round(ms)) : null;
   }
 
   bindHostPeer(peer, session) {
@@ -525,8 +536,17 @@ class MultiplayerService {
       case 'bye':
         this.dropGuest(conn, 'left');
         break;
+      case 'ka': {
+        // «Ancora qui» dell'ospite; se rimanda l'istante del nostro 'ka' si misura il ping host ↔ ospite
+        const echo = Number(msg.echo);
+        if (Number.isFinite(echo) && echo > 0) {
+          const rtt = now() - echo;
+          if (rtt >= 0 && rtt < 10000) rec.rtt = rec.rtt == null ? rtt : rec.rtt * 0.6 + rtt * 0.4;
+        }
+        break;
+      }
       default:
-        break; // 'ka' (ancora qui) e messaggi sconosciuti
+        break; // messaggi sconosciuti
     }
   }
 
@@ -704,8 +724,14 @@ class MultiplayerService {
       case 'close':
         this.leave('hostclosed');
         break;
+      case 'ka': {
+        // L'host misura il ping: gli si rimanda subito l'istante del suo 'ka'
+        const ts = Number(msg.ts);
+        if (Number.isFinite(ts) && ts > 0) send(this.hostConn, { t: 'ka', echo: ts });
+        break;
+      }
       default:
-        break; // 'ka' e messaggi sconosciuti
+        break; // messaggi sconosciuti
     }
     return undefined;
   }
@@ -818,7 +844,7 @@ class MultiplayerService {
   tick() {
     const t = now();
     if (this.role === 'host') {
-      this.broadcast({ t: 'ka' });
+      this.broadcast({ t: 'ka', ts: t });
       for (const rec of [...this.peers.values()]) if (rec.conn && t - rec.lastSeen > TIMEOUT_MS) this.dropGuest(rec.conn, 'lost');
       if (this.game && t - this.lastClock > CLOCK_EVERY_MS) {
         this.lastClock = t;

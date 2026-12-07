@@ -1452,7 +1452,7 @@ html:is([lang="de"], [lang="ru"]) .inv-tile .t-name { font-size: 0.92em; }
 /* Stanze pubbliche disponibili */
 .mp-lobby { display: grid; gap: 8px; }
 .mp-lobby-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.mp-filters { display: grid; grid-template-columns: auto auto 1fr auto; gap: 6px; align-items: center; }
+.mp-filters { display: grid; grid-template-columns: auto 1fr auto; gap: 6px; align-items: center; }
 .mp-f-free { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); cursor: pointer; white-space: nowrap; }
 .mp-f-free input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
 #mp-lobbies { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 220px; overflow-y: auto; }
@@ -1463,6 +1463,7 @@ html:is([lang="de"], [lang="ru"]) .inv-tile .t-name { font-size: 0.92em; }
 .mp-l-host { color: var(--muted); }
 .mp-l-host b { color: var(--paper); font-weight: 600; }
 .mp-l-city { color: var(--muted); font-size: 12.5px; }
+.mp-l-ping b { font-weight: 600; }
 .mp-l-ping { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; font-size: 12.5px; white-space: nowrap; }
 .mp-l-ping i { width: 9px; height: 9px; border-radius: 50%; background: rgba(241,237,228,0.35); }
 .mp-l-ping.good i { background: #22c55e; box-shadow: 0 0 6px rgba(34,197,94,0.7); }
@@ -1471,7 +1472,7 @@ html:is([lang="de"], [lang="ru"]) .inv-tile .t-name { font-size: 0.92em; }
 .mp-l-ping.good { color: #86efac; }
 .mp-l-ping.mid { color: #fde047; }
 .mp-l-ping.bad { color: #fca5a5; }
-#mp-lobbies li em.me { grid-column: 4 / -1; justify-self: end; font-style: normal; font-family: var(--display); font-size: 10.5px; letter-spacing: 0.14em; text-transform: uppercase; padding: 2px 7px; border: 1px solid rgba(143,210,122,0.6); color: var(--good); }
+#mp-lobbies li em.me { justify-self: end; font-style: normal; font-family: var(--display); font-size: 10.5px; letter-spacing: 0.14em; text-transform: uppercase; padding: 2px 7px; border: 1px solid rgba(143,210,122,0.6); color: var(--good); }
 #mp-lobbies li button { justify-self: end; }
 @media (max-width: 760px) {
   .mp-filters { grid-template-columns: 1fr 1fr; }

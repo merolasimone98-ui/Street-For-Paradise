@@ -1335,4 +1335,9 @@ export const DE = {
   "⟳ Aggiorna": "⟳ Aktualisieren",
   "Aggiorna": "Aktualisieren",
   "Ping: Tutti": "Ping: Alle",
+  // Multiplayer: ping dell'host
+  "UK": "UK",
+  "🇬🇧 UK": "🇬🇧 UK",
+  "Ping verso l’host": "Ping zum Host",
+  "Ping dichiarato dall’host": "Vom Host gemeldeter Ping",
 };

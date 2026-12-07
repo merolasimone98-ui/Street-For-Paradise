@@ -2817,4 +2817,9 @@ export const EN = {
   "⟳ Aggiorna": "⟳ Refresh",
   "Aggiorna": "Refresh",
   "Ping: Tutti": "Ping: All",
+  // Multiplayer: ping dell'host
+  "UK": "UK",
+  "🇬🇧 UK": "🇬🇧 UK",
+  "Ping verso l’host": "Ping to the host",
+  "Ping dichiarato dall’host": "Ping reported by the host",
 };

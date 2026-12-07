@@ -3,7 +3,7 @@
 // Il pannello si apre dal menu principale e dal menu di pausa; i testi dei giocatori non vengono mai tradotti (data-notr).
 // Crea stanza: 🌍 Pubblica (nella lista delle stanze e con il codice) o 🔒 Privata (solo con il codice), con il paese
 // dell'host. «Stanze Pubbliche Disponibili» (lobby.js): bandiera e paese, host, città, posti, ping in tempo reale,
-// filtri (paese, ping massimo, ricerca host/città, solo con posti liberi) e «Entra» per unirsi con un clic.
+// filtri (paese, ricerca host/città, solo con posti liberi; il ping è solo mostrato) e «Entra» per unirsi con un clic.
 import { multiplayer, MP_MAX_PLAYERS, MP_CHAT_MAX, MP_NAME_MAX, parseRoomCode, cleanName } from './multiplayer.js';
 import { lobby, COUNTRIES, countryOf, loadLobbyPrefs, saveLobbyPrefs, pingClass } from './lobby.js';
 import { getCity } from './birthdata.js';
@@ -55,11 +55,10 @@ class MultiplayerPanel {
     this.lobbyList = $('mp-lobbies');
     this.lobbyCount = $('mp-lobby-count');
     this.fCountry = $('mp-f-country');
-    this.fPing = $('mp-f-ping');
     this.fSearch = $('mp-f-search');
     this.fFree = $('mp-f-free');
     this.fCountry.innerHTML = `<option value="">🌍 Tutti i Paesi</option>${ids.filter((id) => id !== 'xx').map((id) => `<option value="${id}">${optFlag(id)}${esc(COUNTRIES[id].name)}</option>`).join('')}<option value="xx">🌍 Altro</option>`;
-    for (const el of [this.fCountry, this.fPing, this.fFree]) el.addEventListener('change', () => this.renderLobby());
+    for (const el of [this.fCountry, this.fFree]) el.addEventListener('change', () => this.renderLobby());
     this.fSearch.addEventListener('input', () => this.renderLobby());
     lobby.on(() => this.renderLobby());
     bindUiSounds(this.root);
@@ -269,12 +268,10 @@ class MultiplayerPanel {
     if (!this.isOpen) return;
     const all = lobby.list();
     const country = this.fCountry.value;
-    const maxPing = Number(this.fPing.value) || 0;
     const q = this.fSearch.value.trim().toLowerCase();
     const free = this.fFree.checked;
     const rooms = all.filter((r) => {
       if (country && r.country !== country) return false;
-      if (maxPing && !r.own && (r.ping == null || r.ping >= maxPing)) return false;
       if (free && r.players >= r.max) return false;
       if (q && !r.host.toLowerCase().includes(q) && !r.city.toLowerCase().includes(q)) return false;
       return true;
@@ -292,14 +289,18 @@ class MultiplayerPanel {
       const c = countryOf(r.country);
       const full = r.players >= r.max;
       const mine = r.own || r.code === multiplayer.code;
-      const ping = mine ? '' : r.ping == null ? '<span class="mp-l-ping none"><i></i>…</span>'
-        : `<span class="mp-l-ping ${pingClass(r.ping)}"><i></i>${r.ping} ms</span>`;
+      // Ping solo informativo: quello misurato da qui con ping/pong diretto verso l'host; finché manca, quello
+      // dichiarato dall'host nel heartbeat (host_ping). La propria stanza mostra il proprio host_ping.
+      const direct = !mine && r.ping != null;
+      const ms = direct ? r.ping : r.hostPing;
+      const ping = ms == null ? '<span class="mp-l-ping none"><i></i>— ms</span>'
+        : `<span class="mp-l-ping ${pingClass(ms)}" title="${direct ? 'Ping verso l’host' : 'Ping dichiarato dall’host'}"><i></i><b data-notr>${ms}</b> ms</span>`;
       const action = mine ? '<em class="me">La tua stanza</em>'
         : `<button class="btn-solid small" data-mp="enter" data-code="${esc(r.code)}" type="button"${full || locked ? ' disabled' : ''}>${full ? 'Piena' : 'Entra'}</button>`;
       return `<li>
         <span class="mp-l-country"><i class="mp-flag">${c.flag}</i><span>${esc(c.name)}</span></span>
         <span class="mp-l-host"><span>Host:</span> <b data-notr>${esc(r.host)}</b></span>
-        <span class="mp-l-city"><span data-notr>${esc(r.city || '—')}</span> · <span data-notr>${r.players}/${r.max}</span> <span>giocatori</span></span>
+        <span class="mp-l-city"><span data-notr>${esc(r.city || '—')} · ${r.players}/${r.max}</span></span>
         ${ping}${action}</li>`;
     }).join('');
   }
@@ -412,7 +413,7 @@ class MultiplayerChat {
     while (this.log.children.length > 30) this.log.firstChild.remove();
   }
 }
-
+
 
 export const mpPanel = new MultiplayerPanel();
 export const mpChat = new MultiplayerChat();

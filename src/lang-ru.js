@@ -1388,4 +1388,9 @@ export const RU = {
   "⟳ Aggiorna": "⟳ Обновить",
   "Aggiorna": "Обновить",
   "Ping: Tutti": "Пинг: все",
+  // Multiplayer: ping dell'host
+  "UK": "Великобритания",
+  "🇬🇧 UK": "🇬🇧 Великобритания",
+  "Ping verso l’host": "Пинг до хоста",
+  "Ping dichiarato dall’host": "Пинг, указанный хостом",
 };

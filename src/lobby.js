@@ -9,7 +9,10 @@
 //     l'id 1 risponde di nuovo e in quel caso cede il posto, così tutti tornano sullo stesso elenco.
 //  2. BroadcastChannel «sfp-lobby»: le schede aperte sullo stesso browser/dispositivo si vedono subito.
 // Ogni stanza pubblica manda un heartbeat ogni HEARTBEAT_MS (8 s) con room_code, peer_id, host_account, country_code,
-// country_name, city, players_count, max_players; le stanze senza heartbeat da ROOM_TTL_MS (20 s) spariscono.
+// country_name, city, players_count, max_players e host_ping (ping misurato dall'host stesso: media verso i suoi ospiti,
+// oppure verso il Coordinatore Lista); le stanze senza heartbeat da ROOM_TTL_MS (20 s) spariscono.
+// Chi guarda la lista verifica il ping con pacchetti ping/pong diretti verso l'host: la riga mostra quel valore e, finché
+// non è misurato, l'host_ping dichiarato.
 // Le stanze PRIVATE non vengono mai inviate al registro né al canale: ci si entra solo con il codice SFP-XXXX.
 // Il ping è misurato con pacchetti ping/pong diretti (WebRTC, PeerJS) verso l'host di ogni stanza in elenco.
 import { loadPeerJS, openPeer, cleanText, parseRoomCode, formatRoomCode, PEER_PREFIX, MP_MAX_PLAYERS, MP_NAME_MAX, MP_PROTO } from './multiplayer.js';
@@ -33,7 +36,7 @@ const PREFS_KEY = 'sfp_lobby_v1';
 const svg = (body) => `<svg viewBox="0 0 30 20" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${body}</svg>`;
 export const COUNTRIES = {
   it: { name: 'Italia', emoji: '🇮🇹', flag: svg('<rect width="10" height="20" fill="#009246"/><rect x="10" width="10" height="20" fill="#fff"/><rect x="20" width="10" height="20" fill="#ce2b37"/>') },
-  gb: { name: 'Regno Unito', emoji: '🇬🇧', flag: svg('<rect width="30" height="20" fill="#012169"/><path d="M0 0L30 20M30 0L0 20" stroke="#fff" stroke-width="4"/><path d="M0 0L30 20M30 0L0 20" stroke="#c8102e" stroke-width="1.6"/><path d="M15 0V20M0 10H30" stroke="#fff" stroke-width="6"/><path d="M15 0V20M0 10H30" stroke="#c8102e" stroke-width="3.4"/>') },
+  gb: { name: 'UK', emoji: '🇬🇧', flag: svg('<rect width="30" height="20" fill="#012169"/><path d="M0 0L30 20M30 0L0 20" stroke="#fff" stroke-width="4"/><path d="M0 0L30 20M30 0L0 20" stroke="#c8102e" stroke-width="1.6"/><path d="M15 0V20M0 10H30" stroke="#fff" stroke-width="6"/><path d="M15 0V20M0 10H30" stroke="#c8102e" stroke-width="3.4"/>') },
   de: { name: 'Germania', emoji: '🇩🇪', flag: svg('<rect width="30" height="7" fill="#000"/><rect y="6.67" width="30" height="6.67" fill="#dd0000"/><rect y="13.33" width="30" height="6.67" fill="#ffce00"/>') },
   ru: { name: 'Russia', emoji: '🇷🇺', flag: svg('<rect width="30" height="7" fill="#fff"/><rect y="6.67" width="30" height="6.67" fill="#0039a6"/><rect y="13.33" width="30" height="6.67" fill="#d52b1e"/>') },
   fr: { name: 'Francia', emoji: '🇫🇷', flag: svg('<rect width="10" height="20" fill="#0055a4"/><rect x="10" width="10" height="20" fill="#fff"/><rect x="20" width="10" height="20" fill="#ef4135"/>') },
@@ -91,10 +94,16 @@ export function saveLobbyPrefs(p) {
 
 /**
  * Stanza ricevuta dalla rete (formato del heartbeat: room_code, peer_id, host_account, country_code, country_name, city,
- * players_count, max_players, v). Solo campi noti, testi ripuliti, numeri nei limiti; l'id PeerJS è sempre quello
- * del codice (mai un id arbitrario). Ritorna il formato interno { code, peer, host, country, city, players, max, v }
+ * players_count, max_players, host_ping, v). Solo campi noti, testi ripuliti, numeri nei limiti; l'id PeerJS è sempre quello
+ * del codice (mai un id arbitrario). Ritorna il formato interno { code, peer, host, country, city, players, max, hostPing, v }
  * oppure null se non è valida.
  */
+function cleanPing(v) {
+  if (v == null || v === '') return null;
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) && n >= 0 && n <= 9999 ? Math.max(1, n) : null;
+}
+
 export function sanitizeRoom(r) {
   if (!r || typeof r !== 'object') return null;
   const num = parseRoomCode(r.room_code ?? r.code);
@@ -109,6 +118,7 @@ export function sanitizeRoom(r) {
     city: cleanText(r.city, 40),
     players: Math.max(1, Math.min(max, Math.round(Number(r.players_count ?? r.players)) || 1)),
     max,
+    hostPing: cleanPing(r.host_ping ?? r.hostPing),
     v: Number(r.v) || 0,
   };
 }
@@ -126,6 +136,7 @@ export function wireRoom(r) {
     city: room.city,
     players_count: room.players,
     max_players: room.max,
+    host_ping: room.hostPing,
     v: room.v,
   };
 }
@@ -162,6 +173,7 @@ class LobbyService {
     this.peerOpening = null;
     this.hubConn = null; // connessione al Coordinatore Lista
     this.hubConnIndex = -1;
+    this.hubRtt = null; // ping (ms) di questa pagina verso il Coordinatore Lista, misurato a ogni heartbeat
     this.hubConnecting = null;
     this.hubPeer = null; // questa pagina è il Coordinatore Lista
     this.hubIndex = -1; // indice in LOBBY_DIRECTORY_IDS dell'id tenuto da questa pagina
@@ -424,11 +436,19 @@ class LobbyService {
       if (code && conn.sfpCodes && conn.sfpCodes.has(code)) this.registry.delete(code);
     } else if (msg.t === 'list') {
       send(conn, { t: 'rooms', rooms: this.hubList() });
+    } else if (msg.t === 'hping') {
+      // Un host misura il proprio ping verso il coordinatore
+      send(conn, { t: 'hpong', ts: Number(msg.ts) || 0 });
     }
   }
 
   onHubReply(msg) {
-    if (msg && msg.t === 'rooms' && Array.isArray(msg.rooms)) this.addRooms(msg.rooms.slice(0, HUB_MAX_ROOMS));
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.t === 'rooms' && Array.isArray(msg.rooms)) this.addRooms(msg.rooms.slice(0, HUB_MAX_ROOMS));
+    else if (msg.t === 'hpong') {
+      const rtt = now() - Number(msg.ts);
+      if (Number.isFinite(rtt) && rtt >= 0 && rtt < 10000) this.hubRtt = this.hubRtt == null ? rtt : this.hubRtt * 0.6 + rtt * 0.4;
+    }
   }
 
   /** Heartbeat verso il coordinatore (questa pagina o quello remoto). */
@@ -436,8 +456,10 @@ class LobbyService {
     const room = wireRoom(raw);
     if (!room) return;
     if (this.hubPeer && !this.hubPeer.destroyed) this.hubStore(room);
-    else if (this.hubConn && this.hubConn.open) send(this.hubConn, { t: 'reg', room });
-    else this.connectHub().then((ok) => { if (ok && this.published) this.sendReg(this.published()); });
+    else if (this.hubConn && this.hubConn.open) {
+      send(this.hubConn, { t: 'reg', room });
+      send(this.hubConn, { t: 'hping', ts: now() }); // ping dell'host verso il coordinatore (host_ping del prossimo heartbeat)
+    } else this.connectHub().then((ok) => { if (ok && this.published) this.sendReg(this.published()); });
   }
 
   /* ---------- BroadcastChannel (schede dello stesso browser) ---------- */
@@ -600,7 +622,7 @@ class LobbyService {
     const rtt = Math.max(1, Math.round(now() - p.ts));
     const r = this.rooms.get(code);
     if (!r) return;
-    // L'host risponde anche con i dati aggiornati (giocatori, città); una stanza diventata privata sparisce
+    // L'host risponde anche con i dati aggiornati (giocatori, città, host_ping); una stanza diventata privata sparisce
     if (msg.room === null) { this.rooms.delete(code); this.emit(); return; }
     const fresh = sanitizeRoom(msg.room);
     if (fresh && fresh.code === code) Object.assign(r, fresh);

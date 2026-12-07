@@ -5,7 +5,7 @@
 // Parte 3D (avatar, veicoli, targhette, fumetti) in remoteplayers.js; pannello e chat in mpui.js.
 
 import { currentUser } from './auth.js';
-import { lobby } from './lobby.js';
+import { lobby, COUNTRIES, countryOf } from './lobby.js';
 export const MP_MAX_PLAYERS = 8;
 export const MP_SEND_HZ = 15;
 export const MP_CHAT_MAX = 120;
@@ -408,16 +408,24 @@ class MultiplayerService {
     return this.fail('Impossibile creare la stanza: riprova.');
   }
 
-  /** Dati della stanza per la lista pubblica (null se non è una stanza pubblica aperta da questa pagina). */
+  /**
+   * Heartbeat della stanza per la lista pubblica (null se non è una stanza pubblica aperta da questa pagina):
+   * room_code, peer_id, host_account (account di auth.js, altrimenti il nickname), country_code, country_name, city,
+   * players_count, max_players. Le stanze private non lo producono mai, quindi non arrivano al registro.
+   */
   lobbyRoom() {
     if (this.role !== 'host' || !this.code || this.visibility !== 'public') return null;
+    const num = parseRoomCode(this.code);
+    const country = COUNTRIES[this.country] ? this.country : 'xx';
     return {
-      code: this.code,
-      host: cleanText(currentUser() || this.name, MP_NAME_MAX),
-      country: this.country || 'xx',
+      room_code: this.code,
+      peer_id: PEER_PREFIX + num,
+      host_account: cleanText(currentUser() || this.name, MP_NAME_MAX),
+      country_code: country,
+      country_name: countryOf(country).name,
       city: (this.world && this.world.cityName) || this.hostCity || '',
-      players: this.playerCount,
-      max: MP_MAX_PLAYERS,
+      players_count: this.playerCount,
+      max_players: MP_MAX_PLAYERS,
       v: PROTO,
     };
   }

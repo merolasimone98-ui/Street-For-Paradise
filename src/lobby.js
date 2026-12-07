@@ -1,28 +1,31 @@
-// Multiplayer: scoperta delle stanze pubbliche (lobby) e ping in tempo reale, senza server nostro (GitHub Pages).
-// Tre canali, usati insieme:
-//  1. Registro PeerJS «eletto»: un id fisso sul server PeerJS pubblico (LOBBY_HUB_ID). Il primo gioco che cerca il
-//     registro e non lo trova lo diventa (tiene l'elenco finché la sua pagina resta aperta); gli host delle stanze
-//     PUBBLICHE gli mandano un heartbeat ogni HEARTBEAT_MS (10 s) e le stanze senza heartbeat da ROOM_TTL_MS spariscono.
-//     Se il registro si chiude, il prossimo heartbeat o «Aggiorna Lista» ne elegge un altro.
-//  2. BroadcastChannel «sfp-lobby»: le schede dello stesso browser si vedono subito (test locali, anche senza rete).
-//  3. REST opzionale (LOBBY_REST.url, per esempio una tabella Supabase o un piccolo endpoint): POST heartbeat, DELETE
-//     alla chiusura, GET per l'elenco. Spento finché url è null.
-// Le stanze PRIVATE non vengono mai pubblicate su nessun canale: ci si entra solo con il codice SFP-XXXX.
+// Multiplayer: lobby pubblica «zero-config» (nessun server nostro, nessuna chiave API: funziona su GitHub Pages così com'è).
+// Scoperta delle stanze PUBBLICHE solo con PeerJS (già usato dal multiplayer) più un canale locale:
+//  1. Coordinatore Lista eletto: id fissi sul server PeerJS pubblico (LOBBY_DIRECTORY_IDS, «sfp-lobby-directory-1…3»).
+//     Chi cerca l'elenco si collega a sfp-lobby-directory-1; se quell'id è libero lo prende lui in background e diventa il
+//     coordinatore (tiene il registro finché la sua pagina resta aperta). Se l'id 1 è occupato ma non risponde (pagina
+//     chiusa male, id ancora trattenuto dal server) si passa al 2 e poi al 3. Se il coordinatore esce, chi era collegato
+//     lo nota (connessione chiusa) e dopo un attimo ripete l'elezione: il primo che trova l'id libero subentra e gli host
+//     ripubblicano le stanze al heartbeat successivo. Un coordinatore su un id di riserva (2 o 3) controlla ogni 30 s se
+//     l'id 1 risponde di nuovo e in quel caso cede il posto, così tutti tornano sullo stesso elenco.
+//  2. BroadcastChannel «sfp-lobby»: le schede aperte sullo stesso browser/dispositivo si vedono subito.
+// Ogni stanza pubblica manda un heartbeat ogni HEARTBEAT_MS (8 s) con room_code, peer_id, host_account, country_code,
+// country_name, city, players_count, max_players; le stanze senza heartbeat da ROOM_TTL_MS (20 s) spariscono.
+// Le stanze PRIVATE non vengono mai inviate al registro né al canale: ci si entra solo con il codice SFP-XXXX.
 // Il ping è misurato con pacchetti ping/pong diretti (WebRTC, PeerJS) verso l'host di ogni stanza in elenco.
 import { loadPeerJS, openPeer, cleanText, parseRoomCode, formatRoomCode, PEER_PREFIX, MP_MAX_PLAYERS, MP_NAME_MAX, MP_PROTO } from './multiplayer.js';
 
-export const LOBBY_HUB_ID = 'street-for-paradise-lobby-v1';
-export const HEARTBEAT_MS = 10000;
-export const ROOM_TTL_MS = 25000;
-const LIST_REFRESH_MS = 10000;
+/** Id fissi del Coordinatore Lista, in ordine di elezione. */
+export const LOBBY_DIRECTORY_IDS = ['sfp-lobby-directory-1', 'sfp-lobby-directory-2', 'sfp-lobby-directory-3'];
+export const HEARTBEAT_MS = 8000;
+export const ROOM_TTL_MS = 20000;
+const LIST_REFRESH_MS = 8000;
 const PING_EVERY_MS = 3000;
 const PING_TIMEOUT_MS = 6000;
-const HUB_CONNECT_MS = 6000;
+const HUB_CONNECT_MS = 5000;
+const HUB_RECHECK_MS = 30000; // coordinatore su un id di riserva: ogni quanto si controlla se l'id 1 è tornato
 const HUB_MAX_ROOMS = 300;
 const PROBE_MAX = 16;
 const PREFS_KEY = 'sfp_lobby_v1';
-/** Endpoint REST facoltativo: { url: 'https://…/rooms', headers: { … } }. Con url null resta spento. */
-export const LOBBY_REST = { url: null, headers: {} };
 
 /* =====================================================================
    Paesi (bandiere SVG: le bandiere emoji su Windows si vedono come lettere)
@@ -86,25 +89,50 @@ export function saveLobbyPrefs(p) {
   try { localStorage.setItem(PREFS_KEY, JSON.stringify({ visibility: p.visibility, country: p.country })); } catch (e) { /* storage pieno */ }
 }
 
-/** Stanza ricevuta dalla rete: solo campi noti, testi ripuliti, numeri nei limiti. null se non valida. */
+/**
+ * Stanza ricevuta dalla rete (formato del heartbeat: room_code, peer_id, host_account, country_code, country_name, city,
+ * players_count, max_players, v). Solo campi noti, testi ripuliti, numeri nei limiti; l'id PeerJS è sempre quello
+ * del codice (mai un id arbitrario). Ritorna il formato interno { code, peer, host, country, city, players, max, v }
+ * oppure null se non è valida.
+ */
 export function sanitizeRoom(r) {
   if (!r || typeof r !== 'object') return null;
-  const num = parseRoomCode(r.code);
+  const num = parseRoomCode(r.room_code ?? r.code);
   if (!num) return null;
-  const max = Math.max(2, Math.min(MP_MAX_PLAYERS, Math.round(Number(r.max)) || MP_MAX_PLAYERS));
+  const max = Math.max(2, Math.min(MP_MAX_PLAYERS, Math.round(Number(r.max_players ?? r.max)) || MP_MAX_PLAYERS));
+  const country = String(r.country_code ?? r.country ?? '').toLowerCase();
   return {
     code: formatRoomCode(num),
-    host: cleanText(r.host, MP_NAME_MAX) || 'Giocatore',
-    country: COUNTRIES[r.country] ? r.country : 'xx',
+    peer: PEER_PREFIX + num,
+    host: cleanText(r.host_account ?? r.host, MP_NAME_MAX) || 'Giocatore',
+    country: COUNTRIES[country] ? country : 'xx',
     city: cleanText(r.city, 40),
-    players: Math.max(1, Math.min(max, Math.round(Number(r.players)) || 1)),
+    players: Math.max(1, Math.min(max, Math.round(Number(r.players_count ?? r.players)) || 1)),
     max,
     v: Number(r.v) || 0,
   };
 }
 
+/** Formato del heartbeat inviato in rete (registro, BroadcastChannel, pong). */
+export function wireRoom(r) {
+  const room = sanitizeRoom(r);
+  if (!room) return null;
+  return {
+    room_code: room.code,
+    peer_id: room.peer,
+    host_account: room.host,
+    country_code: room.country,
+    country_name: countryOf(room.country).name,
+    city: room.city,
+    players_count: room.players,
+    max_players: room.max,
+    v: room.v,
+  };
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const now = () => performance.now();
+const jitter = (a, b) => a + Math.random() * (b - a);
 function send(conn, msg) {
   if (!conn || !conn.open) return;
   try { conn.send(msg); } catch (e) { /* connessione in chiusura */ }
@@ -112,13 +140,16 @@ function send(conn, msg) {
 function closeConn(conn) {
   try { conn.close(); } catch (e) { /* già chiusa */ }
 }
+function destroyPeer(p) {
+  try { p.destroy(); } catch (e) { /* già chiuso */ }
+}
 
 /* =====================================================================
    Servizio lobby (uno per tutta l'app)
    ===================================================================== */
 class LobbyService {
   constructor() {
-    this.rooms = new Map(); // code → { ...room, seen, ping, pingAt, fails, own }
+    this.rooms = new Map(); // code → { ...room, seen, ping, fails, own }
     this.listeners = new Set();
     this.published = null; // () => room (solo stanze pubbliche ospitate da questa pagina)
     this.publishTimer = 0;
@@ -127,14 +158,19 @@ class LobbyService {
     this.pingTimer = 0;
     this.loading = false;
     this.lastRefresh = 0;
-    this.peer = null; // peer anonimo per registro e ping
+    this.peer = null; // peer anonimo per registro (come cliente) e ping
     this.peerOpening = null;
-    this.hubConn = null;
+    this.hubConn = null; // connessione al Coordinatore Lista
+    this.hubConnIndex = -1;
     this.hubConnecting = null;
-    this.hubPeer = null; // questa pagina è il registro
-    this.registry = new Map(); // (registro) code → { room, last }
+    this.hubPeer = null; // questa pagina è il Coordinatore Lista
+    this.hubIndex = -1; // indice in LOBBY_DIRECTORY_IDS dell'id tenuto da questa pagina
+    this.hubRecheck = 0;
+    this.hubWaiter = null; // { id, finish } durante un tentativo di collegamento
+    this.rejoinTimer = 0;
+    this.registry = new Map(); // (coordinatore) code → { room, last }
     this.probes = new Map(); // code → conn di ping
-    this.pending = new Map(); // code → { ts, resolve }
+    this.pending = new Map(); // code → { ts }
     this.channel = null;
     try {
       if (typeof BroadcastChannel === 'function') {
@@ -156,10 +192,10 @@ class LobbyService {
     for (const fn of this.listeners) { try { fn({ rooms, loading: this.loading }); } catch (e) { /* ascoltatore rotto */ } }
   }
 
-  /** Stanze conosciute, dalla più vicina (ping) alla più lontana; quelle irraggiungibili sono escluse. */
+  /** Stanze conosciute, dalla più vicina (ping) alla più lontana; scadute o irraggiungibili escluse. */
   list() {
     const t = Date.now();
-    for (const [code, r] of this.rooms) if (!r.own && t - r.seen > ROOM_TTL_MS + 5000) this.rooms.delete(code);
+    for (const [code, r] of this.rooms) if (!r.own && t - r.seen > ROOM_TTL_MS) this.rooms.delete(code);
     return [...this.rooms.values()]
       .filter((r) => r.v === MP_PROTO && (r.fails || 0) < 2)
       .sort((a, b) => (a.ping ?? 1e9) - (b.ping ?? 1e9) || a.host.localeCompare(b.host));
@@ -177,18 +213,31 @@ class LobbyService {
     if (changed) this.emit();
   }
 
+  /** Stato per il pannello e per i test: 'hub' (questa pagina coordina), 'client', 'none'. */
+  directoryState() {
+    if (this.hubPeer && !this.hubPeer.destroyed) return { role: 'hub', id: LOBBY_DIRECTORY_IDS[this.hubIndex] };
+    if (this.hubConn && this.hubConn.open) return { role: 'client', id: LOBBY_DIRECTORY_IDS[this.hubConnIndex] };
+    return { role: 'none', id: null };
+  }
+
+  /** La lobby serve ancora? (stanza pubblica ospitata o pannello aperto) */
+  get active() {
+    return !!this.published || this.browsing > 0;
+  }
+
   /* ---------- Peer anonimo (registro come cliente e ping) ---------- */
   async ensurePeer() {
     if (this.peer && !this.peer.destroyed && !this.peer.disconnected) return this.peer;
     if (this.peerOpening) return this.peerOpening;
     this.peerOpening = (async () => {
+      if (this.peer && !this.peer.destroyed) destroyPeer(this.peer);
       const Peer = await loadPeerJS();
       if (!Peer) return null;
       const res = await openPeer(Peer, null);
       if (!res.peer) return null;
       const peer = res.peer;
       peer.on('error', (err) => this.onPeerError(err));
-      peer.on('disconnected', () => { setTimeout(() => { if (!peer.destroyed) { try { peer.reconnect(); } catch (e) { /* riprova più tardi */ } } }, 2000); });
+      peer.on('disconnected', () => { setTimeout(() => { if (!peer.destroyed && peer.disconnected) { try { peer.reconnect(); } catch (e) { /* riprova più tardi */ } } }, 2000); });
       this.peer = peer;
       return peer;
     })();
@@ -203,8 +252,9 @@ class LobbyService {
     const type = err && err.type;
     const msg = String((err && err.message) || '');
     if (type !== 'peer-unavailable') return;
-    // Il registro non esiste: lo diventa questa pagina (vedi connectHub)
-    if (msg.includes(LOBBY_HUB_ID) && this.hubWaiter) this.hubWaiter(false);
+    // L'id del coordinatore cercato è libero: lo si può prendere (vedi connectHub)
+    const w = this.hubWaiter;
+    if (w && msg.includes(w.id)) w.finish('missing');
     // Una stanza dell'elenco non risponde più
     for (const [code, conn] of this.probes) {
       if (msg.includes(conn.peer)) {
@@ -214,37 +264,87 @@ class LobbyService {
     }
   }
 
-  /* ---------- Registro (hub) ---------- */
-  /** Connessione al registro; se non c'è, questa pagina lo diventa. true se il registro è raggiungibile. */
+  /* ---------- Coordinatore Lista (elezione) ---------- */
+  /**
+   * Prova a collegarsi al coordinatore con l'id indicato.
+   * 'open' = collegato · 'missing' = id libero (nessuno lo tiene) · 'timeout' = id occupato ma muto · 'fail' = rete assente.
+   */
+  async tryDirectory(index) {
+    const id = LOBBY_DIRECTORY_IDS[index];
+    const peer = await this.ensurePeer();
+    if (!peer) return 'fail';
+    return new Promise((resolve) => {
+      let done = false;
+      let conn = null;
+      const finish = (v) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (this.hubWaiter && this.hubWaiter.finish === finish) this.hubWaiter = null;
+        if (v !== 'open' && conn) closeConn(conn);
+        resolve(v);
+      };
+      const timer = setTimeout(() => finish('timeout'), HUB_CONNECT_MS);
+      this.hubWaiter = { id, finish };
+      try {
+        conn = peer.connect(id, { reliable: true, serialization: 'json' });
+      } catch (e) {
+        finish('fail');
+        return;
+      }
+      conn.on('open', () => {
+        if (done) { closeConn(conn); return; }
+        this.useHubConn(conn, index);
+        finish('open');
+      });
+      conn.on('error', () => finish('timeout'));
+    });
+  }
+
+  useHubConn(conn, index) {
+    if (this.hubConn && this.hubConn !== conn) closeConn(this.hubConn);
+    this.hubConn = conn;
+    this.hubConnIndex = index;
+    conn.on('data', (msg) => this.onHubReply(msg));
+    conn.on('close', () => {
+      if (this.hubConn !== conn) return;
+      this.hubConn = null;
+      this.hubConnIndex = -1;
+      this.onHubLost();
+    });
+  }
+
+  /** Il coordinatore è uscito: dopo un attimo (tempi diversi per ogni pagina) si ripete l'elezione e si ripubblica. */
+  onHubLost() {
+    if (!this.active || this.rejoinTimer) return;
+    this.rejoinTimer = setTimeout(async () => {
+      this.rejoinTimer = 0;
+      if (!this.active) return;
+      const ok = await this.connectHub();
+      if (!ok) { this.onHubLost(); return; }
+      if (this.published) this.sendReg(this.published());
+      if (this.browsing) this.refresh();
+    }, jitter(300, 1800));
+  }
+
+  /** Collegamento al Coordinatore Lista; se l'id è libero questa pagina lo diventa. true se l'elenco è raggiungibile. */
   async connectHub() {
     if (this.hubPeer && !this.hubPeer.destroyed) return true;
     if (this.hubConn && this.hubConn.open) return true;
     if (this.hubConnecting) return this.hubConnecting;
     this.hubConnecting = (async () => {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const peer = await this.ensurePeer();
-        if (!peer) return false;
-        const ok = await new Promise((resolve) => {
-          let done = false;
-          const finish = (v) => { if (done) return; done = true; clearTimeout(timer); this.hubWaiter = null; resolve(v); };
-          const timer = setTimeout(() => finish(false), HUB_CONNECT_MS);
-          this.hubWaiter = finish;
-          let conn;
-          try {
-            conn = peer.connect(LOBBY_HUB_ID, { reliable: true, serialization: 'json' });
-          } catch (e) {
-            finish(false);
-            return;
-          }
-          conn.on('open', () => { this.hubConn = conn; finish(true); });
-          conn.on('data', (msg) => this.onHubReply(msg));
-          conn.on('close', () => { if (this.hubConn === conn) this.hubConn = null; finish(false); });
-          conn.on('error', () => finish(false));
-        });
-        if (ok) return true;
-        // Nessun registro: si prova a diventarlo (se nel frattempo un'altra pagina l'ha preso, si riprova a collegarsi)
-        if (await this.becomeHub()) return true;
-        await sleep(400 + Math.random() * 600);
+      for (let i = 0; i < LOBBY_DIRECTORY_IDS.length; i++) {
+        let r = await this.tryDirectory(i);
+        if (r === 'open') return true;
+        if (r === 'fail') return false;
+        if (r === 'missing') {
+          // Id libero: lo si prende in background. Se un'altra pagina è stata più veloce, ci si collega a lei.
+          if (await this.becomeHub(i)) return true;
+          await sleep(jitter(300, 900));
+          r = await this.tryDirectory(i);
+          if (r === 'open') return true;
+        }
+        // 'timeout': id trattenuto ma muto → si passa all'id di riserva successivo
       }
       return false;
     })();
@@ -255,22 +355,44 @@ class LobbyService {
     }
   }
 
-  async becomeHub() {
+  async becomeHub(index) {
     const Peer = await loadPeerJS();
     if (!Peer) return false;
-    const res = await openPeer(Peer, LOBBY_HUB_ID);
+    const res = await openPeer(Peer, LOBBY_DIRECTORY_IDS[index]);
     if (!res.peer) return false;
     const hub = res.peer;
     this.hubPeer = hub;
+    this.hubIndex = index;
+    if (this.hubConn) { const c = this.hubConn; this.hubConn = null; closeConn(c); }
     hub.on('connection', (conn) => {
       conn.on('data', (msg) => this.onHubRequest(conn, msg));
     });
-    hub.on('disconnected', () => { setTimeout(() => { if (!hub.destroyed) { try { hub.reconnect(); } catch (e) { /* riprova */ } } }, 2000); });
-    hub.on('close', () => { if (this.hubPeer === hub) this.hubPeer = null; });
+    hub.on('disconnected', () => { setTimeout(() => { if (!hub.destroyed && hub.disconnected) { try { hub.reconnect(); } catch (e) { /* riprova */ } } }, 2000); });
+    hub.on('close', () => { if (this.hubPeer === hub) { this.hubPeer = null; this.hubIndex = -1; this.registry.clear(); this.onHubLost(); } });
     hub.on('error', () => { /* le connessioni dei clienti restano */ });
     // Le stanze pubbliche di questa pagina entrano subito nel registro
     if (this.published) this.hubStore(this.published());
+    clearInterval(this.hubRecheck);
+    this.hubRecheck = index > 0 ? setInterval(() => this.recheckPrimary(), HUB_RECHECK_MS) : 0;
     return true;
+  }
+
+  /** Coordinatore su un id di riserva: se un id precedente risponde di nuovo, si cede il posto (un solo elenco per tutti). */
+  async recheckPrimary() {
+    if (!this.hubPeer || this.hubIndex <= 0) { clearInterval(this.hubRecheck); this.hubRecheck = 0; return; }
+    for (let i = 0; i < this.hubIndex; i++) {
+      if (await this.tryDirectory(i) !== 'open') continue;
+      // Cede il posto: le stanze del registro si ripubblicano al prossimo heartbeat dei rispettivi host
+      clearInterval(this.hubRecheck);
+      this.hubRecheck = 0;
+      const old = this.hubPeer;
+      this.hubPeer = null;
+      this.hubIndex = -1;
+      this.registry.clear();
+      destroyPeer(old);
+      if (this.published) this.sendReg(this.published());
+      return;
+    }
   }
 
   hubStore(raw) {
@@ -283,10 +405,10 @@ class LobbyService {
   hubList() {
     const t = Date.now();
     for (const [code, e] of this.registry) if (t - e.last > ROOM_TTL_MS) this.registry.delete(code);
-    return [...this.registry.values()].map((e) => e.room);
+    return [...this.registry.values()].map((e) => wireRoom(e.room));
   }
 
-  /** (Registro) richieste dei giochi collegati. */
+  /** (Coordinatore) richieste dei giochi collegati. */
   onHubRequest(conn, msg) {
     if (!msg || typeof msg !== 'object') return;
     if (msg.t === 'reg') {
@@ -297,7 +419,7 @@ class LobbyService {
       conn.sfpCodes.add(r.code);
       this.hubStore(r);
     } else if (msg.t === 'unreg') {
-      const num = parseRoomCode(msg.code);
+      const num = parseRoomCode(msg.room_code ?? msg.code);
       const code = num && formatRoomCode(num);
       if (code && conn.sfpCodes && conn.sfpCodes.has(code)) this.registry.delete(code);
     } else if (msg.t === 'list') {
@@ -309,14 +431,26 @@ class LobbyService {
     if (msg && msg.t === 'rooms' && Array.isArray(msg.rooms)) this.addRooms(msg.rooms.slice(0, HUB_MAX_ROOMS));
   }
 
+  /** Heartbeat verso il coordinatore (questa pagina o quello remoto). */
+  sendReg(raw) {
+    const room = wireRoom(raw);
+    if (!room) return;
+    if (this.hubPeer && !this.hubPeer.destroyed) this.hubStore(room);
+    else if (this.hubConn && this.hubConn.open) send(this.hubConn, { t: 'reg', room });
+    else this.connectHub().then((ok) => { if (ok && this.published) this.sendReg(this.published()); });
+  }
+
   /* ---------- BroadcastChannel (schede dello stesso browser) ---------- */
   onChannel(msg) {
     if (!msg || typeof msg !== 'object') return;
     if (msg.t === 'reg' && msg.room) this.addRooms([msg.room]);
     else if (msg.t === 'unreg') {
-      const num = parseRoomCode(msg.code);
+      const num = parseRoomCode(msg.room_code ?? msg.code);
       if (num && this.rooms.delete(formatRoomCode(num))) this.emit();
-    } else if (msg.t === 'query' && this.published) this.post({ t: 'reg', room: this.published() });
+    } else if (msg.t === 'query' && this.published) {
+      const room = wireRoom(this.published());
+      if (room) this.post({ t: 'reg', room });
+    }
   }
 
   post(msg) {
@@ -324,42 +458,18 @@ class LobbyService {
     try { this.channel.postMessage(msg); } catch (e) { /* canale chiuso */ }
   }
 
-  /* ---------- REST facoltativo ---------- */
-  async rest(method, body = null) {
-    if (!LOBBY_REST.url || typeof fetch !== 'function') return null;
-    try {
-      const url = method === 'DELETE' && body ? `${LOBBY_REST.url}?code=${encodeURIComponent(body.code)}` : LOBBY_REST.url;
-      const res = await fetch(url, {
-        method,
-        headers: { 'Content-Type': 'application/json', ...(LOBBY_REST.headers || {}) },
-        body: method === 'POST' ? JSON.stringify(body) : undefined,
-      });
-      if (!res.ok || method !== 'GET') return null;
-      const data = await res.json();
-      return Array.isArray(data) ? data : Array.isArray(data && data.rooms) ? data.rooms : null;
-    } catch (e) {
-      return null;
-    }
-  }
-
   /* ---------- Pubblicazione (solo stanze pubbliche) ---------- */
-  /** getRoom: () => { code, host, country, city, players, max, v }. Heartbeat ogni 10 s finché non si chiama unpublish. */
+  /** getRoom: () => stanza (vedi sanitizeRoom). Heartbeat ogni 8 s finché non si chiama unpublish. */
   publish(getRoom) {
     this.unpublish();
     this.published = getRoom;
     const beat = () => {
       if (this.published !== getRoom) return;
-      const room = getRoom();
+      const room = wireRoom(getRoom());
       if (!room) return;
       this.addRooms([room], true);
       this.post({ t: 'reg', room });
-      this.rest('POST', room);
-      if (this.hubPeer && !this.hubPeer.destroyed) this.hubStore(room);
-      else this.connectHub().then((ok) => {
-        if (!ok || this.published !== getRoom) return;
-        if (this.hubPeer && !this.hubPeer.destroyed) this.hubStore(getRoom());
-        else send(this.hubConn, { t: 'reg', room: getRoom() });
-      });
+      this.sendReg(room);
     };
     beat();
     this.publishTimer = setInterval(beat, HEARTBEAT_MS);
@@ -368,7 +478,7 @@ class LobbyService {
   /** Aggiorna subito i dati pubblicati (giocatori, città) senza aspettare il prossimo heartbeat. */
   touch() {
     if (!this.published) return;
-    const room = this.published();
+    const room = wireRoom(this.published());
     if (!room) return;
     this.addRooms([room], true);
     this.post({ t: 'reg', room });
@@ -385,14 +495,13 @@ class LobbyService {
     if (!room) return;
     this.rooms.delete(room.code);
     this.registry.delete(room.code);
-    this.post({ t: 'unreg', code: room.code });
-    send(this.hubConn, { t: 'unreg', code: room.code });
-    this.rest('DELETE', room);
+    this.post({ t: 'unreg', room_code: room.code });
+    send(this.hubConn, { t: 'unreg', room_code: room.code });
     this.emit();
   }
 
   /* ---------- Lista e ping ---------- */
-  /** Il pannello multiplayer guarda la lista: aggiornamento subito, poi ogni 10 s, ping ogni 3 s. */
+  /** Il pannello multiplayer guarda la lista: aggiornamento subito, poi ogni 8 s, ping ogni 3 s. */
   startBrowsing() {
     this.browsing++;
     if (this.browsing > 1) return;
@@ -412,23 +521,20 @@ class LobbyService {
     this.probes.clear();
   }
 
-  /** «Aggiorna Lista»: chiede l'elenco a tutti i canali e misura il ping delle stanze. */
+  /** «Aggiorna»: chiede l'elenco al coordinatore e alle altre schede, poi misura il ping delle stanze. */
   async refresh() {
     if (this.loading) return;
     this.loading = true;
     this.emit();
     this.post({ t: 'query' });
-    const restRooms = this.rest('GET');
     try {
       const ok = await this.connectHub();
       if (this.hubPeer && !this.hubPeer.destroyed) this.addRooms(this.hubList());
       else if (ok && this.hubConn) {
         send(this.hubConn, { t: 'list' });
-        await sleep(700); // risposta del registro (onHubReply)
+        await sleep(700); // risposta del coordinatore (onHubReply)
       }
     } catch (e) { /* rete assente: restano le altre schede */ }
-    const fromRest = await restRooms;
-    if (fromRest) this.addRooms(fromRest);
     this.loading = false;
     this.lastRefresh = Date.now();
     this.emit();
@@ -507,9 +613,14 @@ class LobbyService {
   shutdown() {
     this.unpublish();
     this.stopBrowsing();
-    for (const p of [this.peer, this.hubPeer]) { if (p) { try { p.destroy(); } catch (e) { /* già chiuso */ } } }
+    clearInterval(this.hubRecheck);
+    clearTimeout(this.rejoinTimer);
+    this.hubRecheck = 0;
+    this.rejoinTimer = 0;
+    for (const p of [this.peer, this.hubPeer]) if (p) destroyPeer(p);
     this.peer = null;
     this.hubPeer = null;
+    this.hubIndex = -1;
     this.hubConn = null;
   }
 }

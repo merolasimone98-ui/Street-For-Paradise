@@ -1331,4 +1331,8 @@ export const DE = {
   "La tua stanza": "Dein Raum",
   "Stanza pubblica {*} aperta: è nella lista delle stanze e si entra anche con il codice.": "Öffentlicher Raum {*} geöffnet: Er steht in der Raumliste, Beitritt auch mit dem Code.",
   "Stanza privata {*} aperta: si entra solo con il codice, condividilo con gli amici.": "Privater Raum {*} geöffnet: Beitritt nur mit dem Code, teile ihn mit deinen Freunden.",
+  // Multiplayer: lobby zero-config
+  "⟳ Aggiorna": "⟳ Aktualisieren",
+  "Aggiorna": "Aktualisieren",
+  "Ping: Tutti": "Ping: Alle",
 };

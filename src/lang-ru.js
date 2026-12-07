@@ -1384,4 +1384,8 @@ export const RU = {
   "La tua stanza": "Твоя комната",
   "Stanza pubblica {*} aperta: è nella lista delle stanze e si entra anche con il codice.": "Публичная комната {*} открыта: она в списке комнат, войти можно и по коду.",
   "Stanza privata {*} aperta: si entra solo con il codice, condividilo con gli amici.": "Приватная комната {*} открыта: вход только по коду, поделись им с друзьями.",
+  // Multiplayer: lobby zero-config
+  "⟳ Aggiorna": "⟳ Обновить",
+  "Aggiorna": "Обновить",
+  "Ping: Tutti": "Пинг: все",
 };

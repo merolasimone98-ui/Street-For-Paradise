@@ -2813,4 +2813,8 @@ export const EN = {
   "La tua stanza": "Your room",
   "Stanza pubblica {*} aperta: è nella lista delle stanze e si entra anche con il codice.": "Public room {*} open: it's in the room list and can also be joined with the code.",
   "Stanza privata {*} aperta: si entra solo con il codice, condividilo con gli amici.": "Private room {*} open: join only with the code, share it with your friends.",
+  // Multiplayer: lobby zero-config
+  "⟳ Aggiorna": "⟳ Refresh",
+  "Aggiorna": "Refresh",
+  "Ping: Tutti": "Ping: All",
 };

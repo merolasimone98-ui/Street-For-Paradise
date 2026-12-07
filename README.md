@@ -13,6 +13,24 @@ python -m http.server 8080
 
 Poi apri `http://localhost:8080`. I moduli ES6 non funzionano aprendo `index.html` con doppio clic.
 
+## Smartphone, tablet e app (PWA)
+
+Il gioco si installa come app (manifest + Service Worker): dal menu principale premi **⬇ INSTALLA APP** quando il browser lo permette (Chrome/Edge/Android), oppure su iPhone/iPad «Condividi → Aggiungi alla schermata Home». Il Service Worker carica sempre prima i file nuovi dalla rete, così gli aggiornamenti su GitHub Pages arrivano subito; la copia in cache serve solo senza connessione.
+
+Su schermi touch compaiono da soli i comandi a sfioramento (su PC restano nascosti). Il gioco è pensato per il telefono in **orizzontale** (in verticale compare l'avviso «Ruota il telefono»); su smartphone e tablet parte da solo in **modalità prestazioni** (ombre leggere, risoluzione al massimo 1,5×, un po' meno traffico e pedoni lontani); ombre e qualità grafica si possono cambiare nelle Impostazioni.
+
+| Comando touch | Azione |
+| --- | --- |
+| Joystick a sinistra | Cammina (spinto fino in fondo: corri) |
+| ◀ ▶ (alla guida) | Sterza |
+| Trascina a destra | Camera |
+| SALTA · E · F | Salto · Interagisci · Sali/scendi dal veicolo |
+| 🎒 · ⏸ | Inventario/Telefono (TAB) · Mappa e pausa (ESC) |
+| GAS · FRENO | Accelera · frena/retromarcia |
+| 📯 · 💡 | Clacson · abbaglianti |
+| IMPENNA · STOPPIE | Solo su moto, motorini e bici |
+| M− · M+ | Marcia giù/su con il cambio manuale |
+
 ## Comandi
 
 | Tasto | Azione |
@@ -41,8 +59,18 @@ Poi apri `http://localhost:8080`. I moduli ES6 non funzionano aprendo `index.htm
 
 ## Novità
 
+- **Un circuito diverso per ogni città**: 18 tracciati di F1 e MotoGP con curve, rettilinei e ambientazione propri. Cittadini (tra i palazzi, muri e reti: New York, Mumbai, Seul, Los Angeles), costieri (porticciolo con barche, faro e palme: Napoli, Rio, Lagos, Sydney, Istanbul), veloci (paraboliche sopraelevate e pini: Berlino, Il Cairo, Londra, Johannesburg) e tecnici (tornanti, chicane, cordoli alti e tribune extra: Tokyo, Città del Messico, Mosca, Buenos Aires, Parigi). Scheda del tracciato all'Ufficio Gare, giri in base alla lunghezza, record separati per ogni circuito.
+- **Bandiera a scacchi**: a fine gara un commissario con il cappello ufficiale F1 o MotoGP sventola la bandiera sul traguardo, con l'inquadratura TV dell'arrivo.
+- **Stadi più belli**: prato rigato, tribune a due anelli con scalinate e parapetti in vetro, coperture con riflettori, torri faro, cartelloni LED che scorrono, panchine e tunnel degli spogliatoi.
+- **Portiere controllabile** nel calcio e nel calcetto: Q per passare al portiere (lo prendi anche da solo sui tiri avversari), SPAZIO per tuffarti (con W/S di lato), rinvio o passaggio quando hai la palla.
+- **Medaglie e trofei con la città**: nell'inventario ogni premio dice dove l'hai vinto («Vinta a Napoli», «Vinto a Tokyo»).
+- **Laboratorio Musicale ampliato**: sala da concerto con palco, sipario, fari, amplificatori, cabine di prova e leggii; 12 strumenti (pianoforte a coda, chitarre, basso, batteria, violino, violoncello, arpa, sassofono, tromba, flauto, fisarmonica) e musicisti che entrano, suonano 15 secondi e se ne vanno.
+- **Distributori di benzina** (2 per città) con benzinaio: indicatore del carburante nell'HUD, pieno con animazione, tanica d'emergenza.
+- **Grand Hotel** a più piani nelle città lontane: reception, scale, due ascensori funzionanti, suite con bagno, salotto e letto matrimoniale; scegli le notti e apri la camera impugnando la chiave.
+- **Stazione** con 6 binari, biglietto fisico nell'inventario (lo ritira il capotreno), valigia da portare in viaggio e annunci che tacciono appena esci.
+- **Correzioni**: niente multa passando col verde, rosso a −1 Aura (più la multa), elenchi della mappa e del taxi in ordine alfabetico, telefono in mano anche alla guida, veicolo parcheggiato fuori dall'ospedale dopo uno svenimento.
 - **Multiplayer Free-Roam con Codice Stanza** (PeerJS via CDN, connessioni dirette tra browser): dal menu principale o dal menu di pausa apri **MULTIPLAYER (STANZA AMICI)**, scegli il nickname e premi **Crea Stanza** per ricevere un codice come `SFP-4821` (con **Copia Codice**), oppure scrivi il codice di un amico e premi **Unisciti**. Fino a 8 giocatori nella città di chi ha creato la stanza: ognuno entra con il proprio personaggio e i propri soldi, Aura e salvataggio. Si vedono camminata, corsa, salti, preghiera, guida di auto, moto, Vespe e bici (ruote, piega, impennate, stoppie, fari e clacson), casco, aspetto e targhetta «Nome • Aura Lv. N»; chat rapida con fumetto sopra la testa, amici sulla minimappa e sulla mappa. Ora del giorno sincronizzata con l'host; chi esce sparisce subito. Senza stanza il gioco resta in giocatore singolo come sempre.
-- **Autodromo F1 e MotoGP** (a nord-est della città): cordoli, tribune con pubblico, box e corsia box (limite 60 km/h), semaforo di partenza, tabellone dei tempi e paddock. All'Ufficio Gare (8-20) scegli prove libere o il Gran Premio del giorno: qualifica con un giro lanciato, gara di 5 giri contro 9 piloti dell'IA, penalità per il taglio delle curve, telemetria (marcia, settori, giro migliore, delta). Ai primi 3 premi in denaro, Aura, trofeo e cerimonia sul podio.
+- **Autodromo F1 e MotoGP** (a nord-est della città): cordoli, tribune con pubblico, box e corsia box (limite 60 km/h), semaforo di partenza, tabellone dei tempi e paddock. All'Ufficio Gare (8-20) scegli prove libere o il Gran Premio del giorno: qualifica con un giro lanciato, gara contro 9 piloti dell'IA, penalità per il taglio delle curve, telemetria (marcia, settori, giro migliore, delta). Ai primi 3 premi in denaro, Aura, trofeo e cerimonia sul podio.
 - **Difficoltà più impegnativa**: bot e piloti partono dal livello scelto e si adattano alla partita (più forti se sei in vantaggio e verso la fine, ti puniscono dopo un errore, mai impossibili).
 - **Stazione internazionale** (a ovest): tabellone delle partenze, annunci, biglietteria ed emettitrici, biglietto con treno, binario, carrozza e posto. Sali con E e viaggia in Alta Velocità, EuroCity o Treno Notte (paesaggio che scorre, controllo del capotreno: senza biglietto multa e −5 Aura), oppure in aereo verso le città lontane.
 - **In viaggio**: nelle altre città dormi al **Grand Hotel** e noleggi auto, moto e Vespe al piazzale della stazione (massimo 2, si paga a giorni); i tuoi veicoli restano dove li hai lasciati.

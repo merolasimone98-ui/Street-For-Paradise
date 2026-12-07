@@ -1,10 +1,13 @@
-// Autodromo (F1 e MotoGP) a nord-est della città, oltre la circonvallazione esterna: tracciato chiuso di circa
-// 1,26 km con rettilineo dei box, tre tornanti e un curvone veloce. Cordoli, vie di fuga in ghiaia, muri in cemento
-// con reti, guard-rail e barriere di pneumatici (collisioni Cannon-es), corsia dei box con 10 garage e muretto,
-// torre della direzione gara con l'Ufficio Gare, tribune con pubblico, semaforo di partenza, griglia, tabellone
-// dei tempi, torri faro, paddock con bisarche, hospitality, podio e street food. Qui ci sono solo il mondo e i dati
-// del tracciato: prove, qualifiche, gare con l'IA, penalità e premi sono in racing.js.
-// Costruito dopo la città con un generatore separato: disposizione della città e salvataggi non cambiano.
+// Autodromo (F1 e MotoGP) a nord-est della città, oltre la circonvallazione esterna. Ogni città ha il suo tracciato
+// (LAYOUTS: forma delle curve, rettilinei e ambientazione) di circa 0,9-1,4 km, sempre con lo stesso rettilineo dei box
+// e lo stesso curvone finale: cittadino (muri, reti e palazzi), costiero (palme e porticciolo), veloce (paraboliche
+// sopraelevate e pini) o tecnico (tornanti, chicane, cordoli alti e tribune extra). Cordoli, vie di fuga in ghiaia,
+// muri in cemento con reti, guard-rail e barriere di pneumatici (collisioni Cannon-es), corsia dei box con 10 garage e
+// muretto, torre della direzione gara con l'Ufficio Gare, tribune con pubblico, semaforo di partenza, griglia,
+// tabellone dei tempi, torri faro, paddock con bisarche, hospitality, podio, street food e il commissario che sventola
+// la bandiera a scacchi sul traguardo a fine gara. Qui ci sono solo il mondo e i dati del tracciato: prove, qualifiche,
+// gare con l'IA, penalità e premi sono in racing.js.
+// Costruito dopo la città con generatori separati: disposizione della città e salvataggi non cambiano.
 import * as THREE from 'three';
 import { Batch, canvasTex } from './railway.js';
 import { makePerson, HumanAnimator, randomLook } from './characters.js';
@@ -70,7 +73,7 @@ const SPONSORS = [
   { text: 'NOTTE BLU', fg: '#9fd0ff', bg: '#0d1a3a' },
 ];
 
-/** Punti di controllo (x, z) in senso di gara: traguardo, curva 1 (tornante), due tornanti, curvone finale. */
+/** Punti di controllo (x, z) del tracciato storico (Napoli): traguardo, curva 1, due tornanti, curvone finale. */
 const CONTROL = [
   [470, -525], [380, -525], [300, -525], [250, -525], [228, -525], [216.8, -528], [208.5, -536.2], [205.5, -547.5],
   [208.5, -558.8], [216.8, -567], [228, -570], [262, -570], [300, -570], [336, -570], [346.2, -572.7], [353.8, -580.2],
@@ -79,20 +82,159 @@ const CONTROL = [
   [562, -650], [600, -638], [622, -614], [626, -588], [618, -560], [598, -538], [568, -527],
 ];
 
+/** Tipi di tracciato: nome e descrizione (Ufficio Gare), colori dei cordoli. L'ambientazione è in buildTheme. */
+export const TRACK_TYPES = {
+  cittadino: { label: 'Tracciato cittadino', icon: '🏙️', desc: 'Muri e reti a bordo pista tra i palazzi: niente vie di fuga, conta la precisione.', kerb: ['#f2c200', '#1d1d22'] },
+  costiero: { label: 'Tracciato costiero', icon: '🌴', desc: 'Tra palme, porticciolo e barche: tornanti lenti e rettilinei in riva al mare.', kerb: ['#1d5fd0', '#f4f4f0'] },
+  veloce: { label: 'Circuito veloce', icon: '💨', desc: 'Curvoni sopraelevati (paraboliche) e lunghi rettilinei: pieno gas e scia.', kerb: ['#1f8a4c', '#f4f4f0'] },
+  tecnico: { label: 'Tracciato tecnico', icon: '🔧', desc: 'Tornanti e chicane con cordoli alti: frenate decise e trazione in uscita.', kerb: ['#d8202a', '#f4f4f0'] },
+};
+
+/**
+ * Tracciato di ogni città: nome, tipo e percorso "a tartaruga" che parte dalla curva 1 (x = 300, z = -525, verso
+ * ovest) e arriva sul rettilineo opposto (z = -653, verso est), dove si unisce al curvone finale comune (FINISH).
+ * Comandi: ['x', X] / ['z', Z] rettilineo fino alla coordinata, ['f', m] rettilineo, ['a', raggio, gradi] curva
+ * (gradi positivi = a destra), ['b', raggio, gradi] chicane (a, -2a, a). Napoli usa il tracciato storico (CONTROL).
+ */
+export const LAYOUTS = {
+  napoli: { name: 'Circuito del Golfo', type: 'costiero' },
+  newyork: {
+    name: 'Circuito di Manhattan', type: 'cittadino',
+    path: [['x', 236], ['a', 14, 90], ['z', -583], ['a', 14, 90], ['x', 300], ['a', 14, -90], ['z', -639], ['a', 14, 90], ['x', 420], ['a', 14, 90], ['z', -611], ['a', 14, -90], ['x', 470], ['a', 14, -90], ['z', -639], ['a', 14, 90], ['x', 525]],
+  },
+  tokyo: {
+    name: 'Circuito del Sol Levante', type: 'tecnico',
+    path: [['x', 228], ['a', 22.5, 180], ['a', 30, -40], ['a', 30, 80], ['a', 30, -80], ['a', 30, 40], ['x', 350], ['a', 18, -180], ['x', 260], ['a', 16.5, 180], ['x', 380], ['b', 25, 30], ['x', 525]],
+  },
+  rio: {
+    name: 'Circuito di Copacabana', type: 'costiero',
+    path: [['x', 228], ['a', 22.5, 180], ['x', 248], ['a', 50, -60], ['f', 38], ['a', 50, 60], ['x', 420], ['b', 16, 40], ['x', 525]],
+  },
+  berlino: {
+    name: 'Anello di Berlino', type: 'veloce',
+    path: [['x', 270], ['a', 50, 90], ['z', -614], ['a', 39, 90], ['b', 140, 10], ['x', 525]],
+  },
+  lagos: {
+    name: 'Circuito della Laguna', type: 'costiero',
+    path: [['x', 240], ['a', 26, 90], ['z', -627], ['a', 26, 90], ['x', 330], ['a', 30, 45], ['f', 40], ['a', 30, -45], ['x', 430], ['a', 22, -90], ['z', -631], ['a', 22, 90], ['x', 525]],
+  },
+  mumbai: {
+    name: 'Circuito di Marine Drive', type: 'cittadino',
+    path: [['x', 232], ['a', 16, 135], ['f', 58], ['a', 16, -135], ['x', 250], ['a', 16.18, 180], ['x', 360], ['b', 15, 40], ['x', 525]],
+  },
+  cdmx: {
+    name: 'Circuito dello Stadio', type: 'tecnico',
+    path: [['x', 236], ['a', 16, 90], ['z', -621], ['a', 16, 90], ['x', 292], ['a', 14, 90], ['f', 10], ['a', 16, 35], ['a', 26, -250], ['a', 16, 35], ['z', -639], ['a', 14, 90], ['x', 420], ['b', 14, 40], ['x', 525]],
+  },
+  mosca: {
+    name: 'Circuito della Moscova', type: 'tecnico',
+    path: [['x', 236], ['a', 18, 90], ['z', -593], ['a', 18, 90], ['x', 400], ['a', 16, 90], ['a', 16, -90], ['x', 470], ['a', 18, -90], ['z', -635], ['a', 18, 90], ['x', 525]],
+  },
+  sydney: {
+    name: 'Circuito del Porto', type: 'costiero',
+    path: [['x', 260], ['a', 35, 135], ['z', -635.4], ['a', 60, 45], ['x', 400], ['b', 30, 30], ['x', 525]],
+  },
+  cairo: {
+    name: 'Circuito delle Piramidi', type: 'veloce',
+    path: [['x', 236], ['a', 16, 90], ['z', -570], ['b', 16, -45], ['z', -637], ['a', 16, 90], ['x', 330], ['b', 16, 45], ['x', 430], ['b', 16, 45], ['x', 525]],
+  },
+  londra: {
+    name: 'Circuito del Tamigi', type: 'veloce',
+    path: [['x', 228], ['a', 22.5, 180], ['f', 30], ['a', 60, -30], ['a', 60, 30], ['x', 470], ['a', 40, -90], ['z', -633], ['a', 20, 90], ['x', 525]],
+  },
+  seoul: {
+    name: 'Circuito di Gangnam', type: 'cittadino',
+    path: [['x', 236], ['a', 16, 90], ['z', -637], ['a', 16, 90], ['x', 300], ['a', 16, 120], ['f', 42], ['a', 16, -180], ['f', 42], ['a', 16, 60], ['x', 430], ['a', 14, -90], ['z', -639], ['a', 14, 90], ['x', 525]],
+  },
+  buenosaires: {
+    name: 'Circuito del Río de la Plata', type: 'tecnico',
+    path: [['x', 228], ['a', 22.5, 180], ['x', 260], ['b', 14, -45], ['x', 340], ['a', 20.5, -180], ['x', 300], ['b', 14, 45], ['x', 250], ['a', 21, 180], ['x', 380], ['b', 15, 40], ['x', 525]],
+  },
+  parigi: {
+    name: 'Circuito della Senna', type: 'tecnico',
+    path: [['x', 236], ['a', 26, 90], ['z', -585], ['a', 26, 90], ['x', 320], ['a', 16, 90], ['a', 16, -90], ['x', 430], ['a', 18, -180], ['x', 380], ['a', 19, 180], ['x', 525]],
+  },
+  istanbul: {
+    name: 'Circuito del Bosforo', type: 'costiero',
+    path: [['x', 228], ['a', 22.5, 180], ['x', 300], ['a', 40, -27], ['a', 40, 27], ['x', 470], ['a', 15, -60], ['f', 4], ['a', 15, -60], ['f', 4], ['a', 15, -60], ['x', 300], ['a', 18.68, 180], ['x', 525]],
+  },
+  losangeles: {
+    name: 'Circuito di Hollywood', type: 'cittadino',
+    path: [['x', 236], ['a', 14, 90], ['z', -553], ['a', 14, 90], ['x', 260], ['b', 15, -40], ['x', 345], ['a', 14, -90], ['z', -598], ['a', 14, 90], ['x', 450], ['a', 14, -90], ['z', -639], ['a', 14, 90], ['x', 525]],
+  },
+  johannesburg: {
+    name: "Circuito dell'Highveld", type: 'veloce',
+    path: [['x', 250], ['a', 30, 135], ['f', 10], ['a', 30, -45], ['a', 25, 90], ['x', 330], ['a', 12, -90], ['a', 11.5, 90], ['x', 420], ['b', 40, 30], ['x', 525]],
+  },
+};
+/** Tracciato storico (record senza suffisso nei salvataggi). */
+export const CLASSIC_LAYOUT = 'napoli';
+
+/** Tracciato della città (id, nome, tipo, percorso); le città sconosciute usano quello storico. */
+export function layoutFor(cityId) {
+  const id = LAYOUTS[cityId] ? cityId : CLASSIC_LAYOUT;
+  return { id, ...LAYOUTS[id] };
+}
+
+/** Punti del percorso "a tartaruga" (un punto ogni ≤ 40 m in rettilineo e ogni ≤ 30° in curva). */
+function turtle(path, x0, z0, h0) {
+  let x = x0, z = z0, h = h0;
+  const pts = [];
+  const straight = (len) => {
+    if (len <= 0.01) return;
+    const n = Math.max(1, Math.ceil(len / 40));
+    const dx = Math.cos(h), dz = Math.sin(h);
+    for (let k = 1; k <= n; k++) { const d = (len * k) / n; pts.push([x + dx * d, z + dz * d]); }
+    x += dx * len;
+    z += dz * len;
+  };
+  const arc = (r, deg) => {
+    const dh = (deg * Math.PI) / 180, s = Math.sign(dh);
+    const cx = x - r * s * Math.sin(h), cz = z + r * s * Math.cos(h);
+    const n = Math.max(1, Math.ceil(Math.abs(deg) / 30));
+    for (let k = 1; k <= n; k++) {
+      const ph = h + (dh * k) / n;
+      pts.push([cx + r * s * Math.sin(ph), cz - r * s * Math.cos(ph)]);
+    }
+    h += dh;
+    x = cx + r * s * Math.sin(h);
+    z = cz - r * s * Math.cos(h);
+  };
+  for (const [op, a, b] of path) {
+    if (op === 'f') straight(a);
+    else if (op === 'x') straight((a - x) / Math.cos(h));
+    else if (op === 'z') straight((a - z) / Math.sin(h));
+    else if (op === 'a') arc(a, b);
+    else if (op === 'b') { arc(a, b); arc(a, -2 * b); arc(a, b); }
+  }
+  return pts;
+}
+
+const START = [[470, -525], [380, -525], [300, -525]];
+const FINISH = [[562, -650], [600, -638], [622, -614], [626, -588], [618, -560], [598, -538], [568, -527]];
+
+/** Punti di controllo del tracciato (traguardo → curva 1 → percorso della città → curvone finale). */
+function controlFor(id) {
+  const L = LAYOUTS[id];
+  if (!L || !L.path) return CONTROL;
+  return [...START, ...turtle(L.path, 300, -525, Math.PI), ...FINISH];
+}
+
 const wrapAngle = (a) => {
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
   return a;
 };
 
-let TRACK = null;
+const TRACKS = new Map();
 /**
- * Dati del tracciato campionati ogni ~2 m (uguali per tutte le città): posizione, tangente, direzione, curvatura
- * (positiva = curva a sinistra) e traiettoria ideale (scostamento laterale, positivo = destra).
+ * Dati del tracciato di una città campionati ogni ~2 m: posizione, tangente, direzione, curvatura
+ * (positiva = curva a sinistra) e traiettoria ideale (scostamento laterale, positivo = destra). In cache per tracciato.
  */
-export function trackData() {
-  if (TRACK) return TRACK;
-  const curve = new THREE.CatmullRomCurve3(CONTROL.map(([x, z]) => new THREE.Vector3(x, 0, z)), true, 'centripetal');
+export function trackData(layoutId = CLASSIC_LAYOUT) {
+  const id = LAYOUTS[layoutId] ? layoutId : CLASSIC_LAYOUT;
+  if (TRACKS.has(id)) return TRACKS.get(id);
+  const curve = new THREE.CatmullRomCurve3(controlFor(id).map(([x, z]) => new THREE.Vector3(x, 0, z)), true, 'centripetal');
   curve.arcLengthDivisions = 4000;
   const L = curve.getLength();
   const N = Math.round(L / 2);
@@ -133,7 +275,7 @@ export function trackData() {
   for (let i = 0; i < N; i++) kl[i] = wrapAngle(LH[w(i + 4)] - LH[w(i - 4)]) / (i >= 4 && i + 4 <= N ? seg(i - 4, i + 4) : 8 * ds);
   for (let i = 0; i < N; i++) { let s = 0; for (let d = -3; d <= 3; d++) s += kl[w(i + d)]; KL[i] = s / 7; }
   const T = {
-    N, L, ds, X, Z, TX, TZ, H, K, KS, LINE, KL, lineLen,
+    id, N, L, ds, X, Z, TX, TZ, H, K, KS, LINE, KL, lineLen,
     wrapS(s) { s %= L; return s < 0 ? s + L : s; },
     /** Punto sulla mezzeria all'ascissa s (interpolato). */
     at(s, out = {}) {
@@ -167,7 +309,7 @@ export function trackData() {
       return { i: best, s: T.wrapS(best * ds + along), off: -dx * TZ[best] + dz * TX[best], d: Math.sqrt(bd) };
     },
   };
-  TRACK = T;
+  TRACKS.set(id, T);
   return T;
 }
 
@@ -236,25 +378,31 @@ function ribbon(T, ranges, a, b, yA, yB, vLen, uW = 1) {
 
 const newAcc = () => ({ pos: [], uv: [], idx: [] });
 
-/** Striscia verticale lungo una polilinea tra le quote y0 e y1 (u = lunghezza / uLen, v = quota / vLen). */
+/**
+ * Striscia verticale lungo una polilinea tra le quote y0 e y1 (numeri o funzioni dell'indice del punto);
+ * u = lunghezza / uLen, v = quota / vLen.
+ */
 function stripInto(acc, pts, y0, y1, uLen, vLen) {
   const base = acc.pos.length / 3;
+  const f0 = typeof y0 === 'function' ? y0 : () => y0, f1 = typeof y1 === 'function' ? y1 : () => y1;
   let d = 0;
   for (let k = 0; k < pts.length; k++) {
     if (k) d += Math.hypot(pts[k].x - pts[k - 1].x, pts[k].z - pts[k - 1].z);
-    acc.pos.push(pts[k].x, y0, pts[k].z, pts[k].x, y1, pts[k].z);
-    acc.uv.push(d / uLen, y0 / vLen, d / uLen, y1 / vLen);
+    const a = f0(k), b = f1(k);
+    acc.pos.push(pts[k].x, a, pts[k].z, pts[k].x, b, pts[k].z);
+    acc.uv.push(d / uLen, a / vLen, d / uLen, b / vLen);
     if (k) { const q = base + (k - 1) * 2; acc.idx.push(q, q + 2, q + 1, q + 1, q + 2, q + 3); }
   }
 }
 
-/** Nastro orizzontale tra due polilinee parallele alla quota y (coperchio dei muri). */
+/** Nastro orizzontale tra due polilinee parallele alla quota y (numero o funzione dell'indice: coperchio dei muri). */
 function capInto(acc, A, B, y, uLen) {
   const base = acc.pos.length / 3;
+  const fy = typeof y === 'function' ? y : () => y;
   let d = 0;
   for (let k = 0; k < A.length; k++) {
     if (k) d += Math.hypot(A[k].x - A[k - 1].x, A[k].z - A[k - 1].z);
-    acc.pos.push(A[k].x, y, A[k].z, B[k].x, y, B[k].z);
+    acc.pos.push(A[k].x, fy(k), A[k].z, B[k].x, fy(k), B[k].z);
     acc.uv.push(d / uLen, 0, d / uLen, 0.08);
     if (k) { const q = base + (k - 1) * 2; acc.idx.push(q, q + 1, q + 2, q + 1, q + 3, q + 2); }
   }
@@ -313,8 +461,12 @@ export function buildCircuit(world, tools) {
 class Circuit {
   constructor(world, { signTexture, makeCanvas, asphaltTextures, seededRandom }) {
     this.world = world;
-    this.T = trackData();
+    // Tracciato della città (forma, tipo e ambientazione); sempre lo stesso per la stessa città (anche in multiplayer)
+    this.layout = layoutFor(world.city.id);
+    this.type = TRACK_TYPES[this.layout.type] ? this.layout.type : 'tecnico';
+    this.T = trackData(this.layout.id);
     this.name = `Autodromo ${world.city.city}`;
+    this.trackName = this.layout.name;
     this.root = new THREE.Group();
     world.root.add(this.root);
     this.people = [];
@@ -324,10 +476,16 @@ class Circuit {
     this.frame = 0;
     this._m = new THREE.Matrix4();
     this.tools = { signTexture, makeCanvas };
+    // Zone occupate dall'ambientazione (tribune extra, porticciolo, palazzi): {x, z, hx, hz, ry}
+    this.keepOut = [];
+    this.themeStands = [];
     this.rng = seededRandom((world.seed ^ 0xa17d20) >>> 0);
+    // Generatore dell'ambientazione, separato: non sposta nulla di quanto c'era già
+    this.themeRng = seededRandom((world.seed ^ 0x7e3a11) >>> 0);
     this.buildTextures(makeCanvas, this.rng);
     this.buildMaterials(asphaltTextures, seededRandom);
     this.computeBarriers();
+    this.planTheme();
     this.buildTrack();
     this.buildBarriers();
     this.buildPit();
@@ -339,6 +497,8 @@ class Circuit {
     this.buildBillboards();
     this.buildLights();
     this.buildMarshals();
+    this.buildTheme();
+    this.buildFlagMarshal(makeCanvas);
     this.buildPaddock(signTexture);
     this.buildAccess();
     this.buildPeople();
@@ -420,6 +580,10 @@ class Circuit {
     if (x > 278 && x < 604 && z > -523 && z < -458) return false; // box, torre e paddock
     if (x > 378 && x < 562 && z > -560 && z < -536) return false; // tribune principali
     if (x > 160 && x < 187 && z > -562 && z < -518) return false; // tribuna della curva 1
+    for (const k of this.keepOut) {
+      const dx = x - k.x, dz = z - k.z, c = Math.cos(k.ry), s = Math.sin(k.ry);
+      if (Math.abs(dx * c - dz * s) < k.hx + margin && Math.abs(dx * s + dz * c) < k.hz + margin) return false;
+    }
     for (let i = 0; i < T.N; i += 2) if ((T.X[i] - x) ** 2 + (T.Z[i] - z) ** 2 < 144) return false;
     const n = T.nearest(x, z);
     const s = n.off >= 0 ? 1 : -1;
@@ -428,8 +592,11 @@ class Circuit {
     return Math.abs(n.off) > C.W / 2 + 6;
   }
 
-  /** Cerca un punto libero vicino al campione i0, oltre la barriera di `extra` metri (prima il lato esterno). */
-  findSpot(i0, extra, minGap, taken) {
+  /**
+   * Cerca un punto libero vicino al campione i0, oltre la barriera di `extra` metri (prima il lato esterno);
+   * `fits(p, i)` facoltativo scarta i punti dove l'oggetto intero non starebbe.
+   */
+  findSpot(i0, extra, minGap, taken, fits = null) {
     const T = this.T, N = T.N;
     for (const di of [0, 5, -5, 10, -10, 16, -16, 24, -24, 32, -32]) {
       const i = (i0 + di + N) % N;
@@ -440,6 +607,7 @@ class Circuit {
         const p = this.sidePoint(i, s * off);
         if (!this.clearSpot(p.x, p.z, extra - 0.6)) continue;
         if (taken.some((t) => Math.hypot(t.x - p.x, t.z - p.z) < minGap)) continue;
+        if (fits && !fits(p, i)) continue;
         return { x: p.x, z: p.z, i, s };
       }
     }
@@ -489,10 +657,11 @@ class Circuit {
       g.fillStyle = '#b9a98a'; g.fillRect(0, 0, 256, 256);
       speck(g, 256, 256, 6500, ['#8d7f66', '#d8cbb0', '#a6967a', '#6f6452', '#e8dcc4'], 0.55, 3);
     });
-    // Cordoli bianchi e rossi (un periodo ogni 2 m)
+    // Cordoli a due colori secondo il tipo di tracciato (un periodo ogni 2 m)
+    const [kerbA, kerbB] = TRACK_TYPES[this.type].kerb;
     this.kerbTex = canvasTex(makeCanvas, 32, 128, (g) => {
-      g.fillStyle = '#d8202a'; g.fillRect(0, 0, 32, 64);
-      g.fillStyle = '#f4f4f0'; g.fillRect(0, 64, 32, 64);
+      g.fillStyle = kerbA; g.fillRect(0, 0, 32, 64);
+      g.fillStyle = kerbB; g.fillRect(0, 64, 32, 64);
       g.fillStyle = 'rgba(0,0,0,0.14)'; g.fillRect(0, 58, 32, 6); g.fillRect(0, 122, 32, 6);
     });
     // Cemento (muri, tribune)
@@ -595,6 +764,8 @@ class Circuit {
       checker: flat({ map: this.checkerTex, roughness: 0.6 }),
       concrete: new THREE.MeshStandardMaterial({ map: this.concreteTex, color: 0xe2e0da, roughness: 0.9, side: THREE.DoubleSide }),
       concreteBox: new THREE.MeshStandardMaterial({ map: rep(this.concreteTex, 6, 1), color: 0xdad8d2, roughness: 0.9 }),
+      // Sopraelevata delle paraboliche (lastre di cemento)
+      banking: new THREE.MeshStandardMaterial({ map: this.concreteTex, color: 0xb9b6ae, roughness: 0.93 }),
       fence: new THREE.MeshStandardMaterial({ map: this.fenceTex, color: 0xd8dde2, alphaTest: 0.35, side: THREE.DoubleSide, metalness: 0.5, roughness: 0.45 }),
       rail: std(0xc7ccd2, { roughness: 0.28, metalness: 0.9, side: THREE.DoubleSide }),
       belt: new THREE.MeshStandardMaterial({ map: this.beltTex, roughness: 0.6, side: THREE.DoubleSide }),
@@ -642,6 +813,27 @@ class Circuit {
       for (let i = 0; i < N; i++) { let m = 0; for (let d = -10; d <= 10; d++) m = Math.max(m, base[(i + d + N) % N]); mx[i] = m; }
       const off = this.bar[s];
       for (let i = 0; i < N; i++) { let a = 0; for (let d = -6; d <= 6; d++) a += mx[(i + d + N) % N]; off[i] = a / 13; }
+      // Niente pieghe all'interno delle curve strette (o tra due tratti vicini): la barriera resta più vicina alla sua
+      // pista che a ogni altro punto della mezzeria; se serve accorciarla, il lato intero viene raccordato
+      const nearD = (o, i) => {
+        const p = this.sidePoint(i, s * o);
+        let m = Infinity;
+        for (let j = 0; j < N; j++) { const d = (T.X[j] - p.x) ** 2 + (T.Z[j] - p.z) ** 2; if (d < m) m = d; }
+        return Math.sqrt(m);
+      };
+      let folded = false;
+      for (let i = 0; i < N; i++) {
+        let o = off[i];
+        if (nearD(o, i) >= o - 1.5) continue;
+        while (o > CIRCUIT.W / 2 + 4 && nearD(o, i) < o - 1.5) o -= 0.25;
+        off[i] = o;
+        folded = true;
+      }
+      if (folded) {
+        const ero = new Float32Array(N);
+        for (let i = 0; i < N; i++) { let m = Infinity; for (let d = -4; d <= 4; d++) m = Math.min(m, off[(i + d + N) % N]); ero[i] = m; }
+        for (let i = 0; i < N; i++) { let a = 0; for (let d = -4; d <= 4; d++) a += ero[(i + d + N) % N]; off[i] = a / 9; }
+      }
       // Niente barriera dentro la corsia box o troppo vicino a un altro tratto della pista
       for (let i = 0; i < N; i++) {
         const p = this.sidePoint(i, s * off[i]);
@@ -650,6 +842,25 @@ class Circuit {
           const di = Math.min(Math.abs(i - j), N - Math.abs(i - j));
           if (di <= 30) continue;
           if ((T.X[j] - p.x) ** 2 + (T.Z[j] - p.z) ** 2 < 90.25) { off[i] = -1; break; }
+        }
+      }
+    }
+    // Paraboliche (solo circuiti veloci): all'esterno dei curvoni (raggio 21-130 m, almeno 36 m di curva) la via di
+    // fuga diventa una sopraelevata in cemento che sale fino al muro; quota raccordata agli estremi.
+    this.bank = { [-1]: new Float32Array(N), [1]: new Float32Array(N) };
+    if (this.type !== 'veloce') return;
+    const from = CIRCUIT.W / 2 + 3.2;
+    for (const s of [-1, 1]) {
+      const flags = new Array(N);
+      for (let i = 0; i < N; i++) {
+        const k = T.KS[i], a = Math.abs(k);
+        flags[i] = Math.sign(k) === s && a > 1 / 130 && a < 1 / 21 && this.bar[s][i] > from + 2.5;
+      }
+      for (const [i0, cnt] of runsOf(flags)) {
+        if (cnt < 18 || cnt >= N) continue;
+        for (let k = 0; k < cnt; k++) {
+          const edge = Math.min(k, cnt - 1 - k);
+          this.bank[s][(i0 + k) % N] = 3.2 * smoothstep(edge, 0, 9);
         }
       }
     }
@@ -691,12 +902,18 @@ class Circuit {
       for (let i = 0; i < N; i++) {
         if (!gv[i]) continue;
         const p = this.sidePoint(i, s * to(i)), q = this.sidePoint(i, s * from);
-        if (this.pitZone(p.x, p.z, s) || this.pitZone(q.x, q.z, s)) { gv[i] = false; continue; }
+        if (this.bank[s][i] > 0 || this.pitZone(p.x, p.z, s) || this.pitZone(q.x, q.z, s)) { gv[i] = false; continue; }
         this.gravelIn[s][i] = from;
         this.gravelOut[s][i] = to(i);
       }
       const vr = runsOf(gv);
       if (vr.length && vr[0][1] < N) add(s < 0 ? ribbon(T, vr, (i) => -to(i), -from, 0.032, 0.032, 5, 2) : ribbon(T, vr, from, (i) => to(i), 0.032, 0.032, 5, 2), this.mats.gravel);
+      // Parabolica: lastre di cemento inclinate dalla fine della fascia verde al muro in cima
+      const br = runsOf(Array.from(this.bank[s], (h) => h > 0));
+      if (br.length && br[0][1] < N) {
+        const top = (i) => Math.max(0.034, this.bank[s][i]);
+        add(s < 0 ? ribbon(T, br, (i) => -this.bar[s][i], -from, top, 0.034, 8, 1) : ribbon(T, br, from, (i) => this.bar[s][i], 0.034, top, 8, 1), this.mats.banking);
+      }
     }
     // Traguardo a scacchi e piazzole della griglia (segni a "[" davanti a ogni posizione)
     const b = new Batch();
@@ -716,30 +933,37 @@ class Circuit {
     const wallAcc = newAcc(), railAcc = newAcc(), fenceAcc = newAcc(), beltAcc = newAcc();
     const posts = new Batch();
     const tyres = [];
-    const fenced = (p) => (Math.abs(p.z + 525) < 16 && p.x > 250 && p.x < 600) || p.x < 200;
+    // Cittadino: muri con reti su tutto il giro; tecnico: più barriere di pneumatici nelle curve strette
+    const street = this.type === 'cittadino';
+    const tyreK = this.type === 'tecnico' ? 1 / 45 : 1 / 32;
+    const fenced = (p) => street || (Math.abs(p.z + 525) < 16 && p.x > 250 && p.x < 600) || p.x < 200;
+    const from = CIRCUIT.W / 2 + 3.2;
     for (const s of [-1, 1]) {
       const off = this.bar[s];
       const runs = runsOf(Array.from(off, (o) => o > 0));
       for (const [i0, cnt] of runs) {
         const n = cnt === N ? N + 1 : cnt;
         if (n < 2) continue;
-        const P = [], I = [], types = [], fence = [];
+        const P = [], I = [], types = [], fence = [], H = [], D = [];
         for (let k = 0; k < n; k++) {
           const i = (i0 + k) % N;
           const p = this.sidePoint(i, s * off[i]);
           P.push(p);
           I.push({ x: s * T.TZ[i], z: -s * T.TX[i] });
-          const tyre = Math.abs(T.KS[i]) > 1 / 32 && Math.sign(T.KS[i]) === s;
-          const f = fenced(p);
-          types.push(tyre ? 'tyre' : f ? 'wall' : 'armco');
+          const bank = this.bank[s][i] > 0;
+          const tyre = !bank && Math.abs(T.KS[i]) > tyreK && Math.sign(T.KS[i]) === s;
+          const f = !bank && fenced(p);
+          types.push(bank ? 'bank' : tyre ? 'tyre' : f ? 'wall' : 'armco');
           fence.push(f);
+          H.push(this.bank[s][i]);
+          D.push(Math.max(0, off[i] - from));
         }
         // Tratti dello stesso tipo (condividono il punto di confine)
         let a = 0;
         while (a < n - 1) {
           let e = a + 1;
           while (e < n - 1 && types[e] === types[a]) e++;
-          this.barrierPiece(types[a], P.slice(a, e + 1), I.slice(a, e + 1), { wallAcc, railAcc, beltAcc, posts, tyres });
+          this.barrierPiece(types[a], P.slice(a, e + 1), I.slice(a, e + 1), { wallAcc, railAcc, beltAcc, fenceAcc, posts, tyres, H: H.slice(a, e + 1), D: D.slice(a, e + 1) });
           a = e;
         }
         // Reti di protezione vicino alle tribune
@@ -782,9 +1006,28 @@ class Circuit {
     }
   }
 
-  barrierPiece(type, P, I, { wallAcc, railAcc, beltAcc, posts, tyres }) {
+  barrierPiece(type, P, I, { wallAcc, railAcc, beltAcc, fenceAcc, posts, tyres, H, D }) {
     if (P.length < 2) return;
     const lerpI = (k, t) => ({ x: I[k].x + (I[k + 1].x - I[k].x) * t, z: I[k].z + (I[k + 1].z - I[k].z) * t });
+    if (type === 'bank') {
+      // Parabolica: parapetto in cima alla sopraelevata (con rete), parete posteriore fino a terra;
+      // collisione al piede della sopraelevata (le auto restano sulla pista piana) e lungo il muro posteriore
+      const outer = P.map((p, k) => ({ x: p.x - I[k].x * 0.4, z: p.z - I[k].z * 0.4 }));
+      const top = (k) => H[k] + 1.0;
+      stripInto(wallAcc, P, (k) => H[k], top, 4, 4);
+      stripInto(wallAcc, outer, 0, top, 4, 4);
+      capInto(wallAcc, P, outer, top, 4);
+      const FP = P.map((p, k) => ({ x: p.x - I[k].x * 0.2, z: p.z - I[k].z * 0.2 }));
+      stripInto(fenceAcc, FP, top, (k) => H[k] + 3.4, 0.32, 0.32);
+      along(FP, 4, (x, z, k, t) => {
+        const h = H[k] + (H[Math.min(H.length - 1, k + 1)] - H[k]) * t;
+        posts.box(this.mats.steel, 0.1, 2.5, 0.1, x, h + 2.2, z);
+      });
+      const toe = P.map((p, k) => ({ x: p.x + I[k].x * D[k], z: p.z + I[k].z * D[k] }));
+      this.chordColliders(toe, I, 0.5, -0.5, 0.7);
+      this.chordColliders(P, I, 0.4, -0.2, (Math.max(...H) + 1) / 2);
+      return;
+    }
     if (type === 'wall') {
       const outer = P.map((p, k) => ({ x: p.x - I[k].x * 0.32, z: p.z - I[k].z * 0.32 }));
       stripInto(wallAcc, P, 0, 1.1, 4, 4);
@@ -812,7 +1055,7 @@ class Circuit {
     this.chordColliders(P, I, 0.9, 0.7);
   }
 
-  /** Collisioni delle barriere: tratti rettilinei (max 16 m, scarto 25 cm) come scatole ruotate. */
+  /** Collisioni delle barriere: tratti rettilinei (max 16 m, scarto 25 cm) come scatole ruotate (mezza altezza h). */
   chordColliders(P, I, thick, shift, h = 0.65) {
     let a = 0;
     while (a < P.length - 1) {
@@ -1052,11 +1295,13 @@ class Circuit {
       const rc = at(0, depth / 2 - 0.6);
       b.box(this.mats.roof, len + 1, 0.3, depth + 3.2, rc.x, roofY, rc.z, ry);
       const c = at(0, depth / 2);
-      this.solid(c.x, (topY + 1.3) / 2, c.z, Math.abs(R.x) > 0.5 ? len / 2 : depth / 2, (topY + 1.3) / 2, Math.abs(R.x) > 0.5 ? depth / 2 : len / 2);
+      this.solid(c.x, (topY + 1.3) / 2, c.z, len / 2, (topY + 1.3) / 2, depth / 2, ry);
     };
     stand({ fx: 420, fz: -541, ry: 0, len: 70, rows: 10, color: 0x1d4ea0 });
     stand({ fx: 520, fz: -541, ry: 0, len: 70, rows: 10, color: 0xc8102e });
     stand({ fx: 180, fz: -540, ry: Math.PI / 2, len: 36, rows: 8, color: 0xf2c200 });
+    // Tracciati tecnici: tribune affacciate sui tornanti più stretti (planTheme)
+    for (const st of this.themeStands) stand(st);
     b.build(root);
     // Sedili (istanze colorate)
     const sb = new Batch();
@@ -1130,7 +1375,8 @@ class Circuit {
         root.add(d);
       }
     }
-    const tex = this.wideSign(this.name, '#ffffff', 'rgba(16,18,24,0.96)', 12, 1.1, true);
+    // Nome del tracciato della città sul portale (verso le auto in arrivo e dall'altra parte)
+    const tex = this.wideSign(this.trackName, '#ffffff', 'rgba(16,18,24,0.96)', 12, 1.1, true);
     for (const ry of [Math.PI / 2, -Math.PI / 2]) {
       const p = new THREE.Mesh(new THREE.PlaneGeometry(12, 1.1), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
       p.position.set(x + (ry > 0 ? 0.31 : -0.31), top + 0.85, zc);
@@ -1210,19 +1456,25 @@ class Circuit {
     const world = this.world, root = this.root;
     const b = new Batch();
     const tile = (k) => { const t = k % 8; return [0, 1 - (t + 1) / 8, 1, 1 - t / 8]; };
-    // Rettilineo opposto: dietro il guard-rail, verso la pista
+    // Rettilineo opposto: dietro il guard-rail, verso la pista (solo dove c'è spazio oltre la barriera)
     for (let k = 0; k < 8; k++) {
       const x = 290 + k * 30, z = -666.5;
+      if (![-6, 0, 6].every((dx) => this.beyondBarrier(x + dx, z, 1))) continue;
       const [u0, v0, u1, v1] = tile(k + 3);
       b.add(this.mats.sponsor, atlasPlane(12, 1.5, u0, v0, u1, v1), x, 1.75, z + 0.07);
       b.box(this.mats.dark, 12.3, 1.7, 0.12, x, 1.75, z);
       for (const sx of [-5, 0, 5]) b.box(this.mats.steel, 0.12, 0.95, 0.12, x + sx, 0.47, z - 0.1);
       this.solid(x, 1.3, z, 6.15, 1.3, 0.2);
+      this.keepOut.push({ x, z, hx: 6.3, hz: 0.4, ry: 0 });
     }
     // Fuori dalla curva 1 e dal secondo tornante, sopra le reti
     const extra = [];
     for (const i0 of [Math.round(this.T.N * 0.155), Math.round(this.T.N * 0.36), Math.round(this.T.N * 0.6)]) {
-      const sp = this.findSpot(i0, 5.5, 20, extra);
+      // Tutto il pannello (14 m) oltre le barriere, non solo il centro: nelle esse la pista gira attorno ai bordi
+      const sp = this.findSpot(i0, 5.5, 20, extra, (p, i) => {
+        const ry = Math.atan2(this.T.X[i] - p.x, this.T.Z[i] - p.z);
+        return [-7, -3.5, 3.5, 7].every((sx) => this.beyondBarrier(p.x + Math.cos(ry) * sx, p.z - Math.sin(ry) * sx, 0.5));
+      });
       if (!sp) continue;
       extra.push(sp);
       const ry = Math.atan2(this.T.X[sp.i] - sp.x, this.T.Z[sp.i] - sp.z);
@@ -1230,8 +1482,17 @@ class Circuit {
       b.add(this.mats.sponsorSide, atlasPlane(14, 1.75, u0, v0, u1, v1), sp.x, 3.0, sp.z, 0, ry, 0);
       for (const sx of [-6, 6]) b.box(this.mats.steel, 0.14, 3.9, 0.14, sp.x + Math.cos(ry) * sx, 1.95, sp.z - Math.sin(ry) * sx);
       this.solid(sp.x, 2, sp.z, 7, 2, 0.25, ry);
+      this.keepOut.push({ x: sp.x, z: sp.z, hx: 7.2, hz: 0.5, ry });
     }
     b.build(root);
+  }
+
+  /** Punto oltre la barriera più vicina (anche fuori dall'area in piano: cartelloni del rettilineo opposto). */
+  beyondBarrier(x, z, margin) {
+    const n = this.T.nearest(x, z);
+    if (n.d < 12) return false;
+    const s = n.off >= 0 ? 1 : -1, bo = this.bar[s][n.i];
+    return Math.abs(n.off) > (bo > 0 ? bo : CIRCUIT.W / 2 + 6) + margin;
   }
 
   /* ---------- Torri faro e pali d'illuminazione (luci reali dai punti lampione condivisi) ---------- */
@@ -1298,6 +1559,388 @@ class Circuit {
       this.marshalSpots.push({ x: sp.x + Math.cos(ry) * 0.6, z: sp.z - Math.sin(ry) * 0.6, ry });
     }
     b.build(this.root);
+  }
+
+  /* =====================================================================
+     Ambientazione del tracciato (secondo il tipo): generatore separato, niente nelle vie di fuga
+     ===================================================================== */
+  /**
+   * Rettangolo libero (centro, semiassi lungo gli assi locali X/Z, rotazione ry): tutti i punti di una griglia di
+   * passo ≤ 3 m sono liberi (clearSpot) e nessuno dei punti `pts` (torri, pali, commissari) cade dentro.
+   */
+  areaClear(x, z, hx, hz, ry, margin = 1, pts = []) {
+    const c = Math.cos(ry), s = Math.sin(ry);
+    const nx = Math.max(1, Math.ceil((hx * 2) / 3)), nz = Math.max(1, Math.ceil((hz * 2) / 3));
+    for (let a = 0; a <= nx; a++) {
+      for (let b = 0; b <= nz; b++) {
+        const lx = -hx + (2 * hx * a) / nx, lz = -hz + (2 * hz * b) / nz;
+        if (!this.clearSpot(x + lx * c + lz * s, z - lx * s + lz * c, margin)) return false;
+      }
+    }
+    for (const p of pts) {
+      const dx = p.x - x, dz = p.z - z;
+      if (Math.abs(dx * c - dz * s) < hx + 2 && Math.abs(dx * s + dz * c) < hz + 2) return false;
+    }
+    return true;
+  }
+
+  /** Rettangolo libero w × d (lungo x o lungo z) il più lontano possibile dalla pista, fuori da box e tribune. */
+  findArea(w, d) {
+    const C = CIRCUIT, T = this.T, cand = [];
+    for (let x = C.x0 + 14; x <= C.x1 - 14; x += 5) {
+      for (let z = C.z0 + 12; z <= C.z1 - 12; z += 5) {
+        if (x > 270 && x < 612 && z > -562) continue; // box, paddock e tribune principali
+        const dist = T.nearest(x, z).d;
+        if (dist > Math.min(w, d) / 2 + 13) cand.push({ x, z, dist });
+      }
+    }
+    cand.sort((a, b) => b.dist - a.dist);
+    for (const c of cand.slice(0, 80)) {
+      for (const ry of [0, Math.PI / 2]) {
+        if (this.areaClear(c.x, c.z, w / 2, d / 2, ry, 1)) return { x: c.x, z: c.z, hx: w / 2, hz: d / 2, ry };
+      }
+    }
+    return null;
+  }
+
+  /** Prima di costruire: tribune sui tornanti (tecnico) e porticciolo (costiero), riservati in keepOut. */
+  planTheme() {
+    const T = this.T, N = T.N;
+    if (this.type === 'tecnico') {
+      // Tornanti più stretti (massimi locali della curvatura) con spazio all'esterno per una tribuna da 26 m
+      const apex = [];
+      for (let i = 0; i < N; i++) {
+        const a = Math.abs(T.KS[i]);
+        if (a < 1 / 32) continue;
+        let peak = true;
+        for (let d = -20; d <= 20 && peak; d++) if (Math.abs(T.KS[(i + d + N) % N]) > a) peak = false;
+        if (peak) apex.push({ i, a });
+      }
+      apex.sort((p, q) => q.a - p.a);
+      const colors = [0x0b6e4f, 0xff8000, 0x6b3f75];
+      for (const { i } of apex) {
+        if (this.themeStands.length >= 2) break;
+        const s = Math.sign(T.KS[i]) || 1;
+        const bo = this.bar[s][i];
+        if (bo <= 0) continue;
+        const len = 26, rows = 7, depth = rows * 1.35;
+        for (const gap of [4, 7, 10]) {
+          const f = this.sidePoint(i, s * (bo + gap));
+          if (this.themeStands.some((t) => Math.hypot(t.fx - f.x, t.fz - f.z) < 50)) break;
+          const ry = Math.atan2(T.X[i] - f.x, T.Z[i] - f.z);
+          const cx = f.x - Math.sin(ry) * (depth / 2 + 0.6), cz = f.z - Math.cos(ry) * (depth / 2 + 0.6);
+          if (!this.areaClear(cx, cz, len / 2 + 0.6, depth / 2 + 1.8, ry, 0.5)) continue;
+          this.themeStands.push({ fx: f.x, fz: f.z, ry, len, rows, color: colors[this.themeStands.length % colors.length] });
+          this.keepOut.push({ x: cx, z: cz, hx: len / 2 + 0.6, hz: depth / 2 + 1.8, ry });
+          break;
+        }
+      }
+    } else if (this.type === 'costiero') {
+      this.marina = this.findArea(34, 18) || this.findArea(26, 14);
+      if (this.marina) this.keepOut.push({ ...this.marina, hx: this.marina.hx + 1, hz: this.marina.hz + 1 });
+    }
+  }
+
+  /** Dopo pista, barriere, torri faro, pali e commissari: palazzi, palme e porticciolo, pini o alberi e cordoli alti. */
+  buildTheme() {
+    const rng = this.themeRng;
+    const taken = [...this.towers, ...this.poles, ...this.marshalSpots];
+    if (this.type === 'cittadino') this.buildCityBlocks(rng, taken);
+    else if (this.type === 'costiero') {
+      this.buildMarina(rng);
+      this.buildPalms(rng, taken);
+    } else if (this.type === 'veloce') this.buildTrees(rng, taken, 'pine');
+    else {
+      this.buildSausageKerbs();
+      this.buildTrees(rng, taken, 'round');
+    }
+  }
+
+  /** Cittadino: palazzi con le facciate della città (finestre accese di sera) a ridosso dei muri. */
+  buildCityBlocks(rng, taken) {
+    const T = this.T, N = T.N, world = this.world;
+    const lib = world.styleMaterials || {};
+    const styles = ['glass', 'concrete', 'brick'].filter((s) => lib[s] && lib[s].length);
+    if (!styles.length) return;
+    const b = new Batch();
+    const placed = [];
+    // Parete: piano spostato di `off` davanti al centro e ruotato di ry (UV come le facciate della città: 16 × 14 m)
+    const wall = (mat, w, h, off, x, z, ry) => {
+      const g = new THREE.PlaneGeometry(w, h);
+      const uv = g.attributes.uv;
+      const su = Math.max(0.25, Math.round((w / 16) * 4) / 4), sv = h / 14;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * su, uv.getY(i) * sv);
+      g.translate(0, 0, off);
+      b.add(mat, g, x, h / 2, z, 0, ry, 0);
+    };
+    for (let k = 0; k < 40 && placed.length < 20; k++) {
+      const i0 = Math.round(((k + rng()) * N) / 40) % N;
+      const w = 12 + rng() * 9, d = 10 + rng() * 7, h = 14 + rng() * 30;
+      const sp = this.findSpot(i0, 5 + d / 2, 14, [...taken, ...placed]);
+      if (!sp) continue;
+      const ry = Math.atan2(T.X[sp.i] - sp.x, T.Z[sp.i] - sp.z);
+      if (!this.areaClear(sp.x, sp.z, w / 2, d / 2, ry, 0.5, taken)) continue;
+      const list = lib[styles[Math.floor(rng() * styles.length)]];
+      const mat = list[Math.floor(rng() * list.length)];
+      wall(mat, w, h, d / 2, sp.x, sp.z, ry);
+      wall(mat, w, h, d / 2, sp.x, sp.z, ry + Math.PI);
+      wall(mat, d, h, w / 2, sp.x, sp.z, ry + Math.PI / 2);
+      wall(mat, d, h, w / 2, sp.x, sp.z, ry - Math.PI / 2);
+      b.box(this.mats.dark, w + 0.4, 0.5, d + 0.4, sp.x, h + 0.25, sp.z, ry);
+      this.solid(sp.x, h / 2, sp.z, w / 2, h / 2, d / 2, ry);
+      this.keepOut.push({ x: sp.x, z: sp.z, hx: w / 2, hz: d / 2, ry });
+      placed.push({ x: sp.x, z: sp.z });
+    }
+    b.build(this.root);
+  }
+
+  /** Costiero: porticciolo con banchine, acqua, barche ormeggiate, bitte e faro. */
+  buildMarina() {
+    const M = this.marina;
+    if (!M) return;
+    const b = new Batch();
+    const c = Math.cos(M.ry), s = Math.sin(M.ry);
+    const at = (lx, lz) => ({ x: M.x + lx * c + lz * s, z: M.z - lx * s + lz * c });
+    const W = M.hx * 2, D = M.hz * 2, wt = 1.2, wh = 0.9;
+    const stone = std(0xcabfae, { roughness: 0.9 });
+    for (const [lx, lz, w, d] of [[0, -M.hz + wt / 2, W, wt], [0, M.hz - wt / 2, W, wt], [-M.hx + wt / 2, 0, wt, D - wt * 2], [M.hx - wt / 2, 0, wt, D - wt * 2]]) {
+      const p = at(lx, lz);
+      b.box(stone, w, wh, d, p.x, wh / 2, p.z, M.ry, [w / 4, 1]);
+    }
+    // Bitte sulle banchine lunghe
+    for (const lz of [-M.hz + wt / 2, M.hz - wt / 2]) {
+      for (let lx = -M.hx + 3; lx <= M.hx - 3; lx += 6) {
+        const p = at(lx, lz);
+        b.cyl(this.mats.dark, 0.13, 0.16, 0.42, 8, p.x, wh + 0.21, p.z);
+      }
+    }
+    // Barche ormeggiate di prua verso la banchina (motoscafi e una barca a vela)
+    const hull = std(0xf4f4f0, { roughness: 0.35 }), stripe = std(0x1d2a44, { roughness: 0.5 }), teak = std(0xb98a5a, { roughness: 0.6 });
+    const n = W >= 30 ? 3 : 2;
+    for (let k = 0; k < n; k++) {
+      const lx = (k - (n - 1) / 2) * (W / (n + 0.4));
+      const part = (mat, w, h, d, oz, y) => { const p = at(lx, oz); b.box(mat, w, h, d, p.x, y, p.z, M.ry); };
+      part(hull, 2.4, 1.0, 6.2, -0.4, 0.85);
+      part(hull, 1.6, 1.0, 1.4, 3.3, 0.9);
+      part(stripe, 2.44, 0.16, 6.24, -0.4, 1.12);
+      part(teak, 2.2, 0.06, 5.8, -0.4, 1.37);
+      if (k === 1) {
+        const p = at(lx, 0.6);
+        b.cyl(this.mats.steel, 0.06, 0.08, 9, 8, p.x, 5.9, p.z);
+        const q = at(lx, -0.9);
+        const boom = new THREE.CylinderGeometry(0.05, 0.05, 3.2, 6);
+        boom.rotateX(Math.PI / 2);
+        b.add(this.mats.steel, boom, q.x, 2.3, q.z, 0, M.ry, 0);
+      } else {
+        part(hull, 1.8, 0.9, 2.6, -1.0, 1.85);
+        part(this.mats.glass, 1.84, 0.36, 2.0, -0.9, 1.95);
+      }
+    }
+    // Faro all'angolo della banchina (lanterna accesa di sera)
+    const f = at(M.hx - 1.1, -M.hz + 1.1);
+    const red = std(0xc8102e, { roughness: 0.6 });
+    for (let k = 0; k < 4; k++) b.cyl(k % 2 ? this.mats.white : red, 0.78 - k * 0.06, 0.84 - k * 0.06, 1.7, 14, f.x, wh + 0.85 + k * 1.7, f.z);
+    b.cyl(this.mats.lamp, 0.5, 0.5, 0.9, 12, f.x, wh + 7.25, f.z);
+    b.add(red, new THREE.ConeGeometry(0.7, 0.9, 12), f.x, wh + 8.15, f.z);
+    b.build(this.root);
+    this.world.lampPoints.push(new THREE.Vector3(f.x, wh + 7.2, f.z));
+    // Acqua del bacino (riflette il cielo)
+    const water = new THREE.Mesh(new THREE.PlaneGeometry(W - wt * 2, D - wt * 2), new THREE.MeshStandardMaterial({ color: 0x1f5d7a, roughness: 0.06, metalness: 0.2 }));
+    water.rotation.set(-Math.PI / 2, M.ry, 0, 'YXZ');
+    water.position.set(M.x, 0.5, M.z);
+    water.receiveShadow = true;
+    this.root.add(water);
+    // Il bacino non si attraversa a piedi; il faro ferma anche la telecamera
+    this.solid(M.x, 0.6, M.z, M.hx, 0.6, M.hz, M.ry, false);
+    this.solid(f.x, 4.2, f.z, 0.85, 4.2, 0.85);
+  }
+
+  /** Costiero: palme lungo la pista, alternate sui due lati, oltre le barriere. */
+  buildPalms(rng, taken) {
+    const T = this.T, N = T.N;
+    const b = new Batch();
+    const trunk = std(0x8b6b4a, { roughness: 0.95 });
+    const frond = std(0x3d7a35, { roughness: 0.75, side: THREE.DoubleSide });
+    const nut = std(0x5a3d22, { roughness: 0.7 });
+    const palms = [];
+    for (let i = 0; i < N; i += 7) {
+      const s = Math.floor(i / 7) % 2 ? 1 : -1;
+      const bo = this.bar[s][i];
+      const p = this.sidePoint(i, s * ((bo > 0 ? bo : CIRCUIT.W / 2 + 8) + 3 + rng() * 3));
+      if (!this.clearSpot(p.x, p.z, 1.5)) continue;
+      if (taken.some((t) => Math.hypot(t.x - p.x, t.z - p.z) < 5) || palms.some((t) => Math.hypot(t.x - p.x, t.z - p.z) < 9)) continue;
+      palms.push(p);
+      this.palmInto(b, trunk, frond, nut, p.x, p.z, 7.5 + rng() * 4, rng);
+      this.solid(p.x, 1.5, p.z, 0.25, 1.5, 0.25, 0, false);
+    }
+    b.build(this.root);
+  }
+
+  /** Palma: fusto curvo a segmenti, ciuffo di foglie arcuate e noci di cocco. */
+  palmInto(b, trunkMat, frondMat, nutMat, x, z, h, rng) {
+    const lean = 0.6 + rng() * 1.4, dir = rng() * Math.PI * 2;
+    const dx = Math.cos(dir), dz = Math.sin(dir);
+    const off = (t) => lean * t * t;
+    const segs = 6;
+    for (let k = 0; k < segs; k++) {
+      const t0 = k / segs, t1 = (k + 1) / segs;
+      const o0 = off(t0), o1 = off(t1), y0 = t0 * h, y1 = t1 * h;
+      const len = Math.hypot(o1 - o0, y1 - y0);
+      const g = new THREE.CylinderGeometry(0.24 - 0.08 * t1, 0.24 - 0.08 * t0, len * 1.03, 7);
+      g.rotateZ(-Math.atan2(o1 - o0, y1 - y0));
+      g.rotateY(-dir);
+      const m = (o0 + o1) / 2;
+      b.add(trunkMat, g, x + dx * m, (y0 + y1) / 2, z + dz * m);
+    }
+    const tx = x + dx * off(1), tz = z + dz * off(1);
+    for (let k = 0; k < 9; k++) {
+      const L = 2.6 + rng() * 1.1;
+      const g = new THREE.PlaneGeometry(L, 0.72, 6, 1);
+      g.translate(L / 2, 0, 0);
+      g.rotateX(-Math.PI / 2);
+      const pos = g.attributes.position;
+      for (let v = 0; v < pos.count; v++) {
+        const f = pos.getX(v) / L;
+        pos.setY(v, 0.9 * f - 2.0 * f * f);
+        pos.setZ(v, pos.getZ(v) * (1 - 0.75 * f));
+      }
+      g.rotateY((k / 9) * Math.PI * 2 + rng() * 0.3);
+      b.add(frondMat, g, tx, h - 0.05, tz);
+    }
+    for (let k = 0; k < 3; k++) {
+      const a = (k / 3) * Math.PI * 2;
+      b.add(nutMat, new THREE.SphereGeometry(0.13, 7, 5), tx + Math.cos(a) * 0.22, h - 0.35, tz + Math.sin(a) * 0.22);
+    }
+  }
+
+  /** Veloce: pini alti (come nei parchi dei circuiti storici); tecnico: alberi tondeggianti. */
+  buildTrees(rng, taken, kind) {
+    const T = this.T, N = T.N;
+    const b = new Batch();
+    const bark = std(0x5b4636, { roughness: 0.95 });
+    const leaf = std(kind === 'pine' ? 0x24502f : 0x3f6e2f, { roughness: 0.85 });
+    const step = kind === 'pine' ? 6 : 9;
+    const trees = [];
+    for (let i = 0; i < N; i += step) {
+      const s = Math.floor(i / step) % 2 ? 1 : -1;
+      const bo = this.bar[s][i];
+      const p = this.sidePoint(i, s * ((bo > 0 ? bo : CIRCUIT.W / 2 + 8) + 4 + rng() * 8));
+      if (!this.clearSpot(p.x, p.z, 2.5)) continue;
+      if (taken.some((t) => Math.hypot(t.x - p.x, t.z - p.z) < 6) || trees.some((t) => Math.hypot(t.x - p.x, t.z - p.z) < 8)) continue;
+      trees.push(p);
+      if (kind === 'pine') {
+        const h = 11 + rng() * 6;
+        b.cyl(bark, 0.16, 0.3, h * 0.5, 7, p.x, h * 0.25, p.z);
+        for (let k = 0; k < 3; k++) {
+          const ch = h * 0.34;
+          b.add(leaf, new THREE.ConeGeometry(2.4 - k * 0.6, ch, 9), p.x, h * 0.42 + k * h * 0.17 + ch / 2, p.z, 0, rng() * 3, 0);
+        }
+      } else {
+        const h = 6 + rng() * 3;
+        b.cyl(bark, 0.16, 0.24, h * 0.55, 7, p.x, h * 0.275, p.z);
+        b.add(leaf, new THREE.IcosahedronGeometry(1.9 + rng() * 0.8, 1), p.x, h * 0.7, p.z, rng(), rng(), 0);
+      }
+      this.solid(p.x, 1.5, p.z, 0.3, 1.5, 0.3, 0, false);
+    }
+    b.build(this.root);
+  }
+
+  /** Tecnico: cordoli alti gialli ("salsicciotti") all'interno dei tornanti e delle chicane più strette (solo estetica). */
+  buildSausageKerbs() {
+    const T = this.T, N = T.N, b = new Batch();
+    const yellow = std(0xf2c200, { roughness: 0.5 });
+    let last = -999;
+    for (let i = 0; i < N; i++) {
+      const a = Math.abs(T.KS[i]);
+      if (a < 1 / 26) continue;
+      let peak = true;
+      for (let d = -12; d <= 12 && peak; d++) if (Math.abs(T.KS[(i + d + N) % N]) > a) peak = false;
+      if (!peak || i - last < 15) continue;
+      last = i;
+      const inside = -(Math.sign(T.KS[i]) || 1);
+      for (const di of [-3, 0, 3]) {
+        const j = (i + di + N) % N;
+        const p = this.sidePoint(j, inside * (CIRCUIT.W / 2 + CIRCUIT.kerbW + 0.55));
+        const g = new THREE.CylinderGeometry(0.2, 0.2, 2.2, 10, 1, false, 0, Math.PI);
+        g.rotateZ(Math.PI / 2);
+        g.scale(1, 0.6, 1);
+        b.add(yellow, g, p.x, 0.04, p.z, 0, Math.atan2(-T.TZ[j], T.TX[j]), 0);
+      }
+    }
+    b.build(this.root, false);
+  }
+
+  /* ---------- Commissario con la bandiera a scacchi sul traguardo (compare a fine gara) ---------- */
+  buildFlagMarshal(makeCanvas) {
+    const x = CIRCUIT.startX - 2.8, z = -517.0;
+    const rng = this.themeRng;
+    // Scacchi 8 × 4 per la bandiera e la fascia della pedana
+    this.flagTex = canvasTex(makeCanvas, 256, 128, (g) => {
+      for (let i = 0; i < 8; i++) for (let j = 0; j < 4; j++) { g.fillStyle = (i + j) % 2 ? '#111111' : '#f6f6f2'; g.fillRect(i * 32, j * 32, 32, 32); }
+    });
+    // Pedana a sbalzo sul lato pista del muretto, con fascia a scacchi e ringhiera
+    const b = new Batch();
+    const band = new THREE.MeshStandardMaterial({ map: this.flagTex, roughness: 0.6 });
+    b.box(this.mats.dark, 2.2, 1.3, 1.0, x, 0.65, z);
+    b.box(this.mats.steel, 2.3, 0.08, 1.1, x, 1.34, z);
+    b.add(band, new THREE.PlaneGeometry(2.0, 0.5), x, 0.8, z - 0.505, 0, Math.PI, 0, [1, 0.5]);
+    for (const sx of [-1.05, 1.05]) b.box(this.mats.steel, 0.06, 1.0, 0.06, x + sx, 1.88, z - 0.47);
+    b.box(this.mats.steel, 2.16, 0.06, 0.06, x, 2.36, z - 0.47);
+    b.build(this.root);
+    this.solid(x, 0.65, z, 1.1, 0.65, 0.5);
+    // Commissario: polo bianca, pantaloni blu, cappellino ufficiale con il logo della serie
+    const p = makePerson({ ...randomLook(rng), shirt: 0xf4f4f2, pants: 0x1d2a44, shoes: 0x111111, sleeves: 'short', cap: 0x14161a, glasses: false, height: 1.78 });
+    p.position.set(x, 1.38, z);
+    p.rotation.y = Math.PI - 0.45;
+    p.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    const logo = (text, fg, accent) => new THREE.MeshStandardMaterial({
+      roughness: 0.6,
+      map: canvasTex(makeCanvas, 256, 100, (g) => {
+        g.fillStyle = '#f6f6f2'; g.fillRect(0, 0, 256, 100);
+        g.fillStyle = accent; g.fillRect(0, 84, 256, 16);
+        g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle';
+        fitText(g, text, 236, 74, 900, 128, 44);
+      }),
+    });
+    this.capLogos = { f1: logo('F1', '#e10600', '#e10600'), motogp: logo('MotoGP', '#14161a', '#e10600') };
+    const badge = new THREE.Mesh(new THREE.PlaneGeometry(0.09, 0.036), this.capLogos.f1);
+    badge.position.set(0, 0.185, 0.117);
+    badge.rotation.x = -0.27;
+    if (p.userData.head) p.userData.head.add(badge);
+    // Bandiera a scacchi impugnata con la destra: asta lungo il braccio alzato, telo mosso dal vento (update)
+    const rig = new THREE.Group();
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 1.15, 8), this.mats.steel);
+    pole.position.y = -0.48;
+    rig.add(pole);
+    const clothGeo = new THREE.PlaneGeometry(0.78, 0.52, 12, 6);
+    clothGeo.translate(0.405, -0.79, 0);
+    const cloth = new THREE.Mesh(clothGeo, new THREE.MeshStandardMaterial({ map: this.flagTex, roughness: 0.85, side: THREE.DoubleSide }));
+    cloth.castShadow = true;
+    rig.add(cloth);
+    if (p.userData.holdR) p.userData.holdR.add(rig);
+    p.visible = false;
+    this.root.add(p);
+    this.flagMan = { p, anim: new HumanAnimator(p), badge, cloth, base: Float32Array.from(clothGeo.attributes.position.array), on: false };
+    this.flagMan.anim.update(1 / 60, { speed: 0, state: 'auto' });
+    this.flagSpot = { x, y: 2.6, z };
+  }
+
+  /** Fine gara: il commissario compare sulla pedana e sventola la bandiera (logo F1 o MotoGP sul cappellino). */
+  showFlag(seriesId) {
+    const f = this.flagMan;
+    if (!f) return;
+    f.badge.material = seriesId === 'motogp' ? this.capLogos.motogp : this.capLogos.f1;
+    if (f.on) return;
+    f.on = true;
+    f.p.visible = true;
+    this.crowd.excite = 1;
+  }
+
+  hideFlag() {
+    const f = this.flagMan;
+    if (!f) return;
+    f.on = false;
+    f.p.visible = false;
   }
 
   /* ---------- Paddock: pavimentazione, parcheggio, bisarche, hospitality, podio, viale delle bandiere, recinzione ---------- */
@@ -1532,11 +2175,27 @@ class Circuit {
       if (Math.abs(p.p.position.x - focus.x) > 170 || Math.abs(p.p.position.z - focus.z) > 170) continue;
       p.anim.update(dt, { speed: 0, state: cheer && p.state === 'auto' ? 'clap' : p.state, look: Math.sin(t * 0.5 + p.phase) * 0.4 });
     }
+    // Bandiera a scacchi: braccio che sventola (animatore) e telo ondulato, più ampio verso il bordo libero
+    const fm = this.flagMan;
+    if (fm && fm.on) {
+      fm.anim.update(dt, { speed: 0, state: 'flag' });
+      const pos = fm.cloth.geometry.attributes.position, base = fm.base;
+      for (let i = 0; i < pos.count; i++) {
+        const bx = base[i * 3], by = base[i * 3 + 1];
+        const k = Math.max(0, bx - 0.015) / 0.78;
+        const w = Math.sin(t * 13 - bx * 9 + by * 2.5);
+        pos.array[i * 3] = bx - k * k * 0.05 * (1 + w);
+        pos.array[i * 3 + 2] = w * 0.13 * k;
+      }
+      pos.needsUpdate = true;
+      fm.cloth.geometry.computeVertexNormals();
+    }
   }
 
   dispose() {
     this.people.length = 0;
     this.fans = null;
     this.flags = null;
+    this.flagMan = null;
   }
 }

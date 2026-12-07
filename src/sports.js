@@ -351,7 +351,7 @@ export class SportsCenter {
     st.changeAura(aura, `${place}° posto nel torneo di ${s.name}`, true);
     st.changeHappiness(place === 1 ? 8 : place === 2 ? 5 : 3, `Podio nel torneo di ${s.name}`);
     const medal = ['medaglia_oro', 'medaglia_argento', 'medaglia_bronzo'][place - 1];
-    st.addItem(medal, 1);
+    st.addKeepsake(medal, g.city.id); // «Vinta a …» nell'inventario
     st.sports.medals[['gold', 'silver', 'bronze'][place - 1]]++;
     audio.cash();
     g.toast(`Torneo di ${s.name}: ${place}° posto! +${formatMoney(money)} · +${aura} Aura · medaglia nell'inventario`, 4200);

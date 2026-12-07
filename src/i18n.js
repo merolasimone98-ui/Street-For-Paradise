@@ -164,6 +164,16 @@ function translateCore(text, depth) {
   return text;
 }
 
+/**
+ * Confronto alfabetico nella lingua del gioco: confronta i testi già tradotti, ignora maiuscole e accenti e mette
+ * i numeri in ordine naturale («Camera 2» prima di «Camera 10»). Per ordinare elenchi di luoghi e attività.
+ */
+export function compareText(a, b) {
+  const ka = String(tr(String(a ?? ''))).replace(/^[^\p{L}\p{N}]+/u, '');
+  const kb = String(tr(String(b ?? ''))).replace(/^[^\p{L}\p{N}]+/u, '');
+  return ka.localeCompare(kb, getLocale(), { sensitivity: 'base', numeric: true });
+}
+
 /** Traduce un testo italiano nella lingua attiva (identità in italiano). */
 export function tr(text) {
   if (lang === 'it' || text == null) return text;

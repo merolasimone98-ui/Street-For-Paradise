@@ -5,9 +5,10 @@
 import * as THREE from 'three';
 import { Vehicle } from './vehicle.js';
 import { makePerson, HumanAnimator, randomLook } from './characters.js';
-import { HALF, CELL, RINGS, GRID, ROAD } from './world.js';
+import { HALF, CELL, RINGS, GRID, ROAD, isSignalized } from './world.js';
 import { audio } from './audio.js';
 import { disposeObject3D } from './ui.js';
+import { MOBILE } from './settings.js';
 
 const MIN = -RINGS, MAX = GRID + RINGS;
 const LANE = 3.4; // distanza della corsia dalla mezzeria
@@ -39,7 +40,8 @@ export class TrafficManager {
     this.visible = true;
     this.engines = new Set();
     this._v = new THREE.Vector3();
-    const total = 13, two = 5;
+    // Smartphone e tablet: qualche mezzo in meno (generatore del traffico separato: la città non cambia)
+    const total = MOBILE ? 9 : 13, two = MOBILE ? 4 : 5;
     for (let n = 0; n < total; n++) {
       const isTwo = n < two;
       const model = isTwo ? TWO[n % TWO.length] : CARS[n % CARS.length];
@@ -195,8 +197,8 @@ export class TrafficManager {
 
   /* ---------- Regole della strada ---------- */
   lightFor(i, j, dir) {
-    // Semafori solo agli incroci interni del centro (come in world.buildTraffic)
-    if (!(i >= 1 && i <= GRID - 1 && j >= 1 && j <= GRID - 1)) return null;
+    // Semafori solo in metà degli incroci interni del centro, a scacchiera (come in world.buildTraffic)
+    if (!isSignalized(i, j)) return null;
     const phase = this.game.world.trafficPhase;
     if (phase == null || phase < 0) return 'green';
     const axis = dir[0] === 0 ? 0 : 1;
@@ -204,7 +206,10 @@ export class TrafficManager {
     return phase === 2 ? 'green' : phase === 3 ? 'yellow' : 'red';
   }
 
-  isStop(i, j) {
+  /** STOP: incroci dei quartieri e, in centro, incroci senza semaforo per chi viaggia lungo l'asse nord-sud. */
+  isStop(i, j, dir = null) {
+    const inner = i >= 1 && i <= GRID - 1 && j >= 1 && j <= GRID - 1;
+    if (inner) return !isSignalized(i, j) && !!dir && dir[0] === 0;
     const city = i >= 0 && i <= GRID && j >= 0 && j <= GRID;
     if (city) return false;
     return i > MIN && i < MAX && j > MIN && j < MAX;
@@ -262,7 +267,7 @@ export class TrafficManager {
       const light = this.lightFor(ni, nj, car.dir);
       if (light === 'red' || (light === 'yellow' && dEnd > 9)) target = Math.min(target, Math.sqrt(2 * 4.2 * Math.max(0, dEnd - 1.2)));
       // STOP: fermarsi, attendere, ripartire se l'incrocio è libero
-      if (this.isStop(ni, nj) && !car.stopDone) {
+      if (this.isStop(ni, nj, car.dir) && !car.stopDone) {
         target = Math.min(target, Math.sqrt(2 * 3.6 * Math.max(0, dEnd - 1.2)));
         if (dEnd < 2.8 && car.speed < 0.5) {
           car.waitT += dt;

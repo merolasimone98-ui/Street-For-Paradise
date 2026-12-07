@@ -7,17 +7,20 @@ import { Game } from './game.js';
 import { tweens } from './tween.js';
 import { $, fadeTo, setFade, toast } from './ui.js';
 import { audio } from './audio.js';
-import { loadSettings, pixelRatioFor } from './settings.js';
+import { loadSettings, pixelRatioFor, MOBILE } from './settings.js';
 import { models } from './models.js';
 import { initI18n } from './i18n.js';
 import { SaveSystem } from './save.js';
 import { getCity } from './birthdata.js';
 import { multiplayer } from './multiplayer.js';
 import { mpPanel } from './mpui.js';
+import { initPwa } from './pwa.js';
 
 window.__SFP_BOOTED = true;
 // Lingua (IT/EN): traduzione automatica di tutta l'interfaccia, prima di mostrare qualsiasi schermata
 initI18n();
+// App installabile (PWA): Service Worker e pulsante «INSTALLA APP» del menu
+initPwa();
 
 // Errori asincroni non gestiti: li registriamo senza bloccare il gioco.
 window.addEventListener('unhandledrejection', (e) => {
@@ -48,7 +51,8 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0; // il gioco la regola in base all'ora (DayCycle.exposure)
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+// Smartphone e tablet: PCF semplice (un campionamento in meno per pixel); su PC ombre morbide
+renderer.shadowMap.type = MOBILE ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 
 const space = new SpaceScene(renderer);
 

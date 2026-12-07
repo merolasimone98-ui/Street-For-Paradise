@@ -17,6 +17,25 @@ export const DEFAULT_SETTINGS = {
   speedUnit: 'kmh', // 'kmh' | 'mph'
 };
 
+/**
+ * Smartphone o tablet (schermo touch come comando principale, o browser mobile/iPad): attiva la modalità
+ * prestazioni mobile (ombre leggere, meno traffico e pedoni lontani). Un PC con schermo touch e mouse non lo è.
+ */
+export function isMobileDevice() {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const touch = 'ontouchstart' in window || (navigator.maxTouchPoints || 0) > 0;
+  if (!touch) return false;
+  const ua = navigator.userAgent || '';
+  if (/Android|iPhone|iPad|iPod|Mobile|Silk|Kindle/i.test(ua)) return true;
+  if (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) return true; // iPadOS si presenta come Mac
+  try { return window.matchMedia('(hover: none) and (pointer: coarse)').matches; } catch (e) { return false; }
+}
+
+export const MOBILE = isMobileDevice();
+
+/** Valori di partenza su smartphone e tablet (finché il giocatore non li cambia nelle Impostazioni). */
+const MOBILE_DEFAULTS = { shadows: 'low', quality: 'high' };
+
 let cache = null;
 const listeners = new Set();
 
@@ -24,9 +43,9 @@ export function loadSettings() {
   if (cache) return cache;
   try {
     const raw = localStorage.getItem(KEY);
-    cache = { ...DEFAULT_SETTINGS, ...(raw ? JSON.parse(raw) : {}) };
+    cache = { ...DEFAULT_SETTINGS, ...(MOBILE ? MOBILE_DEFAULTS : {}), ...(raw ? JSON.parse(raw) : {}) };
   } catch (e) {
-    cache = { ...DEFAULT_SETTINGS };
+    cache = { ...DEFAULT_SETTINGS, ...(MOBILE ? MOBILE_DEFAULTS : {}) };
   }
   return cache;
 }

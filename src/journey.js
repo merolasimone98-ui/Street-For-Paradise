@@ -4,17 +4,20 @@
 // città lontane, arrivo sulla banchina della città di destinazione; autonoleggio della stazione e albergo nelle città
 // lontane da casa. Il mondo della stazione (treni, tabellone, annunci) è in railway.js; carrozza, cabina dell'aereo e
 // albergo in carriage.js.
+import * as THREE from 'three';
 import { SceneBase } from './sportscenes.js';
+import { makeHeldItem } from './characters.js';
 import {
   STATION, TRAIN_TYPES, SLOT_MIN, ARRIVE_LEAD, DWELL_MIN, RUN_MIN, routeInfo, slotInfo, stationName, clockOf,
   destLabel, RENTALS, rentalDayPrice, hotelPrice,
 } from './railway.js';
-import { PLANE_X, Landscape } from './carriage.js';
+import { PLANE_X, Landscape, CARRIAGE } from './carriage.js';
 import { CITIES, getCity, formatMoney } from './birthdata.js';
 import { PENALTIES, VEHICLE_MODELS, SERVICE_PRICES } from './items.js';
 import { audio } from './audio.js';
 import { fadeTo } from './ui.js';
 import { tr, getLocale } from './i18n.js';
+import { HOTEL_ROOMS, hotelRoom, floorName } from './hotel.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 /** Minuto assoluto di gioco (giorno 1 alle 00:00 = 0). */
@@ -22,6 +25,8 @@ const absNow = (g) => (g.day - 1) * 1440 + g.hour * 60;
 const cityName = (id) => getCity(id).city;
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
 const WAKE_HOUR = 7; // come in game.js: sveglia dopo una notte in albergo
+const CHECKOUT_HOUR = 12; // check-out dell'albergo il giorno dopo l'ultima notte
+const HOTEL_KEY_COPY = 20; // duplicato della chiave della camera
 
 /** Sanzione per chi viaggia senza biglietto valido (oltre al prezzo della corsa): metà biglietto + € 50, minimo € 100. */
 export const fareFine = (price) => Math.max(100, Math.round((price * 0.5 + 50) / 5) * 5);
@@ -84,6 +89,10 @@ export class RailwayService {
     if (!S) return;
     S.override = (s) => this.overrideFor(s);
     S.onAnnounce = (text) => this.showBanner(text);
+    S.onSilence = () => this.hideBanner();
+    // Biglietti dei salvataggi precedenti ai 6 binari: binario ricalcolato con l'orario attuale
+    const tk = game.state.ticket;
+    if (tk && tk.from === this.cityId && Number.isFinite(tk.slot)) tk.track = slotInfo(this.cityId, tk.slot, tk.to).track;
     const w = game.world;
     w.spots = w.spots || [];
     w.spots.push(
@@ -137,8 +146,20 @@ export class RailwayService {
   }
 
   ticketValidFor(info) {
-    const t = this.game.state.ticket;
-    return t && t.from === this.cityId && t.to === info.dest && t.slot === info.s ? t : null;
+    const st = this.game.state, t = st.ticket;
+    // Serve il biglietto «fisico» nell'inventario (lo ritira il capotreno durante il controllo)
+    return t && t.from === this.cityId && t.to === info.dest && t.slot === info.s && st.has('biglietto_treno') ? t : null;
+  }
+
+  /** Il biglietto nell'inventario segue state.ticket (comprato, rimborsato, consumato). */
+  syncTicketItem() {
+    const g = this.game, st = g.state;
+    const n = st.count('biglietto_treno');
+    if (st.ticket && n === 0) st.addItem('biglietto_treno', 1);
+    else if (!st.ticket && n > 0) {
+      st.removeItem('biglietto_treno', n);
+      g.player.updateHeld(st.equipped);
+    }
   }
 
   buyTicket(to, cls, method) {
@@ -152,6 +173,7 @@ export class RailwayService {
     this.assignSlot(t, this.pickSlot(to, now));
     st.ticket = t;
     st.stats.tickets = (st.stats.tickets || 0) + 1;
+    this.syncTicketItem();
     if (this.station) this.station.lastBoardMin = -1;
     audio.cash();
     return { ok: true, t };
@@ -165,6 +187,7 @@ export class RailwayService {
     // Il treno assegnato (forse già in vista) mantiene la destinazione fino alla partenza
     if (t.from === this.cityId) this.extraLocks.push({ s: t.slot, to: t.to }, ...(t.locks || []));
     st.ticket = null;
+    this.syncTicketItem();
     if (this.station) this.station.lastBoardMin = -1;
     audio.cash();
     return back;
@@ -255,8 +278,8 @@ export class RailwayService {
             const r = this.buyTicket(x.to, Number(x.cls), d.payMethod);
             if (!r.ok) { audio.error(); render(r.msg); return; }
             const tk = r.t;
-            render(`Biglietto per ${cityName(tk.to)}: treno ${tk.code} ${tk.num} delle ${clockOf(tk.dep)}, binario ${tk.track + 1}, carrozza ${tk.coach}, posto ${tk.seat}.`);
-            g.toast(`🎫 Treno delle ${clockOf(tk.dep)} · binario ${tk.track + 1}`, 3600);
+            render(`Biglietto per ${cityName(tk.to)}: treno ${tk.code} ${tk.num} delle ${clockOf(tk.dep)}, binario ${tk.track + 1}, carrozza ${tk.coach}, posto ${tk.seat}. Lo trovi nell'inventario: tienilo per il controllo a bordo.`);
+            g.toast(`🎫 Biglietto nell'inventario · treno delle ${clockOf(tk.dep)} · binario ${tk.track + 1}`, 3600);
           },
           refund: () => {
             if (machine) return;
@@ -269,37 +292,141 @@ export class RailwayService {
     render();
   }
 
-  /* ---------- Albergo (nelle città lontane da casa) ---------- */
+  /* ---------- Albergo (nelle città lontane da casa): camere, notti, chiave, check-out ---------- */
+  /** Notte in corso: prima delle 7 conta ancora quella del giorno precedente. */
+  hotelNight() {
+    const g = this.game;
+    return g.hour < WAKE_HOUR ? g.day - 1 : g.day;
+  }
+
+  /** Soggiorno valido fino alle 12:00 del giorno dopo l'ultima notte prenotata. */
+  hotelValid(h) {
+    const g = this.game;
+    if (!h || !h.room || !(h.from >= 0) || !(h.nights > 0)) return false;
+    const out = h.from + h.nights;
+    return g.day < out || (g.day === out && g.hour < CHECKOUT_HOUR);
+  }
+
+  /** Prenotazione attiva in questa città (o null). */
+  hotelStay() {
+    const h = this.game.state.hotel;
+    return h && h.city === this.cityId && this.hotelValid(h) ? h : null;
+  }
+
   hotelBooked() {
-    const g = this.game, h = g.state.hotel;
-    const night = g.hour < WAKE_HOUR ? g.day - 1 : g.day;
-    return !!h && h.city === this.cityId && h.nightDay === night;
+    return !!this.hotelStay();
+  }
+
+  /** Motivo per cui non si può dormire nel letto della camera (null = si può). */
+  hotelSleepBlock() {
+    const h = this.hotelStay();
+    if (!h) return 'Prima prenota la camera alla reception.';
+    const n = this.hotelNight();
+    if (n < h.from || n >= h.from + h.nights) return 'Le notti prenotate sono finite: prenota altre notti alla reception.';
+    if (h.slept === n) return 'Hai già dormito stanotte: la sveglia è alle 7:00.';
+    return null;
+  }
+
+  markHotelSlept() {
+    const h = this.hotelStay();
+    if (h) h.slept = this.hotelNight();
+  }
+
+  /** Una sola chiave della camera nell'inventario. */
+  giveHotelKey() {
+    const st = this.game.state;
+    const n = st.count('chiave_hotel');
+    if (n > 0) st.removeItem('chiave_hotel', n);
+    st.addItem('chiave_hotel', 1);
+  }
+
+  /** Check-out automatico alle 12:00 del giorno dopo l'ultima notte: la chiave torna alla reception. */
+  checkHotel() {
+    const g = this.game, st = g.state, h = st.hotel;
+    if (!h || !h.room || this.hotelValid(h)) return;
+    const room = h.room;
+    st.hotel = { city: null, room: null, from: -1, nights: 0, slept: -1 };
+    const n = st.count('chiave_hotel');
+    if (n > 0) st.removeItem('chiave_hotel', n);
+    g.player.updateHeld(st.equipped);
+    if (g.hotelSvc) g.hotelSvc.refreshRoom();
+    g.toast(`🛎️ Check-out del Grand Hotel: hai riconsegnato la chiave della camera ${room}.`, 4200);
   }
 
   hotelDesk() {
     const g = this.game, d = g.dialogs, st = g.state;
     if (g.guestBlocked()) return;
     const price = hotelPrice(g.city);
+    if (!this.deskNights) this.deskNights = 1;
+    const nightsWord = (k) => (k === 1 ? 'notte' : 'notti');
     const render = (msg = '') => {
-      const booked = this.hotelBooked();
+      const stay = this.hotelStay();
+      const n = this.deskNights;
+      const chips = [1, 2, 3, 4, 5, 6, 7].map((k) => `<button class="chip${k === n ? ' on' : ''}" data-act="nights" data-n="${k}">${k}</button>`).join('');
+      let body;
+      if (stay) {
+        const r = hotelRoom(stay.room);
+        const left = stay.from + stay.nights - g.day;
+        const out = left <= 0 ? 'Check-out oggi alle 12:00.' : left === 1 ? 'Check-out domani alle 12:00.' : `Check-out tra ${left} giorni alle 12:00.`;
+        const hasKey = st.has('chiave_hotel');
+        body = `<div class="hotel-card">
+            <p>La tua camera è la ${esc(stay.room)} (${esc(floorName(r ? r.f : 1))}): prendi l'ascensore o le scale e apri la porta impugnando la chiave.</p>
+            <p class="muted">${out}</p>
+            <p class="muted">Vuoi restare di più? Scegli quante notti aggiungere.</p>
+            <div class="hotel-nights">${chips}</div>
+            ${d.payToggleHtml()}
+            <button class="btn-solid" data-act="extend">Aggiungi ${n} ${nightsWord(n)} · ${formatMoney(price * n)}</button>
+            ${hasKey ? '' : `<button class="btn-ghost" data-act="dupkey">Duplicato della chiave · ${formatMoney(HOTEL_KEY_COPY)}</button>`}
+            ${msg ? `<p class="dlg-msg">${esc(msg)}</p>` : ''}
+          </div>`;
+      } else {
+        body = `<div class="hotel-card">
+            <p>Suite con bagno privato, salotto, letto matrimoniale e colazione inclusa · ${formatMoney(price)} a notte.</p>
+            <p class="muted">Quante notti vuoi restare?</p>
+            <div class="hotel-nights">${chips}</div>
+            ${d.payToggleHtml()}
+            <button class="btn-solid" data-act="book">Prenota ${n} ${nightsWord(n)} · ${formatMoney(price * n)}</button>
+            <p class="muted">Dormire ripristina salute e stamina; sveglia alle 7:00. Check-out alle 12:00 del giorno dopo l'ultima notte.</p>
+            ${msg ? `<p class="dlg-msg">${esc(msg)}</p>` : ''}
+          </div>`;
+      }
       d.show({
         title: '🛎️ Grand Hotel · Reception',
-        subtitle: `${esc(g.city.city)} · camera doppia con colazione`,
-        body: `${booked ? '' : d.payToggleHtml()}<div class="hotel-card">
-            <p>${booked ? 'La camera 214 è tua per stanotte: è in fondo alla hall, dopo gli ascensori. Buon riposo!' : `Una notte nella camera 214: letto matrimoniale, bagno privato e colazione inclusa · ${formatMoney(price)}.`}</p>
-            <p class="muted">Dormire ripristina salute e stamina; sveglia alle 7:00. Lontano da casa l'albergo è il tuo punto d'appoggio.</p>
-            ${booked ? '' : `<button class="btn-solid" data-act="book">Prenota la camera · ${formatMoney(price)}</button>`}
-            ${msg ? `<p class="dlg-msg">${esc(msg)}</p>` : ''}
-          </div>`,
+        subtitle: `${esc(g.city.city)} · camere e suite`,
+        body,
         handlers: {
           pay: (x) => { d.payMethod = x.m; render(); },
+          nights: (x) => { this.deskNights = Math.max(1, Math.min(7, Number(x.n) || 1)); render(); },
           book: () => {
-            if (this.hotelBooked()) return;
-            if (!st.payWith(price, d.payMethod)) { audio.error(); render(d.payMethod === 'card' ? 'Saldo del conto insufficiente.' : 'Non hai abbastanza contanti.'); return; }
-            st.hotel = { city: this.cityId, nightDay: g.hour < WAKE_HOUR ? g.day - 1 : g.day };
-            st.stats.hotelNights = (st.stats.hotelNights || 0) + 1;
+            if (this.hotelStay()) return;
+            const k = this.deskNights, cost = price * k;
+            if (!st.payWith(cost, d.payMethod)) { audio.error(); render(d.payMethod === 'card' ? 'Saldo del conto insufficiente.' : 'Non hai abbastanza contanti.'); return; }
+            const room = HOTEL_ROOMS[Math.floor(Math.random() * HOTEL_ROOMS.length)].number;
+            st.hotel = { city: this.cityId, room, from: this.hotelNight(), nights: k, slept: -1 };
+            st.stats.hotelNights = (st.stats.hotelNights || 0) + k;
+            this.giveHotelKey();
+            g.player.updateHeld(st.equipped);
             audio.cash();
-            render('Ecco la chiave della camera 214. Buon riposo!');
+            if (g.hotelSvc) g.hotelSvc.refreshRoom();
+            g.toast(`🔑 Chiave della camera ${room} nell'inventario`, 3600);
+            render(`Ecco la chiave della camera ${room}: la trovi nell'inventario. Buon soggiorno!`);
+          },
+          extend: () => {
+            const s0 = this.hotelStay();
+            if (!s0) return;
+            const k = this.deskNights, cost = price * k;
+            if (!st.payWith(cost, d.payMethod)) { audio.error(); render(d.payMethod === 'card' ? 'Saldo del conto insufficiente.' : 'Non hai abbastanza contanti.'); return; }
+            s0.nights += k;
+            st.stats.hotelNights = (st.stats.hotelNights || 0) + k;
+            audio.cash();
+            render(k === 1 ? 'Soggiorno prolungato di una notte.' : `Soggiorno prolungato di ${k} notti.`);
+          },
+          dupkey: () => {
+            if (!this.hotelStay() || st.has('chiave_hotel')) return;
+            if (!st.payWith(HOTEL_KEY_COPY, d.payMethod)) { audio.error(); render(d.payMethod === 'card' ? 'Saldo del conto insufficiente.' : 'Non hai abbastanza contanti.'); return; }
+            this.giveHotelKey();
+            audio.cash();
+            render('Ecco una nuova chiave della camera: la trovi nell\'inventario.');
           },
         },
       });
@@ -555,6 +682,7 @@ export class RailwayService {
     if (typeof g.onTravel !== 'function') { await this.putOff(trip, true); return; }
     // Il biglietto usato si consuma; i noleggi di questa città si restituiscono prima che passi la notte
     if (trip.ticket && st.ticket && st.ticket.from === trip.from && st.ticket.slot === trip.ticket.slot) st.ticket = null;
+    this.syncTicketItem();
     this.returnRentals(true);
     this.advanceTo(trip.dep + Math.round(trip.hours * 60));
     if (trip.night) {
@@ -584,6 +712,7 @@ export class RailwayService {
     this.disposeScene();
     g.closeUi('journey');
     this.trip = null;
+    this.syncTicketItem(); // viaggio interrotto: il biglietto non è stato usato
     if (g.interior) {
       g.leaveInteriorImmediate();
       g.rig.yaw = 0;
@@ -608,7 +737,7 @@ export class RailwayService {
   arrivalTrack(now) {
     let best = 0, bestGap = -Infinity;
     const s0 = Math.ceil((now - RUN_MIN - 2) / SLOT_MIN);
-    for (let k = 0; k < 4; k++) {
+    for (let k = 0; k < STATION.tracks.length; k++) {
       let gap = Infinity;
       for (let s = s0; s < s0 + 8; s++) {
         const info = this.station.slot(s);
@@ -689,6 +818,8 @@ export class RailwayService {
       this.bannerT -= dt;
       if (this.bannerT <= 0 && this.banner) this.banner.classList.remove('on');
     }
+    this.hotelT = (this.hotelT || 0) - dt;
+    if (this.hotelT <= 0 && dt > 0) { this.hotelT = 2; this.checkHotel(); }
     if (!S) return;
     const focus = g.interior ? null : g.driving ? g.driving.position : g.player.feet;
     S.update(dt, g, focus);
@@ -714,6 +845,11 @@ export class RailwayService {
     el.innerHTML = `<b>🔊 ${esc(tr('Annuncio'))}</b><span>${esc(text)}</span>`;
     el.classList.add('on');
     this.bannerT = 7;
+  }
+
+  hideBanner() {
+    this.bannerT = 0;
+    if (this.banner) this.banner.classList.remove('on');
   }
 
   /** App «Treni» del telefono: biglietto, prossime partenze, noleggi e veicoli rimasti in altre città. */
@@ -742,8 +878,10 @@ export class RailwayService {
     audio.trainCabin(0, 0);
     audio.planeCabin(0);
     if (this.station) {
+      this.station.silence();
       this.station.override = null;
       this.station.onAnnounce = null;
+      this.station.onSilence = null;
     }
   }
 }
@@ -789,8 +927,14 @@ export class JourneyScene extends SceneBase {
     this.flightCode = `SF ${100 + (trip.num % 900)}`;
     const toName = this.air ? tr(airportOf(trip.from)) : tr(stationName(trip.to));
     this.L = new Landscape(this.root, { seed: (trip.s * 31 + trip.num) >>> 0, fromName: tr(stationName(trip.from)), toName, fog: game.scene.fog });
-    // Il giocatore al suo posto, accanto al finestrino
-    this.seatPlayer(this.C.playerSeat, this.C.seatY);
+    // Il giocatore al suo posto, accanto al finestrino; con la valigia prima la sistema sulla cappelliera
+    this.lug = null;
+    this.rackBag = null;
+    if (game.player.luggage) {
+      this.rackBag = this.makeRackBag();
+      this.lug = { stage: 'stow', t0: 0, up: false, moved: false };
+      this.standInAisle();
+    } else this.seatPlayer(this.C.playerSeat, this.C.seatY);
     game.player.phone = false;
     this.buildHud();
     this.cut('aisle');
@@ -853,6 +997,86 @@ export class JourneyScene extends SceneBase {
     g.player.setPose('sit', p, seat.f > 0 ? 0 : Math.PI);
   }
 
+  /** In piedi nel corridoio accanto al proprio posto, rivolto verso la cappelliera (valigia). */
+  standInAisle() {
+    const g = this.game, C = this.C;
+    g.player.setPhysicsEnabled(false);
+    g.player.aiming = false;
+    g.rig.firstPerson = false;
+    let x, z, f;
+    if (this.flight && C.plane) {
+      const s = C.plane.seat;
+      x = PLANE_X;
+      z = s.z;
+      f = s.x < PLANE_X ? -Math.PI / 2 : Math.PI / 2;
+    } else {
+      const s = C.playerSeat, left = s.x < C.aisleX;
+      x = C.aisleX + (left ? -0.06 : 0.06);
+      z = s.z;
+      f = left ? -Math.PI / 2 : Math.PI / 2;
+    }
+    g.player.setPose('stand', this.W(x, 0, z), f);
+  }
+
+  /** Valigia del giocatore sdraiata sulla cappelliera sopra il suo posto (nascosta finché non la ripone). */
+  makeRackBag() {
+    const C = this.C, s = C.playerSeat;
+    const bag = makeHeldItem('suitcase');
+    bag.rotation.z = Math.PI / 2; // sul fianco: 22 cm di altezza
+    const holder = new THREE.Group();
+    holder.add(bag);
+    holder.rotation.y = Math.PI / 2; // il lato lungo segue la carrozza
+    holder.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(holder);
+    const side = s.x < C.aisleX ? -1 : 1;
+    const rx = side * (CARRIAGE.W / 2 - 0.3);
+    holder.position.set(rx - (box.min.x + box.max.x) / 2, 1.99 - box.min.y, s.z + 0.1 - (box.min.z + box.max.z) / 2);
+    holder.visible = false;
+    C.coach.add(holder);
+    return holder;
+  }
+
+  /** Valigia: sistemata sulla cappelliera alla partenza (poi ci si siede), ripresa in mano all'arrivo. */
+  updateLuggage() {
+    const L = this.lug;
+    if (!L || L.stage === 'seated' || L.stage === 'done') return;
+    const p = this.game.player;
+    const e = this.t - L.t0;
+    if (L.stage === 'stow') {
+      if (e > 0.3 && !L.up) { L.up = true; p.poseState = 'stow'; }
+      if (e > 1.3 && !L.moved) {
+        L.moved = true;
+        p.setLuggage(false);
+        if (this.rackBag) this.rackBag.visible = true;
+        audio.luggage();
+      }
+      if (e > 1.75 && L.up) { L.up = false; p.poseState = null; }
+      if (e > 2.35) {
+        L.stage = 'seated';
+        if (this.flight && this.C.plane) this.seatPlayer(this.C.plane.seat, this.C.plane.seatY);
+        else this.seatPlayer(this.C.playerSeat, this.C.seatY);
+      }
+    } else if (L.stage === 'retrieve') {
+      if (e > 0.25 && !L.up) { L.up = true; p.poseState = 'stow'; }
+      if (e > 1.05 && !L.moved) {
+        L.moved = true;
+        if (this.rackBag) this.rackBag.visible = false;
+        p.setLuggage(true);
+        audio.luggage();
+      }
+      if (e > 1.55 && L.up) { L.up = false; p.poseState = null; }
+      if (e > 2.0) L.stage = 'done';
+    }
+  }
+
+  /** Arrivo: ci si alza e si riprende la valigia dalla cappelliera (o dalla cappelliera dell'aereo). */
+  startRetrieve() {
+    const L = this.lug;
+    if (!L || L.stage !== 'seated') return;
+    Object.assign(L, { stage: 'retrieve', t0: this.t, up: false, moved: false });
+    this.standInAisle();
+  }
+
   /* ---------- Inquadrature (coordinate locali della carrozza o della cabina) ---------- */
   cut(name) {
     const C = this.C;
@@ -860,11 +1084,13 @@ export class JourneyScene extends SceneBase {
     if (this.flight && C.plane) {
       const P = C.plane, s = P.seat;
       if (name === 'paisle') { pos = [PLANE_X + 0.05, 1.7, P.back - 0.25]; look = [PLANE_X, 1.05, P.front + 1]; }
+      else if (name === 'pstow') { pos = [PLANE_X + 0.12, 1.66, s.z + 2.3]; look = [(s.x + PLANE_X) / 2, 1.35, s.z - 0.2]; }
       else if (name === 'pface') { pos = [PLANE_X + 0.25, 1.6, s.z - 1.0]; look = [s.x, 1.12, s.z]; }
       else { pos = [s.x - 0.42, 1.24, s.z + 0.12]; look = [s.x + 1.8, 0.82, s.z - 2.0]; }
     } else {
       const s = C.playerSeat, a = C.aisleX, S = C.saloon;
       if (name === 'aisle') { pos = [a + 0.12, 1.75, S - 0.6]; look = [a, 1.0, -S + 1.5]; }
+      else if (name === 'stow') { pos = [a + 0.3, 1.66, s.z + 2.3]; look = [(s.x + a) / 2 - 0.1, 1.45, s.z - 0.2]; }
       else if (name === 'check') { pos = [a + 0.15, 1.62, s.z + 1.9]; look = [s.x + 0.2, 1.0, s.z - 1.8]; }
       else if (name === 'across') { pos = [a + 0.2, 1.5, s.z - 1.75]; look = [s.x, 1.05, s.z + 0.1]; }
       else { pos = [s.x + 0.42, 1.3, s.z + 0.18]; look = [s.x - 1.6, 1.0, s.z - 2.2]; }
@@ -879,7 +1105,9 @@ export class JourneyScene extends SceneBase {
     const t = this.t;
     let want;
     if (this.mode === 'toFlight') return;
-    if (this.flight) {
+    if (this.lug && (this.lug.stage === 'stow' || this.lug.stage === 'retrieve')) {
+      want = this.flight ? 'pstow' : 'stow';
+    } else if (this.flight) {
       const cyc = ['pwindow', 'paisle', 'pwindow', 'pface'];
       want = cyc[Math.floor((t - this.tFlight) / 8) % cyc.length];
     } else if (this.ctl && (this.ctl.stage === 'walk' || this.ctl.stage === 'ask')) {
@@ -940,6 +1168,7 @@ export class JourneyScene extends SceneBase {
       a.speed = 0;
       turn(-Math.PI / 2); // verso il giocatore (lato finestrino a sinistra)
       const e = this.t - c.t0;
+      if (e > 0.6 && !c.shown && this.trip.ticket) { c.shown = true; this.game.player.setHeld('ticket'); }
       if (e > 1.8 && !c.punched) {
         c.punched = true;
         a.state = 'give';
@@ -966,10 +1195,15 @@ export class JourneyScene extends SceneBase {
     this.checkDone = true;
     if (trip.ticket) {
       trip.paid = trip.ticket.price;
+      // Il capotreno ritira (e annulla) il biglietto fisico
+      const g = this.game, st = g.state, n = st.count('biglietto_treno');
+      if (n) st.removeItem('biglietto_treno', n);
+      g.player.updateHeld(st.equipped);
+      g.toast('🎫 Il capotreno ha ritirato il biglietto.', 2600);
       if (trip.cls === 1) {
-        this.say('Capotreno', 'Grazie. Benvenuto in prima classe: tra poco passa il servizio di bordo. Buon viaggio!');
+        this.say('Capotreno', 'Grazie, il biglietto lo ritiro io. Benvenuto in prima classe: tra poco passa il servizio di bordo. Buon viaggio!');
         this.game.state.changeHappiness(2, 'Viaggio in prima classe');
-      } else this.say('Capotreno', 'Grazie, è tutto in regola. Buon viaggio!');
+      } else this.say('Capotreno', 'Grazie, è tutto in regola: il biglietto lo ritiro io. Buon viaggio!');
     } else {
       const f = this.service.applyFine(trip);
       this.say('Capotreno', f.other
@@ -1016,7 +1250,7 @@ export class JourneyScene extends SceneBase {
       return;
     }
     this.clearEvents();
-    if (this.flight) { this.t = Math.max(this.t, this.tEnd - 1.2); return; }
+    if (this.flight) { this.t = Math.max(this.t, this.tEnd - (this.lug ? 2.8 : 1.2)); return; }
     if (this.ctl && this.ctl.stage !== 'gone') { this.ctl.stage = 'gone'; this.ctl.a.p.visible = false; this.ctl.a.speed = 0; }
     const target = this.air ? this.tStop + 0.2 : this.tArrive + (this.tStop - this.tArrive) * 0.72;
     if (this.t < target) this.t = target;
@@ -1195,6 +1429,7 @@ export class JourneyScene extends SceneBase {
         else this.say('Annuncio', `Signore e signori, stiamo arrivando a ${tr(stationName(trip.to))}. Grazie per aver viaggiato con noi.`, true);
       });
       this.once('brake', t >= this.tStop - 4, () => audio.trainBrake(0.5));
+      if (!this.air) this.once('bag', !!this.lug && t >= this.tStop - 2.3, () => this.startRetrieve());
       this.once('stop', t >= this.tStop, () => audio.trainDoors());
       if (this.air) this.once('toFlight', t >= this.tStop + 0.5 && this.checkDone, () => { this.toFlight(); });
       else this.once('end', t >= this.tEnd, () => this.finish('arrived'));
@@ -1208,8 +1443,10 @@ export class JourneyScene extends SceneBase {
         audio.cabinDing();
         this.say('Comandante', `Abbiamo iniziato la discesa verso ${tr(cityName(trip.to))}. Allacciate le cinture di sicurezza.`);
       });
+      this.once('pbag', !!this.lug && t >= this.tEnd - 2.6, () => this.startRetrieve());
       this.once('end', t >= this.tEnd, () => this.finish('arrived'));
     }
+    this.updateLuggage();
     this.updateController(dt);
     this.updateAttendant(dt);
     this.direct();
@@ -1226,6 +1463,9 @@ export class JourneyScene extends SceneBase {
 
   dispose() {
     this.disposed = true;
+    const p = this.game.player;
+    p.poseState = null;
+    p.setLuggage(this.game.state.has('valigia'));
     audio.trainCabin(0, 0);
     audio.planeCabin(0);
     try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (e) { /* nessuna voce */ }

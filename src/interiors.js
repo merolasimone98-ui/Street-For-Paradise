@@ -2,7 +2,7 @@
 // Ogni interno viene costruito al momento dell'ingresso in una zona remota della mappa e distrutto all'uscita.
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
-import { makePerson, HumanAnimator, randomLook, makeHelmet } from './characters.js';
+import { makePerson, HumanAnimator, randomLook, makeHelmet, makeHeldItem } from './characters.js';
 import { HELMETS } from './items.js';
 import { buildVehicleMesh } from './vehicle.js';
 import { makeCrucifix, makeMadonna, frescoTexture, makeOliveBranch } from './sacred.js';
@@ -13,7 +13,8 @@ import { buildSportsHall, buildStadium } from './sportscenes.js';
 import { buildDanceSchool, buildMusicLab } from './arts.js';
 import { buildPastry, buildFlorist, buildTobacco } from './townshops.js';
 import { buildSansevero } from './naples.js';
-import { buildCarriage, buildHotel } from './carriage.js';
+import { buildCarriage } from './carriage.js';
+import { buildHotel } from './hotel.js';
 
 export const INTERIOR_ORIGIN = new THREE.Vector3(4000, 0, 4000);
 /** Garage di casa: 4 box affiancati, muso verso la serranda (+Z). */
@@ -212,6 +213,23 @@ export class Interior {
   /** Punto di interazione [E] in coordinate locali. */
   interact(x, z, label, action, data = {}, radius = 1.7) {
     this.interactables.push({ x: INTERIOR_ORIGIN.x + x, z: INTERIOR_ORIGIN.z + z, label, action, data, radius });
+  }
+
+  /**
+   * Valigia (bagaglio a mano) in piedi accanto alla porta di casa: [E] per prenderla o lasciarla.
+   * Si vede solo quando non la porti (game.toggleLuggage aggiorna `luggageMesh.visible`).
+   */
+  luggageCorner(x, z, rotY, ix, iz) {
+    const bag = makeHeldItem('suitcase');
+    bag.position.y = 0.597; // le ruote toccano il pavimento
+    const holder = new THREE.Group();
+    holder.add(bag);
+    holder.position.set(x, 0, z);
+    holder.rotation.y = rotY;
+    holder.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    this.group.add(holder);
+    this.luggageMesh = holder;
+    this.interact(ix, iz, () => (holder.visible ? 'prendere la valigia (bagaglio a mano)' : 'lasciare qui la valigia'), 'luggage', {}, 1.25);
   }
 
   /* ---------- Helper di costruzione (coordinate locali) ---------- */
@@ -627,7 +645,7 @@ const BUILDERS = {
   sansevero: (I) => buildSansevero(I),
   /* ---------------- TRENO E ALBERGO (carriage.js) ---------------- */
   carriage: (I, ctx) => buildCarriage(I, ctx),
-  hotel: (I) => buildHotel(I),
+  hotel: (I, ctx) => buildHotel(I, ctx),
   /* ---------------- CASA / APPARTAMENTO ---------------- */
   home(I, ctx) {
     const tier = ctx.familyId;
@@ -703,6 +721,8 @@ const BUILDERS = {
     } else {
       I.interact(-w / 2 + 2.3, 1.2, 'dormire fino al mattino', 'sleep', { lie: I.toWorld(-w / 2 + 1.2, 0.34, 2.15), facing: 0 }, 1.6);
     }
+    // Valigia per i viaggi, accanto alla porta d'ingresso
+    I.luggageCorner(-1.55, d / 2 - 0.3, Math.PI / 2, -1.55, d / 2 - 1.0);
     // Calendario da parete
     I.calendar(-w / 2 + 0.03, 1.65, -d / 2 + 2.0, Math.PI / 2);
     I.interact(-w / 2 + 1.0, -d / 2 + 2.0, 'guardare il calendario', 'calendar', {}, 1.2);

@@ -1201,6 +1201,116 @@ class AudioEngine {
     } catch (e) { /* contesto chiuso */ }
   }
 
+  /** Uscita di un musicista NPC: volume regolabile (distanza) e interrompibile senza toccare lo strumento del giocatore. */
+  musicianBus() {
+    if (!this.ready) return null;
+    const g = this.ctx.createGain();
+    g.gain.value = 0.0001;
+    // Posizione stereo del musicista rispetto alla telecamera
+    if (this.ctx.createStereoPanner) {
+      g._pan = this.ctx.createStereoPanner();
+      g._pan.connect(this.sfxBus);
+      g.connect(g._pan);
+    } else g.connect(this.sfxBus);
+    const s = this.ctx.createGain();
+    s.gain.value = 0.35;
+    g.connect(s).connect(this.reverbSend);
+    return g;
+  }
+
+  /** Volume (e posizione stereo da −1 a 1) di un'uscita dei musicisti (morbido, niente scatti). */
+  setBusGain(g, v, pan = null) {
+    if (!g) return;
+    try {
+      g.gain.setTargetAtTime(Math.max(0.0001, v), this.t, 0.12);
+      if (pan != null && g._pan) g._pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), this.t, 0.12);
+    } catch (e) { /* contesto chiuso */ }
+  }
+
+  /** Sfuma e scollega l'uscita di un musicista (le note già programmate tacciono). */
+  releaseBus(g) {
+    if (!g) return;
+    try {
+      g.gain.setTargetAtTime(0.0001, this.t, 0.12);
+      setTimeout(() => {
+        try { g.disconnect(); if (g._pan) g._pan.disconnect(); } catch (e) { /* già scollegato */ }
+      }, 900);
+    } catch (e) { /* contesto chiuso */ }
+  }
+
+  /** Amplificatore distorto (chitarra elettrica): restituisce l'ingresso della catena verso dest. */
+  overdrive(dest, drive = 6, tone = 2600) {
+    const c = this.ctx;
+    if (!this.driveCurve) {
+      const n = 1024, curve = new Float32Array(n);
+      for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1; curve[i] = Math.tanh(x * 2.5); }
+      this.driveCurve = curve;
+    }
+    const pre = c.createGain();
+    pre.gain.value = drive;
+    const sh = c.createWaveShaper();
+    sh.curve = this.driveCurve;
+    sh.oversample = '2x';
+    const lp = c.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = tone;
+    lp.Q.value = 0.8;
+    const post = c.createGain();
+    post.gain.value = 0.16;
+    pre.connect(sh).connect(lp).connect(post).connect(dest);
+    return pre;
+  }
+
+  /**
+   * Nota sostenuta (attacco, tenuta, rilascio) con parziali, vibrato che entra piano, filtro risonante e
+   * attacco "dal basso" (scoop, in semitoni): archi, fiati e ance della fisarmonica.
+   */
+  sustain(dest, { type = 'sawtooth', freq, start, dur, gain = 0.05, attack = 0.06, release = 0.12, filter = 0, q = 0.7, vibrato = 0, vibRate = 5.5, partials = null, scoop = 0 }) {
+    const c = this.ctx;
+    const t0 = this.t + start;
+    const t1 = t0 + Math.max(attack + 0.02, dur);
+    const out = c.createGain();
+    out.gain.setValueAtTime(0.0001, t0);
+    out.gain.linearRampToValueAtTime(gain, t0 + attack);
+    out.gain.setValueAtTime(gain, t1);
+    out.gain.linearRampToValueAtTime(0.0001, t1 + release);
+    let node = out;
+    if (filter) {
+      const f = c.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = filter;
+      f.Q.value = q;
+      out.connect(f);
+      node = f;
+    }
+    node.connect(dest);
+    const stop = t1 + release + 0.05;
+    for (const [mul, g] of partials || [[1, 1]]) {
+      const o = c.createOscillator();
+      o.type = type;
+      const f = freq * mul;
+      if (scoop) {
+        o.frequency.setValueAtTime(f * Math.pow(2, -scoop / 12), t0);
+        o.frequency.exponentialRampToValueAtTime(f, t0 + Math.min(0.12, attack + 0.05));
+      } else o.frequency.setValueAtTime(f, t0);
+      const og = c.createGain();
+      og.gain.value = g;
+      if (vibrato) {
+        const l = c.createOscillator();
+        l.frequency.value = vibRate;
+        const lg = c.createGain();
+        lg.gain.setValueAtTime(0, t0);
+        lg.gain.linearRampToValueAtTime(vibrato, t0 + Math.min(0.4, dur * 0.6));
+        l.connect(lg).connect(o.detune);
+        l.start(t0);
+        l.stop(stop);
+      }
+      o.connect(og).connect(out);
+      o.start(t0);
+      o.stop(stop);
+    }
+  }
+
   /** Nota sintetica: oscillatori + filtro + inviluppo, su una destinazione. */
   note(dest, { type = 'sine', freq, start, dur, gain = 0.1, attack = 0.01, filter = 0, vibrato = 0, partials = null }) {
     const c = this.ctx;
@@ -1238,45 +1348,116 @@ class AudioEngine {
     }
   }
 
-  /** Lezione al laboratorio: melodia originale suonata con il timbro dello strumento (per `seconds` secondi). */
-  instrument(kind, seconds = 10) {
+  /**
+   * Strumento del laboratorio musicale (lezione del giocatore o musicista NPC): melodia originale con il timbro
+   * dello strumento per `seconds` secondi. Con `dest` suona su un'uscita propria (musicisti NPC), altrimenti
+   * sull'uscita interrompibile degli strumenti.
+   */
+  instrument(kind, seconds = 10, dest = null) {
     if (!this.ready) return;
-    const out = this.instrumentBus();
+    const out = dest || this.instrumentBus();
     const midi = (n) => 440 * Math.pow(2, (n - 69) / 12);
-    const prog = [[60, 64, 67], [55, 59, 62], [57, 60, 64], [53, 57, 60]]; // C G Am F
+    const prog = [[60, 64, 67], [55, 59, 62], [57, 60, 64], [53, 57, 60]]; // Do Sol Lam Fa
     const mel = [72, 74, 76, 79, 77, 76, 74, 72, 71, 72, 74, 76, 74, 72, 71, 67];
-    if (kind === 'piano') {
-      const step = 0.3;
-      for (let i = 0; i * step < seconds - 0.4; i++) {
-        const ch = prog[Math.floor(i / 8) % 4];
-        this.note(out, { type: 'triangle', freq: midi(mel[i % mel.length]), start: i * step, dur: 1.1, gain: 0.09, attack: 0.005, partials: [[1, 1], [2, 0.3], [3, 0.12]], filter: 3500 });
-        if (i % 4 === 0) for (const n of ch) this.note(out, { type: 'sine', freq: midi(n - 12), start: i * step, dur: 1.6, gain: 0.05, attack: 0.005, partials: [[1, 1], [2, 0.25]] });
+    const end = seconds - 0.3;
+    // Frase con durate diverse (fiati): [nota, battiti] ripetuta fino alla fine
+    const phrase = (notes, beat, play) => {
+      let t = 0;
+      for (let i = 0; t < end - 0.2; i++) {
+        const [n, b] = notes[i % notes.length];
+        const d = Math.min(b * beat, end - t);
+        if (n) play(midi(n), t, d);
+        t += b * beat;
       }
-    } else if (kind === 'guitar') {
-      const step = 0.5;
-      for (let i = 0; i * step < seconds - 0.3; i++) {
-        const ch = prog[Math.floor(i / 2) % 4];
-        const notes = [ch[0] - 12, ch[1] - 12, ch[2] - 12, ch[0], ch[1], ch[2]];
-        const down = i % 2 === 0;
-        notes.forEach((n, k) => {
-          const kk = down ? k : notes.length - 1 - k;
-          this.note(out, { type: 'sawtooth', freq: midi(n), start: i * step + kk * 0.018, dur: down ? 1.0 : 0.6, gain: down ? 0.035 : 0.022, attack: 0.003, filter: 1800 });
-        });
+    };
+    if (kind === 'guitar') {
+      // Chitarra acustica: arpeggio fingerstyle (basso, terza, quinta, ottava)
+      const step = 0.25;
+      const pat = [0, 2, 1, 3, 2, 1, 2, 1];
+      for (let i = 0; i * step < end; i++) {
+        const ch = prog[Math.floor(i / 8) % 4];
+        const tones = [ch[0] - 12, ch[1], ch[2], ch[0] + 12];
+        const n = tones[pat[i % pat.length]];
+        this.note(out, { type: 'triangle', freq: midi(n), start: i * step, dur: 1.3, gain: i % 8 === 0 ? 0.08 : 0.05, attack: 0.004, partials: [[1, 1], [2, 0.45], [3, 0.18], [4, 0.08]], filter: 2800 });
+      }
+    } else if (kind === 'eguitar') {
+      // Chitarra elettrica: riff rock in Mi minore, power chord distorti stoppati e un accordo lungo in chiusura
+      const amp = this.overdrive(out, 7, 2600);
+      const step = 60 / 128 / 2;
+      const riff = [40, 40, 43, 40, 45, 40, 43, 46, 40, 40, 43, 40, 38, 38, 40, 40];
+      for (let i = 0; i * step < end; i++) {
+        const k = i % riff.length;
+        const long = k === 15 || k === 7;
+        this.note(amp, { type: 'sawtooth', freq: midi(riff[k]), start: i * step, dur: k === 15 ? 0.95 : long ? 0.32 : 0.17, gain: long ? 0.06 : 0.045, attack: 0.003, partials: [[1, 1], [1.5, 0.7], [2, 0.5]] });
+      }
+    } else if (kind === 'bass') {
+      // Basso elettrico: groove in Mi minore
+      const step = 60 / 110 / 2;
+      const line = [28, 28, 40, 28, 31, 31, 33, 35, 28, 28, 40, 28, 26, 26, 31, 33];
+      for (let i = 0; i * step < end; i++) {
+        const k = i % line.length;
+        this.note(out, { type: 'triangle', freq: midi(line[k]), start: i * step, dur: k % 2 ? 0.25 : 0.42, gain: 0.13, attack: 0.005, partials: [[1, 1], [2, 0.45], [3, 0.16]], filter: 950 });
       }
     } else if (kind === 'violin') {
+      // Violino: melodia legata con vibrato
       const line = [76, 74, 72, 74, 76, 79, 77, 76, 74, 72, 71, 72];
       const step = 0.82;
-      for (let i = 0; i * step < seconds - 0.3; i++) {
-        this.note(out, { type: 'sawtooth', freq: midi(line[i % line.length]), start: i * step, dur: step + 0.15, gain: 0.05, attack: 0.18, filter: 2600, vibrato: 18 });
+      for (let i = 0; i * step < end; i++) {
+        this.sustain(out, { type: 'sawtooth', freq: midi(line[i % line.length]), start: i * step, dur: step - 0.06, gain: 0.04, attack: 0.12, release: 0.16, filter: 3200, q: 0.9, vibrato: 16 });
       }
+    } else if (kind === 'cello') {
+      // Violoncello: canto grave e caldo
+      const line = [55, 57, 59, 60, 62, 60, 59, 57, 55, 52, 53, 55];
+      const step = 1.0;
+      for (let i = 0; i * step < end; i++) {
+        this.sustain(out, { type: 'sawtooth', freq: midi(line[i % line.length]), start: i * step, dur: step - 0.08, gain: 0.065, attack: 0.16, release: 0.2, filter: 1700, q: 1.1, vibrato: 14 });
+      }
+    } else if (kind === 'harp') {
+      // Arpa: glissando iniziale e arpeggi che salgono e scendono sugli accordi
+      const scale = [60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81, 83, 84];
+      scale.forEach((n, i) => this.note(out, { type: 'sine', freq: midi(n), start: i * 0.035, dur: 1.4, gain: 0.035, attack: 0.003, partials: [[1, 1], [2, 0.35], [3, 0.12]], filter: 4200 }));
+      const step = 0.14;
+      for (let i = 0; scale.length * 0.035 + 0.3 + i * step < end; i++) {
+        const ch = prog[Math.floor(i / 14) % 4];
+        const up = [ch[0] - 12, ch[1] - 12, ch[2] - 12, ch[0], ch[1], ch[2], ch[0] + 12];
+        const seq = [...up, ...up.slice(1, 6).reverse(), ch[0] - 12, ch[2] - 12];
+        this.note(out, { type: 'sine', freq: midi(seq[i % seq.length]), start: scale.length * 0.035 + 0.3 + i * step, dur: 1.8, gain: 0.05, attack: 0.003, partials: [[1, 1], [2, 0.35], [3, 0.12], [4, 0.05]], filter: 4000 });
+      }
+    } else if (kind === 'sax') {
+      // Sassofono: frase blues con attacchi "dal basso", vibrato e fiato
+      const line = [[67, 1], [70, 0.5], [72, 1.5], [70, 0.5], [67, 1], [65, 1], [63, 2], [0, 0.5], [60, 0.5], [63, 0.5], [65, 0.5], [66, 1], [67, 2], [70, 1], [67, 2.5]];
+      phrase(line, 0.3, (f, t, d) => {
+        this.sustain(out, { type: 'sawtooth', freq: f, start: t, dur: d - 0.04, gain: 0.05, attack: 0.05, release: 0.1, filter: 2200, q: 2.2, vibrato: d > 0.5 ? 18 : 0, scoop: 1, partials: [[1, 1], [2, 0.25]] });
+        this.burst({ start: t, dur: Math.min(0.25, d), gain: 0.012, type: 'bandpass', freq: 2600, q: 1.1, dest: out });
+      });
+    } else if (kind === 'trumpet') {
+      // Tromba: fanfara squillante
+      const line = [[67, 0.5], [72, 0.5], [76, 0.5], [79, 1.5], [76, 0.5], [79, 2], [77, 0.5], [76, 0.5], [74, 1], [72, 1], [74, 0.5], [76, 0.5], [72, 2], [0, 1]];
+      phrase(line, 0.26, (f, t, d) => {
+        this.sustain(out, { type: 'sawtooth', freq: f, start: t, dur: d - 0.05, gain: 0.045, attack: 0.025, release: 0.08, filter: 3800, q: 1.2, vibrato: d > 0.4 ? 8 : 0, scoop: 0.6, partials: [[1, 1], [2, 0.2]] });
+      });
     } else if (kind === 'flute') {
       const line = [79, 81, 83, 84, 83, 81, 79, 76, 77, 79, 81, 79];
       const step = 0.62;
-      for (let i = 0; i * step < seconds - 0.3; i++) {
+      for (let i = 0; i * step < end; i++) {
         this.note(out, { type: 'sine', freq: midi(line[i % line.length]), start: i * step, dur: step + 0.1, gain: 0.08, attack: 0.07, vibrato: 10, partials: [[1, 1], [2, 0.12]] });
         this.burst({ start: i * step, dur: step * 0.8, gain: 0.012, type: 'bandpass', freq: 2400, q: 1.2, dest: out });
       }
-    } else {
+    } else if (kind === 'accordion') {
+      // Fisarmonica: valzer in La minore, ance in "musette" (leggermente stonate fra loro), basso e accordi
+      const beat = 0.32;
+      const chords = [[57, 60, 64], [52, 56, 59], [57, 60, 64], [50, 53, 57], [52, 56, 59], [57, 60, 64], [50, 53, 57], [52, 56, 59]];
+      const line = [76, 77, 76, 72, 74, 76, 77, 79, 77, 76, 74, 72, 71, 72, 74, 69];
+      const reed = [[1, 1], [1.006, 0.75], [0.5, 0.2]];
+      for (let m = 0; m * beat * 3 < end - 0.2; m++) {
+        const t = m * beat * 3;
+        const ch = chords[m % chords.length];
+        this.sustain(out, { type: 'square', freq: midi(line[(m * 2) % line.length]), start: t, dur: beat * 2 - 0.05, gain: 0.022, attack: 0.02, release: 0.06, filter: 2800, partials: reed });
+        this.sustain(out, { type: 'square', freq: midi(line[(m * 2 + 1) % line.length]), start: t + beat * 2, dur: beat - 0.05, gain: 0.022, attack: 0.02, release: 0.06, filter: 2800, partials: reed });
+        this.sustain(out, { type: 'square', freq: midi(ch[0] - 24), start: t, dur: beat * 0.8, gain: 0.03, attack: 0.01, release: 0.05, filter: 900, partials: [[1, 1], [2, 0.5]] });
+        for (const b of [1, 2]) for (const n of ch) this.sustain(out, { type: 'square', freq: midi(n - 12), start: t + b * beat, dur: beat * 0.55, gain: 0.009, attack: 0.01, release: 0.04, filter: 1600 });
+      }
+    } else if (kind === 'drums') {
       // Batteria: cassa, rullante e charleston a 110 bpm con un rullo finale
       const step = 60 / 110 / 2;
       for (let i = 0; i * step < seconds - 0.2; i++) {
@@ -1285,6 +1466,14 @@ class AudioEngine {
         if (i % 4 === 2) { this.burst({ start: t, dur: 0.18, gain: 0.14, type: 'bandpass', freq: 1800, q: 0.7, dest: out }); this.note(out, { type: 'triangle', freq: 190, start: t, dur: 0.12, gain: 0.08, attack: 0.002 }); }
         this.burst({ start: t, dur: 0.05, gain: 0.04, type: 'highpass', freq: 7000, dest: out });
         if (i % 16 === 15) for (let k = 0; k < 4; k++) this.burst({ start: t + k * step / 4, dur: 0.08, gain: 0.08, type: 'bandpass', freq: 1500 + k * 120, q: 0.8, dest: out });
+      }
+    } else {
+      // Pianoforte a coda: melodia con accordi nei bassi
+      const step = 0.3;
+      for (let i = 0; i * step < end - 0.1; i++) {
+        const ch = prog[Math.floor(i / 8) % 4];
+        this.note(out, { type: 'triangle', freq: midi(mel[i % mel.length]), start: i * step, dur: 1.1, gain: 0.09, attack: 0.005, partials: [[1, 1], [2, 0.3], [3, 0.12]], filter: 3500 });
+        if (i % 4 === 0) for (const n of ch) this.note(out, { type: 'sine', freq: midi(n - 12), start: i * step, dur: 1.6, gain: 0.05, attack: 0.005, partials: [[1, 1], [2, 0.25]] });
       }
     }
   }
@@ -1464,11 +1653,97 @@ class AudioEngine {
     this.note(out, { type: 'sine', freq: 880, start: 0.42, dur: 1.4, gain: 0.1, partials: [[1, 1], [2, 0.15]] });
   }
 
+  /** Erogatore di benzina in funzione: ronzio della pompa e gorgoglio nel serbatoio (livello 0..1, ogni fotogramma). */
+  fuelPump(level) {
+    this.setLoopLevel('fuelPump', level, () => {
+      const c = this.ctx;
+      const g = c.createGain();
+      const hum = c.createOscillator(); hum.type = 'sawtooth'; hum.frequency.value = 96;
+      const hf = c.createBiquadFilter(); hf.type = 'lowpass'; hf.frequency.value = 380;
+      const hg = c.createGain(); hg.gain.value = 0.35;
+      hum.connect(hf).connect(hg).connect(g);
+      const flow = c.createBufferSource(); flow.buffer = this.noiseBuf; flow.loop = true;
+      const ff = c.createBiquadFilter(); ff.type = 'bandpass'; ff.frequency.value = 900; ff.Q.value = 1.2;
+      const lfo = c.createOscillator(); lfo.frequency.value = 6.5;
+      const lfoG = c.createGain(); lfoG.gain.value = 320;
+      lfo.connect(lfoG).connect(ff.frequency);
+      const fg = c.createGain(); fg.gain.value = 0.9;
+      flow.connect(ff).connect(fg).connect(g);
+      hum.start(); flow.start(); lfo.start();
+      return { nodes: [hum, flow, lfo], gain: g, max: 0.16 };
+    });
+  }
+
+  /** Pistola dell'erogatore: aggancio/sgancio e (strong) scatto del pieno. */
+  nozzleClick(strong = false) {
+    this.burst({ dur: 0.03, gain: strong ? 0.2 : 0.12, type: 'highpass', freq: 2600 });
+    this.tone({ type: 'square', freq: strong ? 240 : 320, freqEnd: 140, dur: 0.05, gain: 0.05 });
+  }
+
+  /** Benzina versata dalla tanica nel serbatoio. */
+  pour(seconds = 1.4) {
+    this.burst({ dur: seconds, gain: 0.12, type: 'bandpass', freq: 750, freqEnd: 1100, q: 1.4, attack: 0.08 });
+  }
+
   /** Obliteratrice del capotreno: clic secco e colpo della pinza. */
   ticketPunch() {
     this.burst({ dur: 0.035, gain: 0.16, type: 'highpass', freq: 3000 });
     this.tone({ type: 'square', freq: 180, freqEnd: 90, dur: 0.06, gain: 0.06 });
     this.burst({ start: 0.12, dur: 0.03, gain: 0.08, type: 'bandpass', freq: 2200, q: 2 });
+  }
+
+  /** «Ding» dell'ascensore all'arrivo al piano. */
+  liftDing() {
+    if (!this.ready) return;
+    const out = this.tempBus(0.8, 0.35, 3);
+    this.note(out, { type: 'sine', freq: 1319, start: 0, dur: 1.3, gain: 0.09, partials: [[1, 1], [2.76, 0.12], [5.4, 0.05]] });
+  }
+
+  /** Porte automatiche dell'ascensore: scorrimento sul binario e piccolo colpo di fine corsa. */
+  liftDoor() {
+    this.burst({ dur: 0.9, gain: 0.05, type: 'bandpass', freq: 520, freqEnd: 760, q: 1.6, attack: 0.12 });
+    this.tone({ type: 'sine', freq: 70, freqEnd: 52, start: 0.95, dur: 0.12, gain: 0.08 });
+  }
+
+  /** Ronzio del motore dell'ascensore e fruscio dell'aria nel vano (livello 0..1). */
+  liftHum(level) {
+    this.setLoopLevel('liftHum', level, () => {
+      const c = this.ctx;
+      const g = c.createGain();
+      const hum = c.createOscillator(); hum.type = 'sawtooth'; hum.frequency.value = 58;
+      const hf = c.createBiquadFilter(); hf.type = 'lowpass'; hf.frequency.value = 240;
+      const hg = c.createGain(); hg.gain.value = 0.5;
+      hum.connect(hf).connect(hg).connect(g);
+      const air = c.createBufferSource(); air.buffer = this.noiseBuf; air.loop = true;
+      const af = c.createBiquadFilter(); af.type = 'bandpass'; af.frequency.value = 420; af.Q.value = 0.7;
+      const ag = c.createGain(); ag.gain.value = 0.35;
+      air.connect(af).connect(ag).connect(g);
+      hum.start(); air.start();
+      return { nodes: [hum, air], gain: g, max: 0.12 };
+    });
+  }
+
+  /** Tre colpi di nocche su una porta di legno. */
+  knock() {
+    for (let i = 0; i < 3; i++) {
+      this.burst({ start: i * 0.2, dur: 0.07, gain: 0.3, type: 'lowpass', freq: 420, q: 1.2 });
+      this.tone({ type: 'sine', freq: 150, freqEnd: 95, start: i * 0.2, dur: 0.08, gain: 0.16 });
+    }
+  }
+
+  /** Chiave che gira nella serratura e scatto del chiavistello. */
+  keyTurn() {
+    this.burst({ dur: 0.04, gain: 0.12, type: 'highpass', freq: 3200 });
+    this.burst({ start: 0.1, dur: 0.05, gain: 0.1, type: 'highpass', freq: 2600 });
+    this.burst({ start: 0.24, dur: 0.08, gain: 0.16, type: 'bandpass', freq: 1500, q: 2.5 });
+    this.tone({ type: 'square', freq: 210, freqEnd: 120, start: 0.24, dur: 0.06, gain: 0.05 });
+  }
+
+  /** Valigia appoggiata sulla cappelliera (o ripresa): tonfo smorzato e scatto della maniglia. */
+  luggage() {
+    this.burst({ dur: 0.12, gain: 0.26, type: 'lowpass', freq: 380, q: 0.9 });
+    this.tone({ type: 'sine', freq: 120, freqEnd: 70, dur: 0.12, gain: 0.14 });
+    this.burst({ start: 0.16, dur: 0.03, gain: 0.08, type: 'highpass', freq: 2800 });
   }
 
   /** Ingresso in galleria: onda di pressione e rombo che si chiude. */

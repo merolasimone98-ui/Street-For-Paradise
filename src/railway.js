@@ -1,4 +1,4 @@
-// Stazione ferroviaria internazionale a ovest della città: fascio di 4 binari con due banchine a isola e pensiline,
+// Stazione ferroviaria internazionale a ovest della città: fascio di 6 binari con tre banchine a isola e pensiline,
 // atrio di testa coperto con tabellone delle partenze, biglietteria ed emettitrici, fabbricato viaggiatori con
 // galleria ad archi e orologio, piazzale con taxi, autonoleggio e street food, e la galleria a nord da cui entrano
 // ed escono i treni. Qui ci sono solo il mondo, i treni e i dati (tratte, prezzi, orari): biglietti, salita a bordo,
@@ -26,8 +26,8 @@ const GAME_MIN_PER_SEC = 0.4; // come in game.js: 1 giorno di gioco = 1 ora real
  */
 export const STATION = {
   x: -578,
-  tracks: [-590.6, -580.3, -575.7, -565.4], // binari 1-4
-  platforms: [{ x: -585.45, tracks: [0, 1] }, { x: -570.55, tracks: [2, 3] }],
+  tracks: [-598.05, -587.75, -583.15, -572.85, -568.25, -557.95], // binari 1-6
+  platforms: [{ x: -592.9, tracks: [0, 1] }, { x: -578, tracks: [2, 3] }, { x: -563.1, tracks: [4, 5] }],
   platW: 7, platH: 0.55, platZ0: -196, platZ1: -386, rampZ: -190,
   bufZ: -192, stopZ: -199,
   hallZ0: -190, hallZ1: -174,
@@ -110,12 +110,12 @@ export function routeInfo(fromId, toId) {
   return { kind: 'air', km, hours: flight + 2.2, flight, code: 'RE', night: false, price: { 2: p2, 1: Math.round(p2 * 2.4) } };
 }
 
-/** Orario: una partenza ogni 20 minuti di gioco, a rotazione sui 4 binari (ogni binario ogni 80 minuti). */
+/** Orario: una partenza ogni 20 minuti di gioco, a rotazione sui 6 binari (ogni binario ogni 120 minuti). */
 export const SLOT_MIN = 20;
 export const ARRIVE_LEAD = 26; // il treno esce dalla galleria 26 minuti prima della partenza…
 export const DWELL_MIN = 10; // …ed è fermo in banchina negli ultimi 10 (imbarco)
 export const RUN_MIN = 16; // minuti di gioco per entrare o uscire dalla stazione
-const TRACK_CYCLE = [0, 2, 1, 3];
+const TRACK_CYCLE = [0, 2, 4, 1, 3, 5];
 
 function hash32(n) {
   n = (n ^ 61) ^ (n >>> 16);
@@ -145,7 +145,7 @@ export function slotInfo(cityId, s, override = null) {
   const route = routeInfo(cityId, dest);
   const T = TRAIN_TYPES[route.code];
   const num = T.base + (hash32(s * 31 + 7) % T.span);
-  return { s, dep: s * SLOT_MIN, track: TRACK_CYCLE[((s % 4) + 4) % 4], dest, kind: route.kind, code: route.code, num, route };
+  return { s, dep: s * SLOT_MIN, track: TRACK_CYCLE[((s % TRACK_CYCLE.length) + TRACK_CYCLE.length) % TRACK_CYCLE.length], dest, kind: route.kind, code: route.code, num, route };
 }
 
 /** "14:40" per un minuto assoluto di gioco. */
@@ -634,7 +634,7 @@ class Station {
     world.mapData.zones.push(
       { x0: S.roadX1 + 6, z0: S.roadZ - 7, x1: S.cx1, z1: S.roadZ + 7, color: '#23262b' },
       { x0: S.cx0, z0: S.hallZ0, x1: S.cx1, z1: S.courtZ1, color: '#b9b4aa' },
-      { x0: S.tracks[0] - 3, z0: -690, x1: S.tracks[3] + 3, z1: S.hallZ0, color: '#5d554c' },
+      { x0: S.tracks[0] - 3, z0: -690, x1: S.tracks[S.tracks.length - 1] + 3, z1: S.hallZ0, color: '#5d554c' },
       { x0: S.bx0, z0: S.bldZ0, x1: S.bx1, z1: S.bldZ1, color: '#d9c9a6' },
     );
     world.mapData.landmarks = world.mapData.landmarks || [];
@@ -789,7 +789,7 @@ class Station {
       root.add(m);
     }
     // Pietrisco anche tra i binari (intervia) e ai lati
-    const inter = new THREE.Mesh(new THREE.PlaneGeometry(S.tracks[3] - S.tracks[0] + 8, len), new THREE.MeshStandardMaterial({ map: repeated(this.ballastTex, 8, len / 4), color: 0x9a948c, roughness: 1 }));
+    const inter = new THREE.Mesh(new THREE.PlaneGeometry(S.tracks[S.tracks.length - 1] - S.tracks[0] + 8, len), new THREE.MeshStandardMaterial({ map: repeated(this.ballastTex, 8, len / 4), color: 0x9a948c, roughness: 1 }));
     inter.rotation.x = -Math.PI / 2;
     inter.position.set(S.x, 0.03, (zN + zS) / 2);
     inter.receiveShadow = true;
@@ -822,7 +822,7 @@ class Station {
       this.world.addStaticBox(x, 0.75, S.bufZ - 0.4, 1.3, 0.75, 0.45);
     }
     // Catenaria: portali ogni 50 m, filo di contatto e corda portante sopra ogni binario
-    const xw = S.tracks[0] - 3.6, xe = S.tracks[3] + 3.6;
+    const xw = S.tracks[0] - 3.6, xe = S.tracks[S.tracks.length - 1] + 3.6;
     for (let z = S.bufZ - 8; z > S.tunnelZ + 4; z -= 50) {
       for (const x of [xw, xe]) {
         b.box(this.mats.metal, 0.32, 7.6, 0.32, x, 3.8, z);
@@ -1249,7 +1249,7 @@ class Station {
     const conc = new THREE.MeshStandardMaterial({ map: repeated(this.platTex, 6, 2), color: 0xb9b5ad, roughness: 0.95 });
     const inner = std(0x08090a, { roughness: 1 });
     const b = new Batch();
-    const z = S.tunnelZ, ox0 = S.tracks[0] - 5.5, ox1 = S.tracks[3] + 5.5, oh = 8;
+    const z = S.tunnelZ, ox0 = S.tracks[0] - 5.5, ox1 = S.tracks[S.tracks.length - 1] + 5.5, oh = 8;
     b.box(conc, 15, 17, 3, ox0 - 7.5, 8.5, z - 1.5, 0, [2, 2]);
     b.box(conc, 15, 17, 3, ox1 + 7.5, 8.5, z - 1.5, 0, [2, 2]);
     b.box(conc, ox1 - ox0, 17 - oh, 3, S.x, oh + (17 - oh) / 2, z - 1.5, 0, [4, 1]);
@@ -1336,7 +1336,7 @@ class Station {
     const suitcase = std(0x2b3a55, { roughness: 0.5 }), suitcase2 = std(0x7a2a2a, { roughness: 0.5 });
     const b = new Batch();
     for (let i = 0; i < 12; i++) {
-      const P = S.platforms[i % 2];
+      const P = S.platforms[i % S.platforms.length];
       const x = P.x + (rng() - 0.5) * 2.6, z = S.platZ0 - 10 - rng() * 70;
       const person = add({}, x, S.platH, z, rng() * Math.PI * 2, i % 5 === 0 ? 'phone' : 'auto');
       if (i % 3 === 0) {
@@ -1460,6 +1460,10 @@ class Station {
   updateEffects(dt, g, focus, now) {
     const S = STATION;
     const indoor = !!g.interior;
+    // Annunci solo dentro la stazione (fabbricato, atrio, banchine): uscendo si interrompono subito
+    const inside = !!focus && !indoor && this.inZone(focus);
+    if (this.wasInside && !inside) this.silence();
+    this.wasInside = inside;
     let rumble = 0, rumbleSpeed = 0;
     let conductorAt = null;
     this.trains.forEach((t, i) => {
@@ -1481,8 +1485,8 @@ class Station {
       if (t.phase === 'arriving' && t.z > S.stopZ - 90 && d < 180) once('brake', () => audio.trainBrake(Math.max(0.2, 1 - d / 180)));
       if (t.phase === 'dwell' && !t.plan.arrivalOnly) {
         conductorAt = t;
-        if (d < 170) once('arrived', () => this.announce(t.plan, 'arrived'));
-        if (t.rel > -2.2 && d < 170) once('call', () => this.announce(t.plan, 'call'));
+        if (inside) once('arrived', () => this.announce(t.plan, 'arrived'));
+        if (t.rel > -2.2 && inside) once('call', () => this.announce(t.plan, 'call'));
         if (t.rel > -1.0 && d < 90) once('whistle', () => { audio.whistle(0.9); audio.trainDoors(); });
       }
       if (t.phase === 'departing' && t.rel < 0.6 && d < 300) once('horn-out', () => audio.trainHorn(Math.max(0.15, 1 - d / 300) * 0.8));
@@ -1509,7 +1513,10 @@ class Station {
     audio.stationChime();
     this.lastAnnouncement = { text, t: performance.now() };
     if (this.onAnnounce) this.onAnnounce(text);
-    setTimeout(() => {
+    if (this.speakTimer) clearTimeout(this.speakTimer);
+    this.speakTimer = setTimeout(() => {
+      this.speakTimer = 0;
+      if (!this.wasInside) return; // nel frattempo sei uscito dalla stazione
       try {
         const s = window.speechSynthesis;
         if (!s || s.speaking) return;
@@ -1520,9 +1527,27 @@ class Station {
         u.volume = 0.8;
         const v = s.getVoices().find((x) => x.lang && x.lang.toLowerCase().startsWith(loc.slice(0, 2).toLowerCase()));
         if (v) u.voice = v;
+        u.onend = u.onerror = () => { if (this.utter === u) this.utter = null; };
+        this.utter = u;
         s.speak(u);
       } catch (e) { /* sintesi vocale non disponibile */ }
     }, 1500);
+  }
+
+  /** Dentro la stazione: fabbricato viaggiatori, atrio di testa, binari e banchine (non il piazzale). */
+  inZone(p) {
+    const S = STATION;
+    return p.x > S.bx0 - 1 && p.x < S.bx1 + 1 && p.z < S.bldZ1 + 1 && p.z > S.platZ1 - 6;
+  }
+
+  /** Annuncio interrotto subito: voce, voce in attesa e sottotitolo. */
+  silence() {
+    if (this.speakTimer) { clearTimeout(this.speakTimer); this.speakTimer = 0; }
+    if (this.utter) {
+      this.utter = null;
+      try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) { /* nessuna voce */ }
+    }
+    if (this.onSilence) this.onSilence();
   }
 
   drawBoard(now, g) {

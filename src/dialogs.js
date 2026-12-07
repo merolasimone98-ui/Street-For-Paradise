@@ -817,7 +817,7 @@ export class Dialogs {
   donate(npc) {
     const s = this.game.state;
     const render = (msg = '') => {
-      const giftable = s.inventory.filter((i) => i.id !== 'telefono' && ['cibo', 'medicinali', 'varie'].includes(itemInfo(i.id).cat));
+      const giftable = s.inventory.filter((i) => i.id !== 'telefono' && !itemInfo(i.id).noGift && ['cibo', 'medicinali', 'varie'].includes(itemInfo(i.id).cat));
       const clothes = s.wardrobe.filter((id) => !Object.values(s.outfit).includes(id));
       const vehicles = this.game.ownedVehicles();
       this.show({

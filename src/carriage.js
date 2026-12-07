@@ -1,5 +1,5 @@
 // Interni del viaggio: carrozza del treno (2ª e 1ª classe di Alta Velocità, EuroCity, Treno Notte ed Express
-// Aeroporto), cabina dell'aereo per i voli, albergo delle città lontane da casa e paesaggio che scorre fuori dai
+// Aeroporto), cabina dell'aereo per i voli e paesaggio che scorre fuori dai
 // finestrini (campi, filari, paesi, colline, montagne, gallerie, treni incrociati, banchine delle stazioni, nuvole).
 // La regia del viaggio (camera, capotreno, tempo che passa) è in journey.js.
 import * as THREE from 'three';
@@ -325,98 +325,6 @@ function buildPlaneCabin(I, rng) {
   // Luci della cabina: spente finché non si vola (il numero di luci non cambia)
   const lights = [-3.5, 3.5].map((z) => I.light(PX, 2.5, z, 0xe8f0ff, 0, { fixture: 'none', distance: 9 }));
   return { group: g, seat, seatY: 0.48, aisleX: PX, lights, lamp: M.lamp, rowZ, rows, front: z0 + 0.6, back: z1 - 0.6 };
-}
-
-/* =====================================================================
-   Albergo (sostituisce la casa nelle città lontane da casa)
-   ===================================================================== */
-export function buildHotel(I) {
-  const w = 14, d = 12, h = 3.6;
-  const rng = I.rng;
-  const marble = canvasTex(makeCanvas, 256, 256, (g, W, H) => {
-    g.fillStyle = '#efe7d8';
-    g.fillRect(0, 0, W, H);
-    for (let i = 0; i < 14; i++) {
-      g.strokeStyle = `rgba(150,130,105,${0.15 + rng() * 0.25})`;
-      g.lineWidth = 1 + rng() * 2;
-      g.beginPath();
-      let x = rng() * W, y = rng() * H;
-      g.moveTo(x, y);
-      for (let k = 0; k < 6; k++) { x += (rng() - 0.3) * 60; y += (rng() - 0.5) * 60; g.lineTo(x, y); }
-      g.stroke();
-    }
-    g.strokeStyle = 'rgba(120,100,80,0.35)';
-    g.lineWidth = 2;
-    g.strokeRect(0, 0, W, H);
-  }, [5, 4]);
-  const wallTex = canvasTex(makeCanvas, 128, 128, (g, W, H) => {
-    g.fillStyle = '#ffffff';
-    g.fillRect(0, 0, W, H);
-    for (let x = 0; x < W; x += 16) { g.fillStyle = 'rgba(160,130,90,0.08)'; g.fillRect(x, 0, 8, H); }
-  }, [6, 1.5]);
-  const wallMat = std(0xe9dfcc, { map: wallTex, roughness: 0.9 });
-  I.room({ w, d, h, floorMat: std(0xffffff, { map: marble, roughness: 0.22, metalness: 0.05 }), wallMat, trim: 0x6b4a2e });
-  I.ambient(0xfff1dc, 0x5a4a3a, 0.45);
-  I.light(-3.5, h - 0.6, -2.2, 0xffe2b8, 16, { fixture: 'pendant', shadow: true });
-  I.light(-3.2, h - 0.6, 3.0, 0xffe2b8, 12, { fixture: 'pendant' });
-  I.light(4.3, h - 0.5, -3.8, 0xffd9a8, 9, { fixture: 'bulb' });
-  const wood = std(0x5a3b26, { roughness: 0.45 });
-  const brass = std(0xc9a646, { metalness: 0.9, roughness: 0.25 });
-  // Reception: bancone in legno con piano di marmo, casellario delle chiavi, campanello
-  const rz = -d / 2 + 2.2;
-  I.box(3.2, 1.1, 0.7, wood, -3.5, 0.55, rz, { solid: true, shadow: true });
-  I.box(3.3, 0.05, 0.8, std(0xf1ece2, { roughness: 0.2 }), -3.5, 1.12, rz);
-  I.box(3.3, 0.06, 0.06, brass, -3.5, 0.95, rz + 0.36);
-  I.mesh(new THREE.SphereGeometry(0.05, 12, 8, 0, TAU, 0, Math.PI / 2), brass, -2.3, 1.15, rz + 0.1);
-  I.box(2.6, 1.4, 0.3, wood, -3.5, 1.9, -d / 2 + 0.2, { solid: true });
-  for (let r = 0; r < 3; r++) for (let c = 0; c < 6; c++) {
-    I.box(0.36, 0.36, 0.04, std(0x3a2618, { roughness: 0.6 }), -4.6 + c * 0.44, 1.5 + r * 0.42, -d / 2 + 0.36);
-    if (rng() < 0.6) I.box(0.03, 0.12, 0.02, brass, -4.6 + c * 0.44, 1.46 + r * 0.42, -d / 2 + 0.39);
-  }
-  I.sign('RECEPTION', '#f0d58a', 2.2, 0.42, -3.5, 2.95, -d / 2 + 0.06, 0, 'rgba(40,26,16,0.96)');
-  I.npc({ shirt: 0x1d2a44, pants: 0x1a1d24 }, -3.5, -d / 2 + 1.35, 0);
-  I.interact(-3.5, rz + 1.1, 'parlare con la reception (camera per la notte)', 'hoteldesk', {}, 1.6);
-  // Salottino: divani, tavolino, tappeto, piante
-  const rug = I.mesh(new THREE.PlaneGeometry(4.2, 3.2), std(0x7a2a2a, { roughness: 1 }), -3.3, 0.015, 2.8);
-  rug.rotation.x = -Math.PI / 2;
-  I.sofa(-5.1, 2.8, Math.PI / 2, 0x6b2a2a, 2.4);
-  I.sofa(-1.5, 2.8, -Math.PI / 2, 0x6b2a2a, 2.4);
-  I.table(-3.3, 2.8, 0.8, 1.3, 0x3a2a1e, 0.42);
-  I.plant(-6.4, -1.0, 1.1);
-  I.plant(-6.4, 5.2, 1.0);
-  I.plant(2.3, 5.3, 1.0);
-  // Ascensori
-  for (const x of [5.0, 6.3]) {
-    I.box(1.05, 2.3, 0.06, std(0xb8bec4, { metalness: 0.85, roughness: 0.25 }), x, 1.15, d / 2 - 0.05);
-    I.box(0.02, 2.3, 0.07, std(0x2a2d33), x, 1.15, d / 2 - 0.06);
-  }
-  I.box(0.12, 0.22, 0.03, brass, 5.65, 1.2, d / 2 - 0.05);
-  I.sign('ASCENSORI', '#ffffff', 1.4, 0.26, 5.65, 2.6, d / 2 - 0.04, Math.PI, 'rgba(40,26,16,0.92)');
-  // Camera 214: pareti divisorie con porta, letto matrimoniale, comodini, armadio, televisore, finestra
-  const part = std(0xe3d6bf, { roughness: 0.9 });
-  I.box(0.12, h, 4.5, part, 1.5, h / 2, -3.75, { wall: true });
-  I.box(1.1, h, 0.12, part, 2.05, h / 2, -1.5, { wall: true });
-  I.box(3.4, h, 0.12, part, 5.3, h / 2, -1.5, { wall: true });
-  I.box(1.0, h - 2.3, 0.12, part, 3.1, 2.3 + (h - 2.3) / 2, -1.5);
-  I.sign('214', '#f0d58a', 0.4, 0.2, 3.1, 2.45, -1.43, 0, 'rgba(40,26,16,0.96)');
-  const bx = 5.2, bz = -4.6;
-  I.box(1.8, 0.4, 2.1, wood, bx, 0.2, bz, { solid: true });
-  I.box(1.74, 0.22, 2.02, std(0xf6f2ea, { roughness: 1 }), bx, 0.51, bz);
-  I.box(1.76, 0.12, 1.25, std(0x8a2b2b, { roughness: 1 }), bx, 0.63, bz + 0.38);
-  I.box(0.6, 0.12, 0.36, std(0xffffff, { roughness: 1 }), bx - 0.45, 0.68, bz - 0.78);
-  I.box(0.6, 0.12, 0.36, std(0xffffff, { roughness: 1 }), bx + 0.45, 0.68, bz - 0.78);
-  I.box(1.9, 1.1, 0.1, wood, bx, 0.75, -5.75);
-  for (const sx of [-1, 1]) I.box(0.45, 0.5, 0.42, wood, bx + sx * 1.25, 0.25, -5.5, { solid: true });
-  I.box(0.9, 2.1, 0.55, wood, 2.1, 1.05, -5.7, { solid: true });
-  I.box(1.1, 0.65, 0.05, std(0x0b0c0e, { roughness: 0.2, metalness: 0.4 }), 6.9, 1.5, -3.3, { rotY: -Math.PI / 2 });
-  I.window(w / 2 - 0.02, 1.7, -4.6, 1.4, 1.5, -Math.PI / 2, 0x9fb8cf);
-  I.interact(4.0, -3.6, 'dormire (camera prenotata)', 'sleep', { lie: I.toWorld(bx, 0.74, bz + 0.98), facing: 0 }, 1.5);
-  // Quadri
-  for (const z of [-3.0, 1.0]) {
-    I.box(0.04, 0.8, 1.1, std(0xc9a646, { metalness: 0.8, roughness: 0.3 }), -6.95, 1.9, z);
-    I.box(0.05, 0.7, 1.0, std([0x3a5a7a, 0x7a5a3a][Math.floor(rng() * 2)], { roughness: 0.8 }), -6.94, 1.9, z);
-  }
-  return { w, d, h };
 }
 
 /* =====================================================================

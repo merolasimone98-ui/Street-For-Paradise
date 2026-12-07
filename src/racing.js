@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { Vehicle, DetailBatch, SPECS } from './vehicle.js';
 import { VEHICLE_MODELS } from './items.js';
-import { CIRCUIT, TEAMS, PLAYER_TEAM, trackData } from './circuit.js';
+import { CIRCUIT, TEAMS, PLAYER_TEAM, trackData, TRACK_TYPES, CLASSIC_LAYOUT } from './circuit.js';
 import { makePerson, HumanAnimator, randomLook, makeHelmet } from './characters.js';
 import { PodiumCeremony } from './sportscenes.js';
 import { AdaptiveSkill } from './sportgames.js';
@@ -178,7 +178,6 @@ class RacePodium extends PodiumCeremony {
 export class RaceService {
   constructor(game) {
     this.game = game;
-    this.T = trackData();
     this.session = null;
     this.profiles = {};
     this._p = {};
@@ -188,6 +187,23 @@ export class RaceService {
 
   get circuit() {
     return this.game.world && this.game.world.circuit;
+  }
+
+  /** Dati del tracciato della città in cui si trova l'Autodromo (ogni città ha il suo). */
+  get T() {
+    const c = this.circuit;
+    return c && c.T ? c.T : trackData();
+  }
+
+  /** Giri del Gran Premio: circa 6,3 km di gara su ogni tracciato (5 giri su quello storico da 1,26 km). */
+  lapsFor(series) {
+    return clamp(Math.round((series.laps * 1260) / this.T.L), 3, 7);
+  }
+
+  /** Chiave del record personale: la serie sul tracciato storico, "serie@città" sugli altri. */
+  recordKey(seriesId) {
+    const id = this.T.id || CLASSIC_LAYOUT;
+    return id === CLASSIC_LAYOUT ? seriesId : `${seriesId}@${id}`;
   }
 
   /** true durante prove, qualifiche e gare (blocca Inferno e altri eventi). */
@@ -205,14 +221,15 @@ export class RaceService {
     return this.session && v === this.session.vehicle && v.spec.ride ? 'casco_gara' : null;
   }
 
-  /** Profilo di velocità (calcolato una volta per campionato). */
+  /** Profilo di velocità (calcolato una volta per campionato e tracciato). */
   profile(series) {
-    if (!this.profiles[series.id]) {
+    const key = `${series.id}@${this.T.id}`;
+    if (!this.profiles[key]) {
       const def = VEHICLE_MODELS[series.model];
       const spec = { ...SPECS[def.kind], ...(def.spec || {}) };
-      this.profiles[series.id] = speedProfile(this.T, spec, !!spec.ride);
+      this.profiles[key] = speedProfile(this.T, spec, !!spec.ride);
     }
-    return this.profiles[series.id];
+    return this.profiles[key];
   }
 
   /** Tempo sul giro stimato con un passo (frazione del profilo). */
@@ -241,9 +258,22 @@ export class RaceService {
     }
     if (g.police && g.police.stars > 0) { g.toast('Con la polizia alle calcagna non ti fanno iscrivere alle gare.', 3000); return; }
     const rc = st.racing;
+    // Scheda del tracciato della città: sagoma (coordinate del mondo), tipo, lunghezza e giri del Gran Premio
+    const c = this.circuit, T = this.T, ty = TRACK_TYPES[c.type] || TRACK_TYPES.tecnico;
+    const pts = [];
+    for (let i = 0; i < T.N; i += 3) pts.push(`${T.X[i].toFixed(1)},${T.Z[i].toFixed(1)}`);
+    const poly = pts.join(' ');
+    const trackCard = `<div class="race-track">
+        <svg class="race-track-map" viewBox="${CIRCUIT.x0} ${CIRCUIT.z0} ${CIRCUIT.x1 - CIRCUIT.x0} ${CIRCUIT.z1 - CIRCUIT.z0}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+          <polygon points="${poly}" fill="none" stroke="rgba(0,0,0,0.6)" stroke-width="17" stroke-linejoin="round"/>
+          <polygon points="${poly}" fill="none" stroke="#e8e8e8" stroke-width="10" stroke-linejoin="round"/>
+          <rect x="${CIRCUIT.startX - 2.5}" y="-534" width="5" height="18" fill="#f0b43c"/>
+        </svg>
+        <div class="race-track-info"><b><span data-notr>${ty.icon}</span> <span>${c.trackName}</span></b><span>${ty.label} · ${Math.round(T.L)} m · ${this.lapsFor(SERIES.f1)} giri</span><span class="muted">${ty.desc}</span></div>
+      </div>`;
     const rows = Object.values(SERIES).map((s) => {
       const done = rc.played[`${s.id}:${g.day}`];
-      const best = rc.best[s.id];
+      const best = rc.best[this.recordKey(s.id)];
       const gp = done
         ? '<span class="muted">Gran Premio di oggi già disputato</span>'
         : `<button class="btn-solid small" data-act="gp" data-s="${s.id}">Gran Premio · ${formatMoney(s.fee)}</button>`;
@@ -256,9 +286,9 @@ export class RaceService {
     const t = rc.trophies;
     g.dialogs.show({
       title: `🏁 ${tr(this.circuit.name)} · ${tr('Ufficio Gare')}`,
-      subtitle: `Ogni giorno un Gran Premio di F1 e uno di MotoGP (${SERIES.f1.laps} giri, 9 avversari). Premi in denaro, Aura e trofeo ai primi 3.`,
+      subtitle: `Ogni giorno un Gran Premio di F1 e uno di MotoGP (${this.lapsFor(SERIES.f1)} giri, 9 avversari). Premi in denaro, Aura e trofeo ai primi 3.`,
       wide: true,
-      body: `<div class="shop-list">${rows}</div>
+      body: `${trackCard}<div class="shop-list">${rows}</div>
         <p class="muted race-cabinet">Bacheca: 🏆 ${t.gold} · 🥈 ${t.silver} · 🥉 ${t.bronze} · Gare: ${rc.races} · Vittorie: ${rc.wins}</p>`,
       handlers: {
         gp: (d) => this.chooseDifficulty(d.s),
@@ -298,7 +328,7 @@ export class RaceService {
     }).join('');
     g.dialogs.show({
       title: `${s.icon} ${s.name} · Gran Premio`,
-      subtitle: `Iscrizione ${formatMoney(s.fee)} · ${s.laps} giri · scegli il livello degli avversari.`,
+      subtitle: `Iscrizione ${formatMoney(s.fee)} · ${this.lapsFor(s)} giri · scegli il livello degli avversari.`,
       wide: true,
       body: `<div class="diff-grid">${cards}</div>`,
       handlers: { go: (d) => this.chooseGrid(id, d.d) },
@@ -340,7 +370,7 @@ export class RaceService {
     const skill = DIFFICULTIES[diff].skill;
     const T = this.T;
     const S = this.session = {
-      series, mode, diff, skill, quali, laps: series.laps,
+      series, mode, diff, skill, quali, laps: this.lapsFor(series),
       phase: 'setup', clock: 0, t: 0, ai: [], entries: [], vehicle: null, player: null,
       profile: this.profile(series), adaptive: new AdaptiveSkill(skill),
       lightsT: 0, lightsN: 0, holdT: 0, coolT: 0, hudT: 0, boardT: 0, pylonT: 0, msgT: 0,
@@ -787,6 +817,8 @@ export class RaceService {
       c.finishT = S.clock;
       if (!S.winner) {
         S.winner = c;
+        // Il commissario sul traguardo sventola la bandiera a scacchi per il vincitore e per chi arriva dopo
+        if (this.circuit) this.circuit.showFlag(S.series.id);
         if (S.phase === 'race') this.msg(`${c.code} vince il Gran Premio!`, 2400);
       }
     }
@@ -856,6 +888,8 @@ export class RaceService {
     // Rallentamento senza "urto": velocità del corpo e del mezzo scalate insieme prima del passo della fisica
     const scale = (k) => { v.speed *= k; v.body.velocity.x *= k; v.body.velocity.z *= k; };
     if (drag > 0 && Math.abs(v.speed) > 2) scale(Math.max(0, 1 - drag * dt));
+    // Dopo la bandiera a scacchi (giro di rientro) il mezzo rallenta da solo mentre la telecamera inquadra il traguardo
+    if (S.phase === 'cool' && P.finishT != null && Math.abs(v.speed) > 6) scale(Math.max(0, 1 - 0.9 * dt));
     const inLane = pos.x > 284 && pos.x < 598 && pos.z > -519.2 && pos.z < -503.5;
     if (inLane && v.speed > PIT_LIMIT) {
       scale(PIT_LIMIT / v.speed);
@@ -927,8 +961,9 @@ export class RaceService {
         }
         P.sectors.forEach((t, k) => { if (t != null && (P.bestSectors[k] == null || t < P.bestSectors[k])) P.bestSectors[k] = t; });
         const rc = this.game.state.racing;
-        if (rc.best[S.series.id] == null || lt < rc.best[S.series.id]) {
-          rc.best[S.series.id] = Math.round(lt * 1000) / 1000;
+        const rk = this.recordKey(S.series.id);
+        if (rc.best[rk] == null || lt < rc.best[rk]) {
+          rc.best[rk] = Math.round(lt * 1000) / 1000;
           if (S.phase !== 'quali') this.msg(`Nuovo record personale: ${lapText(lt)}`, 2600, 'good');
         } else if (pb && S.phase === 'practice') this.msg(`Giro migliore: ${lapText(lt)}`, 2200, 'good');
         if (S.mode === 'race' && S.phase === 'race' && (S.fastest == null || lt < S.fastest.t)) {
@@ -1029,9 +1064,36 @@ export class RaceService {
     } else {
       P.finishT = S.clock;
       this.circuit.crowd.excite = 1;
+      this.circuit.showFlag(S.series.id);
+      this.finishCamera(S);
       audio.cheer();
       this.msg('BANDIERA A SCACCHI', 3200, 'go');
     }
+  }
+
+  /**
+   * Inquadratura del traguardo (3,2 s) come in TV: telecamera ferma tra la pista e le tribune, più alta della rete
+   * del rettilineo (4,3 m), stretta sul commissario che sventola la bandiera a scacchi (teleobiettivo che si apre
+   * piano: `fn.fov`, letto da game.js) mentre il mezzo del giocatore rallenta da solo nel giro di rientro.
+   */
+  finishCamera(S) {
+    const g = this.game, f = this.circuit && this.circuit.flagSpot;
+    if (!f) return;
+    const eye = new THREE.Vector3(f.x - 19, 6.4, -537.5);
+    const look = new THREE.Vector3(f.x, f.y + 0.2, f.z);
+    let t = 0;
+    const fn = (dt, cam) => {
+      t += dt;
+      if (this.session !== S || S.ending || t > 3.2) {
+        if (g.cameraOverride === fn) g.cameraOverride = null;
+        return;
+      }
+      fn.fov = 22 + 12 * THREE.MathUtils.smoothstep(t, 0.6, 3.2);
+      cam.position.copy(eye);
+      cam.lookAt(look);
+    };
+    fn.fov = 22;
+    g.cameraOverride = fn;
   }
 
   /* =====================================================================
@@ -1169,7 +1231,7 @@ export class RaceService {
     st.cash += money;
     st.changeAura(aura, `${place}° posto nel Gran Premio di ${s.name}`, true);
     st.changeHappiness(RACE_HAPPY[place - 1], `Podio nel Gran Premio di ${s.name}`);
-    st.addItem(TROPHIES[place - 1], 1);
+    st.addKeepsake(TROPHIES[place - 1], g.city.id); // «Vinto a …» nell'inventario
     rc.trophies[['gold', 'silver', 'bronze'][place - 1]]++;
     if (place === 1) rc.wins++;
     audio.cash();
@@ -1205,6 +1267,7 @@ export class RaceService {
     audio.raceSurface(0, 0);
     if (this.circuit) {
       this.circuit.setStartLights(0);
+      this.circuit.hideFlag();
       this.circuit.racing = false;
       if (rows && S.mode === 'race') this.circuit.setTiming({ title: 'ARRIVO', rows: rows.map((r) => ({ code: r.e.code, color: css(r.e.color), me: !r.e.ai })) });
       else this.circuit.setTiming(null);

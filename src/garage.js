@@ -138,6 +138,8 @@ export class HomeGarage {
     // Il giocatore scende dentro il garage, accanto al suo veicolo
     g.driving = null;
     v.occupied = false;
+    v.setCabinReveal(0);
+    g.cabinReveal = 0;
     audio.engineStop(v.uid);
     g.player.setPose('auto');
     g.player.setPhysicsEnabled(true);

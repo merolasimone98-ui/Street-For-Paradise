@@ -21,6 +21,13 @@ export const KIND_LABEL = { bike: 'bici', scooter: 'motorino', moto: 'moto', car
 
 /** Marce per tipo di veicolo (0 = senza cambio: bici e motorini a variatore). */
 export const GEARS = { bike: 0, scooter: 0, moto: 6, car_small: 5, car: 5, suv: 5, sport: 6 };
+/** Serbatoio in litri per tipo di veicolo (le bici non hanno motore). */
+export const TANK_LITERS = { scooter: 7, moto: 17, car_small: 35, car: 50, suv: 70, sport: 65 };
+/**
+ * Consumo in % del serbatoio per km con l'acceleratore premuto (al rilascio ne consuma meno della metà):
+ * un pieno dura 15-25 km di guida (≈ 20-30 minuti al volante), poi serve un distributore.
+ */
+export const FUEL_USE = { scooter: 7, moto: 6, car_small: 5, car: 5, suv: 6.5, sport: 7.5 };
 /** Velocità massima di ogni marcia come frazione della velocità massima del mezzo. */
 const gearTop = (gear, n) => (n ? Math.pow(gear / n, 0.85) : 1);
 
@@ -1034,6 +1041,10 @@ export class Vehicle {
     }));
     this.health = THREE.MathUtils.clamp(o.health ?? 100, 0, 100);
     this.broken = this.health <= 0;
+    // Benzina (0-100% del serbatoio): bici e mezzi da gara non ne hanno; i veicoli nuovi arrivano con il pieno
+    this.tank = this.race ? 0 : TANK_LITERS[this.kind] || 0;
+    this.fuel = this.tank ? THREE.MathUtils.clamp(Number.isFinite(o.fuel) ? o.fuel : 100, 0, 100) : null;
+    this.fuelPending = null; // pieno pagato al benzinaio e in corso (per il salvataggio)
     this.wheelie = 0;
     this.looted = false;
     if (this.health < 100) this.applyDeformation(100 - this.health, true);
@@ -1085,6 +1096,24 @@ export class Vehicle {
     return this.def.gears ?? (GEARS[this.kind] || 0);
   }
 
+  /** Il mezzo ha un serbatoio (non bici né mezzi da gara). */
+  get usesFuel() {
+    return this.fuel !== null;
+  }
+
+  /** Litri che mancano per il pieno. */
+  get litersToFull() {
+    return this.usesFuel ? ((100 - this.fuel) / 100) * this.tank : 0;
+  }
+
+  /** Aggiunge litri di benzina (fino al pieno); ritorna i litri davvero versati. */
+  addFuel(liters) {
+    if (!this.usesFuel || liters <= 0) return 0;
+    const put = Math.min(liters, this.litersToFull);
+    this.fuel = Math.min(100, this.fuel + (put / this.tank) * 100);
+    return put;
+  }
+
   /** Moto e motorini (impennata con equilibrio, stoppie, cadute). */
   get motorTwoWheel() {
     return this.kind === 'moto' || this.kind === 'scooter';
@@ -1113,6 +1142,31 @@ export class Vehicle {
     g.clearRect(0, 0, canvas.width, canvas.height);
     g.drawImage(src, 0, 0);
     c.radioTex.needsUpdate = true;
+  }
+
+  /** Opacità dei vetri: quella del tuning (oscurati o no), schiarita da setCabinReveal (guidatore ben visibile). */
+  glassOpacity() {
+    const base = this.tune && this.tune.tint ? 0.96 : 0.86;
+    return base + (0.26 - base) * (this.cabinReveal || 0);
+  }
+
+  /**
+   * Vetri più trasparenti (0 = normali, 1 = quasi trasparenti): con il telefono in mano alla guida si vedono bene
+   * il guidatore, il braccio e lo smartphone. Cambia solo l'opacità dei materiali del mezzo (niente ricompilazioni).
+   */
+  setCabinReveal(k) {
+    k = Math.min(1, Math.max(0, k || 0));
+    if (Math.abs(k - (this.cabinReveal || 0)) < 0.005 && (k > 0 || !this.cabinReveal)) return;
+    this.cabinReveal = k < 0.005 ? 0 : k;
+    if (!this.glassMats) {
+      this.glassMats = [];
+      this.mesh.traverse((o) => {
+        if (!o.isMesh) return;
+        for (const m of [].concat(o.material)) if (m && m.userData && m.userData.glass && !m.userData.sharedAsset && !this.glassMats.includes(m)) this.glassMats.push(m);
+      });
+    }
+    const op = this.glassOpacity();
+    for (const m of this.glassMats) m.opacity = op;
   }
 
   /** Volante e tachimetro dell'abitacolo (prima persona). */
@@ -1205,7 +1259,7 @@ export class Vehicle {
         }
         if (m.userData.glass) {
           m.color.setHex(t.tint ? 0x05070a : 0x141d28);
-          m.opacity = t.tint ? 0.96 : 0.86;
+          m.opacity = this.glassOpacity();
         }
       }
     });
@@ -1472,8 +1526,8 @@ export class Vehicle {
     // Danni progressivi in base alla forza dell'urto
     if (this.impact > 0) this.applyDamage((this.impact - 4) * (s.ride ? 3.2 : 2.4) * (s.damageMul ?? 1));
     let speed = measured;
-    // Motore danneggiato: meno potenza e velocità; in panne non accelera più
-    const power = this.broken ? 0 : this.health < 50 ? 0.45 + this.health / 100 : 1;
+    // Motore danneggiato: meno potenza e velocità; in panne o a secco non accelera più
+    const power = this.broken || this.fuel === 0 ? 0 : this.health < 50 ? 0.45 + this.health / 100 : 1;
     const vmax = s.maxSpeed * (this.health < 50 ? 0.55 + this.health / 110 : 1);
 
     if (ctl) {
@@ -1547,6 +1601,11 @@ export class Vehicle {
       speed -= Math.sign(speed) * Math.min(Math.abs(speed), 7 * dt);
     }
     speed = THREE.MathUtils.clamp(speed, -s.reverseMax, Math.max(vmax, Math.min(speed, s.maxSpeed)));
+    // Benzina: solo i tuoi mezzi consumano (strada percorsa, più con l'acceleratore premuto, un filo al minimo)
+    if (ctl && this.fuel > 0 && (this.owner === 'player' || this.owner === 'stolen')) {
+      const perMeter = (FUEL_USE[this.kind] || 5) / 1000;
+      this.fuel = Math.max(0, this.fuel - (Math.abs(speed) * dt * perMeter * (ctl.throttle ? 1.15 : 0.45) + dt * 0.003));
+    }
     // Moto e motorini sterzano di più alle alte velocità (piega): curva più reattiva e fluida
     // (i mezzi da gara hanno il proprio valore: più aderenza, curvano forte anche ad alta velocità)
     const speedDamp = 1 + Math.abs(speed) / (s.damp || (this.motorTwoWheel ? 50 : 30));
@@ -1775,7 +1834,9 @@ export class VehicleManager {
     for (const [x, z, heading] of spots) {
       const model = models[Math.floor(rng() * models.length)];
       const colors = VEHICLE_MODELS[model].colors;
-      const v = this.add({ model, color: colors[Math.floor(rng() * colors.length)], x, z, heading, owner: 'npc' });
+      // Benzina a caso tra 30% e 90% (dalla posizione, senza estrazioni in più dal generatore della città)
+      const fuel = 30 + (((Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1 + 1) % 1) * 60;
+      const v = this.add({ model, color: colors[Math.floor(rng() * colors.length)], x, z, heading, owner: 'npc', fuel });
       // Posto di partenza (uguale per tutti i giocatori della stessa città): in multiplayer chi vede un amico
       // portarlo via toglie la propria copia parcheggiata lì
       v.parkedOrigin = { x, z };
@@ -1851,6 +1912,8 @@ export class VehicleManager {
           x: +v.body.position.x.toFixed(2), z: +v.body.position.z.toFixed(2), heading: +v.heading.toFixed(3),
           inGarage: v.inGarage, bay: v.bay, tune: { ...v.tune },
         };
+        // Benzina (un pieno pagato e in corso conta già come fatto)
+        if (v.usesFuel) o.fuel = Math.round(Math.max(v.fuel, v.fuelPending ?? 0) * 10) / 10;
         const city = v.city || this.city;
         if (city) o.city = city;
         if (v.rental) o.rental = { ...v.rental };

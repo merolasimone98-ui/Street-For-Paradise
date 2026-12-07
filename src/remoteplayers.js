@@ -13,6 +13,7 @@ import { audio } from './audio.js';
 import { tr, getLanguage } from './i18n.js';
 import { onSettingsChange } from './settings.js';
 import { disposeObject3D } from './ui.js';
+import { HeldInstrument, isMusicKind } from './instruments.js';
 import { multiplayer, MP_SEND_HZ, MP_PARKED_MAX } from './multiplayer.js';
 
 const INTERP_DELAY = 150; // ms nel passato: quasi sempre ci sono due pacchetti tra cui interpolare
@@ -28,9 +29,9 @@ const PROFILE_EVERY = 1; // s
 export const MP_COLORS = ['#f0b43c', '#4fd1c5', '#b794f4', '#68d391', '#fc8181', '#63b3ed', '#f6e05e', '#ed64a6'];
 
 // Stati dell'animatore ammessi dalla rete (più 'play_<strumento>' delle lezioni di musica)
-const ANIM_STATES = new Set(['auto', 'sit', 'lie', 'ride', 'under', 'tinker', 'hood', 'give', 'pray', 'jump', 'phone', 'aim', 'drink',
+const ANIM_STATES = new Set(['auto', 'sit', 'lie', 'ride', 'drive', 'stow', 'under', 'tinker', 'hood', 'give', 'pray', 'jump', 'phone', 'aim', 'drink',
   'smoke', 'cheer', 'clap', 'shoot', 'dance', 'shield', 'startle', 'agony']);
-const HELD_KINDS = new Set(['phone', 'screwdriver', 'knife', 'bat', 'pistol', 'chainsaw', 'keys', 'wrench', 'cash', 'flashlight']);
+const HELD_KINDS = new Set(['phone', 'screwdriver', 'knife', 'bat', 'pistol', 'chainsaw', 'keys', 'wrench', 'cash', 'flashlight', 'hotelkey', 'ticket']);
 const POSE_FROM = { a: 'auto', s: 'sit', l: 'lie', t: 'stand' };
 const POSE_TO = { auto: 'a', sit: 's', lie: 'l', stand: 't' };
 
@@ -107,13 +108,15 @@ function cleanState(s) {
   return {
     w, a, hid: false, x, y, z,
     f: num(s.f, 1000) ?? 0,
-    an: ANIM_STATES.has(an) || /^play_[a-z]{2,16}$/.test(an) ? an : 'auto',
+    an: ANIM_STATES.has(an) || (/^play_[a-z]{2,16}$/.test(an) && isMusicKind(an.slice(5))) ? an : 'auto',
     sp: clamp(num(s.sp, 100) ?? 0, 0, 12),
     g: s.g !== 0,
     dk: clamp(num(s.dk, 100) ?? 0, 0, 30),
     po: POSE_FROM[s.po] || 'auto',
     hk: HELD_KINDS.has(s.hk) ? s.hk : null,
     hl: typeof s.hl === 'string' && (Object.prototype.hasOwnProperty.call(HELMETS, s.hl) || s.hl === 'casco_gara') ? s.hl : null,
+    ph: s.ph === 1, // telefono in mano alla guida
+    lg: s.lg === 1, // bagaglio a mano nella sinistra
     v: cleanVehicle(s.v),
   };
 }
@@ -230,6 +233,8 @@ class RemoteAvatar {
     this.anim = null;
     this.held = null;
     this.helmet = null;
+    this.instr = null; // strumento del laboratorio musicale in mano (HeldInstrument)
+    this.instrKind = null;
     this.height = 1.76;
     this.carKey = null; // mezzo guidato in questo momento
     this.visible = false;
@@ -281,6 +286,18 @@ class RemoteAvatar {
     this.held = this.helmet = undefined; // forza il ridisegno sul nuovo modello
     this.setHeld(held || null);
     this.setHelmet(helmet || null);
+    const ik = this.instrKind;
+    this.instr = null; // il vecchio era sul modello appena liberato
+    this.instrKind = null;
+    this.setInstrument(ik);
+  }
+
+  /** Strumento del laboratorio musicale (stato 'play_<strumento>') sul modello attuale; null = nessuno. */
+  setInstrument(kind) {
+    if (this.instrKind === kind) return;
+    if (this.instr) { this.instr.dispose(); this.instr = null; }
+    this.instrKind = kind;
+    if (kind) this.instr = new HeldInstrument(this.mesh, kind);
   }
 
   refreshProfile(rec) {
@@ -299,6 +316,16 @@ class RemoteAvatar {
     for (const c of hold.children.slice()) { hold.remove(c); disposeObject3D(c); }
     this.held = kind;
     if (kind) hold.add(makeHeldItem(kind));
+  }
+
+  /** Bagaglio a mano dell'amico (mano sinistra), visibile solo a piedi. */
+  setLuggage(on) {
+    on = !!on;
+    if (!!this.luggage === on) return;
+    this.luggage = on;
+    const hold = this.mesh.userData.holdL;
+    for (const c of hold.children.slice()) { hold.remove(c); disposeObject3D(c); }
+    if (on) hold.add(makeHeldItem('suitcase'));
   }
 
   setHelmet(id) {
@@ -443,14 +470,19 @@ class RemoteAvatar {
       m.rotation.set(-Math.PI / 2, 0, 0, 'YXZ');
       m.rotation.y = s.f;
     } else m.rotation.set(0, s.f, 0);
-    this.setHeld(s.hk);
-    this.anim.update(dt, { speed: s.sp, grounded: s.g, state: s.an, drinkT: s.dk, lean: 0, pedal: null });
+    const ik = s.an.startsWith('play_') ? s.an.slice(5) : null;
+    this.setInstrument(isMusicKind(ik) ? ik : null);
+    this.setHeld(this.instrKind ? null : s.hk);
+    this.setLuggage(!this.instrKind && s.lg && (s.po === 'auto' || s.po === 'stand'));
+    this.anim.update(dt, { speed: s.sp, grounded: s.g, state: s.an, drinkT: s.dk, lean: 0, pedal: null, luggage: s.lg && s.po === 'auto' });
+    if (this.instr) this.instr.update(this.anim);
     this.pos.set(s.x, s.y, s.z);
     // Sdraiato o seduto non serve il corpo (letto, panchina, banco); in piedi sì
     this.setBody(s.po === 'auto' || s.po === 'stand', s.x, s.y + PLAYER_RADIUS, s.z, dt);
   }
 
   updateDriving(s, dt) {
+    this.setInstrument(null);
     const rp = this.rp;
     const car = rp.carFor(this.id, s.v, s);
     if (this.carKey && this.carKey !== car.key) this.leaveCar();
@@ -466,7 +498,8 @@ class RemoteAvatar {
     v.setLights(Math.floor(s.v.li / 2), s.v.li % 2 === 1);
     v.mesh.visible = true;
     this.setBody(false);
-    this.setHeld(null);
+    this.setHeld(s.ph ? 'phone' : null);
+    this.setLuggage(false);
     const m = this.mesh;
     if (v.driverDummy) {
       // Monoposto: il pilota con il casco fa parte del modello del mezzo
@@ -479,7 +512,7 @@ class RemoteAvatar {
       v.mesh.updateMatrixWorld(true);
       m.position.copy(v.mesh.localToWorld(this._seat.set(0, v.spec.seatY - m.userData.hipHeight, v.spec.seatZ)));
       m.quaternion.copy(v.mesh.quaternion);
-      this.anim.update(dt, { speed: 0, grounded: true, state: 'ride', lean: s.v.ln, pedal: v.crank ? v.pedalPhase : null });
+      this.anim.update(dt, { speed: 0, grounded: true, state: 'ride', lean: s.v.ln, pedal: v.crank ? v.pedalPhase : null, phone: s.ph });
     } else {
       // Auto: seduto al posto di guida, figlio della mesh dell'auto (come i conducenti del traffico)
       if (m.parent !== v.mesh) {
@@ -491,7 +524,8 @@ class RemoteAvatar {
         m.rotation.set(0, 0, 0);
       }
       m.visible = true;
-      this.anim.update(dt, { speed: 0, grounded: true, state: 'sit', look: clamp(-s.v.st * 0.5, -0.4, 0.4) });
+      v.setCabinReveal(s.ph ? 1 : 0); // con il telefono in mano i vetri si schiariscono (come per il giocatore)
+      this.anim.update(dt, { speed: 0, grounded: true, state: 'drive', look: clamp(-s.v.st * 0.5, -0.4, 0.4), steer: s.v.st, phone: s.ph });
     }
     this.pos.set(s.x, s.y, s.z);
   }
@@ -534,6 +568,7 @@ class RemoteAvatar {
 
   dispose() {
     if (this.carKey) this.leaveCar();
+    this.setInstrument(null);
     this.setBody(false);
     audio.remoteHornStop(this.id);
     const scene = this.rp.scene;
@@ -734,7 +769,7 @@ export class RemotePlayers {
     if (a === 'x' || (!v && pl.pose === 'hidden')) { st.hid = 1; return st; }
     if (v) {
       const p = v.body.interpolatedPosition;
-      Object.assign(st, { x: r2(p.x), y: r2(p.y), z: r2(p.z), f: r3(v.heading), hl: pl.helmetId || null });
+      Object.assign(st, { x: r2(p.x), y: r2(p.y), z: r2(p.z), f: r3(v.heading), hl: pl.helmetId || null, ph: pl.phone ? 1 : 0 });
       st.v = {
         u: v.uid, m: v.model, c: v.color, sp: r2(v.speed), st: r2(v.steer || 0), ln: r3(v.lean || 0),
         wh: r3(v.wheelie || 0), so: r3(v.stoppie || 0), li: Math.max(0, v.lightLevel), hp: Math.round(v.health),
@@ -750,7 +785,7 @@ export class RemotePlayers {
     Object.assign(st, {
       x: r2(f.x), y: r2(f.y), z: r2(f.z), f: r3(pl.facing), po: POSE_TO[pl.pose] || 'a',
       an: ai.state || 'auto', sp: r2(ai.speed || 0), g: ai.grounded === false ? 0 : 1, dk: r2(ai.drinkT || 0),
-      hk: pl.heldKind || null, hl: pl.helmetId || null,
+      hk: pl.heldKind || null, hl: pl.helmetId || null, lg: pl.luggage ? 1 : 0,
     });
     return st;
   }

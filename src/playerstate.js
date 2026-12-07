@@ -84,7 +84,20 @@ export class PlayerState {
     // Viaggi in treno: città in cui ti trovi (null = città natale), biglietto in tasca, notti in albergo
     this.location = { city: null, arrivedDay: 0, ...(s.location || {}) };
     this.ticket = s.ticket && s.ticket.to ? { ...s.ticket } : null;
-    this.hotel = { city: null, nightDay: -1, ...(s.hotel || {}) };
+    // Biglietto «fisico» nell'inventario (salvataggi precedenti: si aggiunge se c'è un biglietto)
+    if (this.ticket && !this.count('biglietto_treno')) this.addItem('biglietto_treno', 1);
+    if (!this.ticket && this.count('biglietto_treno')) this.inventory = this.inventory.filter((i) => i.id !== 'biglietto_treno');
+    // Albergo: città, camera, prima notte, notti prenotate, ultima notte dormita (chiave nell'inventario)
+    this.hotel = { city: null, room: null, from: -1, nights: 0, slept: -1, ...(s.hotel || {}) };
+    if ('nightDay' in this.hotel) {
+      // Salvataggi precedenti: una sola notte nella vecchia camera 214 → camera 201 con la sua chiave
+      const nd = this.hotel.nightDay;
+      delete this.hotel.nightDay;
+      if (nd >= 0 && this.hotel.city) {
+        Object.assign(this.hotel, { room: '201', from: nd, nights: 1, slept: -1 });
+        if (!this.count('chiave_hotel')) this.addItem('chiave_hotel', 1);
+      }
+    }
     this.stats.trips = this.stats.trips || 0;
     this.stats.fares = this.stats.fares || 0;
     // Autodromo: gare già disputate oggi (chiave "serie:giorno"), trofei, giri veloci e gare corse
@@ -158,6 +171,19 @@ export class PlayerState {
     const it = this.inventory.find((i) => i.id === id);
     if (it) it.qty += qty;
     else this.inventory.push({ id, qty });
+  }
+
+  /**
+   * Medaglie e trofei: come addItem, ma ricorda in quale città sono stati vinti (`from` = { idCittà: quantità },
+   * nell'ordine delle vittorie) per la descrizione dell'inventario.
+   */
+  addKeepsake(id, cityId) {
+    this.addItem(id, 1);
+    const it = this.inventory.find((i) => i.id === id);
+    if (!it) return;
+    const from = it.from && typeof it.from === 'object' && !Array.isArray(it.from) ? it.from : {};
+    from[cityId] = (from[cityId] | 0) + 1;
+    it.from = from;
   }
 
   removeItem(id, qty = 1) {

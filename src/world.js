@@ -10,8 +10,9 @@ import { buildCemetery } from './cemetery.js';
 import { buildRiviera } from './riviera.js';
 import { buildMaradonaQuarter } from './naples.js';
 import { buildFoodTruck } from './streetfood.js';
-import { buildStation, stationMask, stationBerm, STATION } from './railway.js';
+import { buildStation, stationMask, stationBerm, STATION, Batch } from './railway.js';
 import { buildCircuit, circuitMask, CIRCUIT } from './circuit.js';
+import { buildFuelStations, fuelMask } from './fuel.js';
 
 export const BLOCK = 44;
 export const ROAD = 14;
@@ -42,6 +43,16 @@ export const PLAZA = { x: -(GRID * CELL) / 2 + 4 * CELL, z: -((GRID * CELL) / 2 
  * Stadio da calcio (nome reale della città) a ovest, Centro Polisportivo a est. Terreno spianato come la piazza.
  */
 export const SPORTS_PARK = { x: -(GRID * CELL) / 2 + 4 * CELL, z: (GRID * CELL) / 2 + RINGS * CELL + 120, hx: 112, hz: 82 };
+
+/**
+ * Incroci con il semaforo: solo metà degli incroci interni del centro, a scacchiera (uno sì e uno no lungo ogni strada).
+ * Negli altri incroci interni la strada nord-sud ha lo STOP e quella est-ovest la precedenza. Indici di griglia i, j.
+ */
+/** Ciclo dei semafori (secondi): verde e giallo per ogni asse, poi tocca all'altro. */
+const LIGHT_GREEN = 14, LIGHT_YELLOW = 3, LIGHT_CYCLE = 2 * (LIGHT_GREEN + LIGHT_YELLOW);
+export function isSignalized(i, j) {
+  return i >= 1 && i <= GRID - 1 && j >= 1 && j <= GRID - 1 && (i + j) % 2 === 0;
+}
 
 /** Cimitero: a est della città, in campagna, collegato alla strada est-ovest z = CEMETERY.roadZ. */
 export const CEMETERY = { x: 562, z: -150, hx: 62, hz: 46, roadZ: -145 };
@@ -131,7 +142,7 @@ export function terrainHeight(x, z) {
   const r = Math.max(Math.abs(x), Math.abs(z));
   if (r > PLAY_EDGE - 20) h += THREE.MathUtils.smoothstep(r, PLAY_EDGE - 20, PLAY_EDGE + 500) * (90 + 220 * terrainNoise(x * 0.6 + 300, z * 0.6 - 200));
   // Piazza del Monumento e strada d'accesso in piano
-  if (r < PLAY_EDGE) h *= 1 - Math.max(plazaMask(x, z), sportsMask(x, z), cemeteryMask(x, z), circuitMask(x, z));
+  if (r < PLAY_EDGE) h *= 1 - Math.max(plazaMask(x, z), sportsMask(x, z), cemeteryMask(x, z), circuitMask(x, z), fuelMask(x, z));
   // Riviera: spiaggia in piano e fondale marino, anche oltre il confine (si vede il mare aperto)
   const rm = rivieraMask(x, z);
   if (rm > 0) h = THREE.MathUtils.lerp(h, rivieraHeight(z), rm);
@@ -214,7 +225,7 @@ export const MAP_ICONS = {
   riviera: { color: '#ffe08a', letter: '☀' }, food: { color: '#ffb35c', letter: '♨' },
   fountain: { color: '#7fd0ff', letter: '≈' }, madonna: { color: '#9fc4ff', letter: 'M' }, crucifix: { color: '#ffe2b0', letter: '✝' },
   station: { color: '#ff8f6b', letter: '🚆' }, hotel: { color: '#ffd98a', letter: '🛏' },
-  circuit: { color: '#e53935', letter: '🏁' },
+  circuit: { color: '#e53935', letter: '🏁' }, fuel: { color: '#ffcf3f', letter: '⛽' },
 };
 
 function signTexture(text, color, bg) {
@@ -257,6 +268,268 @@ function makeCanvas(w, h) {
   c.height = h;
   return c;
 }
+
+/** Insegna su canvas con proporzioni libere (testo già tradotto). */
+function makeSignCanvas(label, color, bg, w, h) {
+  const c = makeCanvas(w, h);
+  const g = c.getContext('2d');
+  g.fillStyle = bg;
+  g.fillRect(0, 0, w, h);
+  g.strokeStyle = color;
+  g.lineWidth = Math.max(3, h * 0.03);
+  g.strokeRect(h * 0.06, h * 0.06, w - h * 0.12, h - h * 0.12);
+  let size = Math.floor(h * 0.55);
+  const font = () => `600 ${size}px "Oswald", "Impact", sans-serif`;
+  g.font = font();
+  while (size > 12 && g.measureText(label).width > w - h * 0.4) {
+    size -= 2;
+    g.font = font();
+  }
+  g.fillStyle = color;
+  g.shadowColor = color;
+  g.shadowBlur = h * 0.1;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(label, w / 2, h / 2 + h * 0.03);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+/** Locandina dei concerti (testi tradotti). */
+function posterTexture(title, sub, bg, accent, glyph) {
+  const c = makeCanvas(256, 360);
+  const g = c.getContext('2d');
+  const gr = g.createLinearGradient(0, 0, 0, 360);
+  gr.addColorStop(0, bg[0]);
+  gr.addColorStop(1, bg[1]);
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 256, 360);
+  g.strokeStyle = accent;
+  g.lineWidth = 6;
+  g.strokeRect(12, 12, 232, 336);
+  g.fillStyle = accent;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.font = 'bold 150px serif';
+  g.fillText(glyph, 128, 135);
+  const fit = (text, size, min, weight, family, y, color) => {
+    g.font = `${weight} ${size}px ${family}`;
+    while (size > min && g.measureText(text).width > 216) {
+      size -= 1;
+      g.font = `${weight} ${size}px ${family}`;
+    }
+    g.fillStyle = color;
+    g.fillText(text, 128, y);
+  };
+  fit(tr(title), 36, 16, 600, '"Oswald", "Impact", sans-serif', 262, '#ffffff');
+  fit(tr(sub), 20, 11, 500, 'Inter, "Segoe UI", sans-serif', 304, accent);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/**
+ * Interno delle vetrine del Laboratorio Musicale (due metà: a sinistra pianoforte a coda, chitarre e violino;
+ * a destra batteria, sassofono e tromba), con parete calda, faretti e pavimento in legno.
+ */
+function musicWindowTexture() {
+  const c = makeCanvas(1024, 512);
+  const g = c.getContext('2d');
+  for (let k = 0; k < 2; k++) {
+    const ox = k * 512;
+    const bg = g.createLinearGradient(0, 0, 0, 400);
+    bg.addColorStop(0, '#2c1a0e');
+    bg.addColorStop(1, '#6b4426');
+    g.fillStyle = bg;
+    g.fillRect(ox, 0, 512, 400);
+    g.fillStyle = 'rgba(0,0,0,0.2)';
+    for (let x = 0; x < 512; x += 32) g.fillRect(ox + x, 0, 3, 400);
+    for (const sx of [128, 384]) {
+      const sp = g.createRadialGradient(ox + sx, 20, 4, ox + sx, 170, 220);
+      sp.addColorStop(0, 'rgba(255,226,170,0.7)');
+      sp.addColorStop(1, 'rgba(255,226,170,0)');
+      g.fillStyle = sp;
+      g.fillRect(ox, 0, 512, 400);
+    }
+    g.fillStyle = '#3e2514';
+    g.fillRect(ox, 400, 512, 112);
+    g.fillStyle = 'rgba(255,220,160,0.08)';
+    g.fillRect(ox, 400, 512, 6);
+    g.fillStyle = 'rgba(0,0,0,0.25)';
+    for (let y = 412; y < 512; y += 16) g.fillRect(ox, y, 512, 2);
+    g.fillStyle = '#ffd27a';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.font = '600 34px "Oswald", "Impact", sans-serif';
+    g.fillText(tr(k ? 'NOLEGGIO STRUMENTI' : 'LEZIONI DI MUSICA'), ox + 256, 34);
+  }
+  const guitar = (x, y, s, body, rot, electric = false) => {
+    g.save();
+    g.translate(x, y);
+    g.rotate(rot);
+    g.scale(s, s);
+    g.fillStyle = '#2a190d';
+    g.fillRect(-7, -150, 14, 140);
+    g.fillStyle = '#1a0f08';
+    g.fillRect(-11, -182, 22, 34);
+    g.fillStyle = body;
+    g.beginPath();
+    if (electric) {
+      g.ellipse(0, 30, 46, 42, 0, 0, Math.PI * 2);
+      g.ellipse(-26, -6, 16, 26, 0.5, 0, Math.PI * 2);
+      g.ellipse(24, 0, 14, 22, -0.5, 0, Math.PI * 2);
+    } else {
+      g.ellipse(0, -8, 36, 32, 0, 0, Math.PI * 2);
+      g.ellipse(0, 40, 50, 44, 0, 0, Math.PI * 2);
+    }
+    g.fill();
+    g.fillStyle = electric ? '#f2f2f2' : '#140b05';
+    g.beginPath();
+    if (electric) g.ellipse(6, 26, 22, 30, 0.3, 0, Math.PI * 2);
+    else g.arc(0, 4, 12, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#c9c9c9';
+    g.fillRect(-16, 50, 32, 6);
+    g.strokeStyle = 'rgba(255,255,255,0.55)';
+    g.lineWidth = 1;
+    for (let i = -2.5; i <= 2.5; i++) {
+      g.beginPath();
+      g.moveTo(i * 2.2, -176);
+      g.lineTo(i * 2.8, 54);
+      g.stroke();
+    }
+    g.restore();
+  };
+  const gold = '#d9b04a';
+  // Sinistra: chitarre appese, violino e pianoforte a coda
+  guitar(80, 200, 0.9, '#c8904f', -0.05);
+  guitar(178, 196, 0.9, '#b3122a', 0.04, true);
+  g.save();
+  g.translate(262, 170);
+  g.rotate(0.18);
+  g.fillStyle = '#8a3c12';
+  g.beginPath();
+  g.ellipse(0, -16, 17, 20, 0, 0, Math.PI * 2);
+  g.ellipse(0, 22, 21, 24, 0, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = '#1a0f08';
+  g.fillRect(-4, -100, 8, 80);
+  g.beginPath();
+  g.arc(0, -104, 7, 0, Math.PI * 2);
+  g.fill();
+  g.restore();
+  g.fillStyle = '#0c0c0e';
+  g.beginPath();
+  g.moveTo(300, 330);
+  g.lineTo(300, 300);
+  g.quadraticCurveTo(330, 240, 420, 250);
+  g.quadraticCurveTo(500, 260, 500, 300);
+  g.lineTo(500, 330);
+  g.closePath();
+  g.fill();
+  g.beginPath();
+  g.moveTo(300, 300);
+  g.lineTo(350, 170);
+  g.lineTo(368, 178);
+  g.lineTo(330, 300);
+  g.fill();
+  g.fillRect(310, 330, 10, 70);
+  g.fillRect(478, 330, 10, 70);
+  g.fillStyle = '#f4f1e8';
+  g.fillRect(296, 318, 110, 12);
+  g.fillStyle = '#0c0c0e';
+  for (let i = 0; i < 15; i++) if ([1, 2, 4, 5, 6].includes(i % 7)) g.fillRect(300 + i * 7.3, 318, 4, 7);
+  // Destra: batteria, sassofono e tromba
+  const ox = 512;
+  g.strokeStyle = '#c9ccd1';
+  g.lineWidth = 3;
+  for (const [sx, top] of [[ox + 70, 210], [ox + 300, 190]]) {
+    g.beginPath();
+    g.moveTo(sx, 400);
+    g.lineTo(sx, top);
+    g.stroke();
+  }
+  g.fillStyle = gold;
+  g.beginPath();
+  g.ellipse(ox + 70, 210, 62, 9, -0.12, 0, Math.PI * 2);
+  g.ellipse(ox + 300, 190, 54, 8, 0.1, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = '#7a0f1c';
+  g.beginPath();
+  g.arc(ox + 185, 330, 70, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = '#efe9dc';
+  g.beginPath();
+  g.arc(ox + 185, 330, 58, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = '#7a0f1c';
+  g.font = '600 26px "Oswald", "Impact", sans-serif';
+  g.fillText('♫', ox + 185, 332);
+  g.fillStyle = '#7a0f1c';
+  for (const [tx, ty, r] of [[ox + 145, 245, 30], [ox + 225, 248, 32]]) {
+    g.fillRect(tx - r, ty, r * 2, 36);
+    g.fillStyle = '#efe9dc';
+    g.beginPath();
+    g.ellipse(tx, ty, r, 8, 0, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#7a0f1c';
+  }
+  g.fillRect(ox + 262, 300, 62, 96);
+  g.fillStyle = '#efe9dc';
+  g.beginPath();
+  g.ellipse(ox + 293, 300, 31, 8, 0, 0, Math.PI * 2);
+  g.fill();
+  g.strokeStyle = gold;
+  g.lineWidth = 16;
+  g.lineCap = 'round';
+  g.beginPath();
+  g.moveTo(ox + 420, 120);
+  g.lineTo(ox + 420, 300);
+  g.quadraticCurveTo(ox + 420, 350, ox + 450, 350);
+  g.quadraticCurveTo(ox + 480, 350, ox + 480, 310);
+  g.stroke();
+  g.fillStyle = gold;
+  g.beginPath();
+  g.moveTo(ox + 466, 312);
+  g.lineTo(ox + 494, 312);
+  g.lineTo(ox + 506, 280);
+  g.lineTo(ox + 454, 280);
+  g.closePath();
+  g.fill();
+  g.lineWidth = 6;
+  g.beginPath();
+  g.moveTo(ox + 420, 122);
+  g.quadraticCurveTo(ox + 412, 96, ox + 392, 92);
+  g.stroke();
+  g.fillStyle = '#f2e3b0';
+  for (let i = 0; i < 6; i++) {
+    g.beginPath();
+    g.arc(ox + 431, 160 + i * 24, 4, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.lineCap = 'butt';
+  g.lineWidth = 7;
+  g.strokeStyle = gold;
+  g.beginPath();
+  g.moveTo(ox + 340, 150);
+  g.lineTo(ox + 470, 150);
+  g.stroke();
+  g.fillStyle = gold;
+  g.beginPath();
+  g.moveTo(ox + 470, 150);
+  g.lineTo(ox + 500, 128);
+  g.lineTo(ox + 500, 172);
+  g.closePath();
+  g.fill();
+  for (let i = 0; i < 3; i++) g.fillRect(ox + 380 + i * 14, 132, 7, 22);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
 
 function facadeTextures(style, rng) {
   const W = 512, H = 448;
@@ -582,6 +855,8 @@ export class CityWorld {
     // Autodromo a nord-est (F1 e MotoGP): generatore separato, la città e i salvataggi non cambiano
     this.circuit = buildCircuit(this, tools);
     this.circuitDistrict = { ...DISTRICTS.circuit, name: this.circuit.name };
+    // Due distributori di benzina appena fuori dalla circonvallazione (est e ovest), senza usare il generatore
+    this.fuel = buildFuelStations(this, tools);
     this.pickDealerSpots();
     this.buildSacredSites();
   }
@@ -867,10 +1142,73 @@ export class CityWorld {
       if (this.doors.some((d) => Math.hypot(d.x - b.x, d.z - face) < 14)) continue;
       if (this.atms.some((a) => Math.hypot(a.mx - b.x, a.mz - face) < 4)) continue;
       const dd = Math.hypot(b.x - home.x, face - home.z);
-      if (dd > minDist && dd < bestD) { bestD = dd; best = { x: b.x, face }; }
+      if (dd > minDist && dd < bestD) { bestD = dd; best = { x: b.x, face, w: b.w }; }
     }
     if (!best) return;
     this.addDoor(type, best.x, best.face, BUILDING_TYPES[type], 1.8, 1);
+    if (type === 'music') this.decorateMusicFront(best.x, best.face, best.w);
+  }
+
+  /**
+   * Facciata del Laboratorio Musicale: due vetrine illuminate con gli strumenti (pianoforte, chitarre, violino,
+   * batteria, sassofono, tromba), insegna a bandiera «♫ MUSICA» e locandine. Solo dettagli piatti sul muro
+   * (nessun collider, nessun generatore casuale).
+   */
+  decorateMusicFront(x, face, bw) {
+    const y0 = SIDEWALK_H;
+    const ww = Math.min(2.6, bw / 2 - 2.6);
+    const group = new THREE.Group();
+    const frame = new THREE.MeshStandardMaterial({ color: 0x1b1d21, roughness: 0.4, metalness: 0.6 });
+    const brass = new THREE.MeshStandardMaterial({ color: 0xc9a24a, roughness: 0.3, metalness: 0.9 });
+    const box = (m, w, h, d, px, py, pz) => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+      mesh.position.set(px, py, pz);
+      mesh.castShadow = mesh.receiveShadow = true;
+      group.add(mesh);
+      return mesh;
+    };
+    if (ww >= 1.2) {
+      const base = musicWindowTexture();
+      const glass = new THREE.MeshPhysicalMaterial({ color: 0xcfe2ee, roughness: 0.04, metalness: 0, ior: 1.5, transparent: true, opacity: 0.16, depthWrite: false });
+      const wh = 2.0, cy = y0 + 0.6 + wh / 2;
+      [-1, 1].forEach((s, k) => {
+        const cx = x + s * (2.25 + ww / 2);
+        const tex = base.clone();
+        tex.repeat.set(0.5, 1);
+        tex.offset.set(k * 0.5, 0);
+        tex.needsUpdate = true;
+        const back = new THREE.Mesh(new THREE.PlaneGeometry(ww, wh), new THREE.MeshStandardMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.45, roughness: 0.85 }));
+        back.position.set(cx, cy, face + 0.04);
+        group.add(back);
+        const gl = new THREE.Mesh(new THREE.PlaneGeometry(ww, wh), glass);
+        gl.position.set(cx, cy, face + 0.1);
+        gl.renderOrder = 1;
+        group.add(gl);
+        box(frame, ww + 0.16, 0.08, 0.14, cx, cy + wh / 2 + 0.04, face + 0.07);
+        box(frame, ww + 0.16, 0.08, 0.14, cx, cy - wh / 2 - 0.04, face + 0.07);
+        for (const e of [-1, 1]) box(frame, 0.08, wh, 0.14, cx + e * (ww / 2 + 0.04), cy, face + 0.07);
+        box(brass, ww + 0.24, 0.05, 0.2, cx, cy - wh / 2 - 0.105, face + 0.1);
+        box(frame, ww + 0.16, 0.5, 0.06, cx, y0 + 0.3, face + 0.03);
+      });
+    }
+    // Insegna a bandiera a due facce, oltre l'insegna principale
+    const bladeTex = makeSignCanvas(`♫ ${tr('MUSICA')}`, '#ffd27a', 'rgba(20,14,8,0.96)', 512, 256);
+    const bladeMat = new THREE.MeshBasicMaterial({ map: bladeTex, toneMapped: false });
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.56, 1.12), [bladeMat, bladeMat, frame, frame, frame, frame]);
+    blade.position.set(x + 2.95, y0 + 3.75, face + 0.72);
+    group.add(blade);
+    box(brass, 0.04, 0.04, 1.3, x + 2.95, y0 + 4.06, face + 0.65);
+    box(brass, 0.18, 0.18, 0.04, x + 2.95, y0 + 4.06, face + 0.02);
+    // Locandine ai lati della porta
+    const poster = (title, sub, bg, accent, glyph, px, py) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.84), new THREE.MeshStandardMaterial({ map: posterTexture(title, sub, bg, accent, glyph), roughness: 0.75 }));
+      m.position.set(px, py, face + 0.03);
+      group.add(m);
+      box(frame, 0.66, 0.9, 0.02, px, py, face + 0.015);
+    };
+    poster('SERATA JAZZ', 'ogni venerdì', ['#1b2a4a', '#0b1020'], '#ffd27a', '♫', x - 1.65, y0 + 1.55);
+    poster('OPEN MIC', 'sabato sera', ['#103a33', '#06140f'], '#7fffd4', '♩', x + 1.65, y0 + 1.45);
+    this.root.add(group);
   }
 
   /** Spacciatori: angoli appartati dei marciapiedi in periferia e zona industriale (nessuna icona sulla mappa). */
@@ -931,13 +1269,23 @@ export class CityWorld {
     this.root.add(road);
     const ironMat = new THREE.MeshStandardMaterial({ color: 0x2c3036, roughness: 0.5, metalness: 0.6 });
 
-    /* --- Stadio: catino ellittico con facciata a costoloni, copertura e insegna con il nome reale --- */
+    /* --- Stadio: catino ellittico con facciata a lamelle e fascia LED nei colori della squadra (accesa di notte),
+       copertura con travature e anello LED, torri faro a traliccio con griglia di lampade --- */
     const SX = S.x - 52, SZ = S.z + 10, A = 46, B = 34, H = 20;
+    const team = stadium.teams[0];
+    const lumOf = (c) => (((c >> 16) & 255) * 0.299 + ((c >> 8) & 255) * 0.587 + (c & 255) * 0.114) / 255;
+    const hexOf = (c) => `#${(c >>> 0).toString(16).padStart(6, '0')}`;
+    const ledCol = lumOf(team.c1) < 0.15 ? team.c2 : team.c1;
+    const m4 = new THREE.Matrix4();
     const fc = makeCanvas(512, 256);
     const fg = fc.getContext('2d');
     fg.fillStyle = '#d9dcdf'; fg.fillRect(0, 0, 512, 256);
+    fg.fillStyle = hexOf(ledCol); fg.fillRect(0, 12, 512, 26);
     fg.fillStyle = '#2b3a55'; fg.fillRect(0, 70, 512, 50); fg.fillRect(0, 170, 512, 40);
+    fg.fillStyle = 'rgba(255,255,255,0.16)';
+    for (let x = 0; x < 512; x += 16) { fg.fillRect(x, 70, 2, 50); fg.fillRect(x, 170, 2, 40); }
     for (let x = 0; x < 512; x += 32) { fg.fillStyle = '#eef0f2'; fg.fillRect(x, 0, 8, 256); }
+    fg.fillStyle = '#9ea4ab'; fg.fillRect(0, 234, 512, 22);
     const ftex = new THREE.CanvasTexture(fc);
     ftex.colorSpace = THREE.SRGBColorSpace;
     ftex.wrapS = THREE.RepeatWrapping;
@@ -946,7 +1294,10 @@ export class CityWorld {
     const feg = fe.getContext('2d');
     feg.fillStyle = '#000'; feg.fillRect(0, 0, 512, 256);
     feg.fillStyle = '#8fd0ff'; feg.fillRect(0, 74, 512, 42); feg.fillStyle = '#ffd9a0'; feg.fillRect(0, 174, 512, 32);
+    feg.fillStyle = hexOf(ledCol); feg.fillRect(0, 12, 512, 26); // fascia LED
+    feg.fillStyle = '#000'; for (let x = 0; x < 512; x += 32) feg.fillRect(x, 0, 8, 256); // le lamelle non si illuminano
     const fetex = new THREE.CanvasTexture(fe);
+    fetex.colorSpace = THREE.SRGBColorSpace;
     fetex.wrapS = THREE.RepeatWrapping;
     fetex.repeat.set(10, 1);
     const facadeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: ftex, emissive: 0xffffff, emissiveMap: fetex, emissiveIntensity: 0, roughness: 0.6, metalness: 0.2 });
@@ -967,6 +1318,42 @@ export class CityWorld {
     roof.position.set(SX, H + 0.2, SZ);
     roof.castShadow = true;
     this.root.add(roof);
+    // Lamelle verticali in alluminio attorno alla facciata (non davanti all'ingresso e al maxischermo)
+    const FINS = 64;
+    const finGeo = new THREE.BoxGeometry(0.35, H + 1.4, 1.4);
+    finGeo.translate(0, (H + 1.4) / 2, 0);
+    const finSpots = [];
+    for (let i = 0; i < FINS; i++) {
+      const a = (i / FINS) * Math.PI * 2;
+      const px = Math.sin(a) * A, pz = -Math.cos(a) * B;
+      if (pz < 0 && Math.abs(px) < 11) continue;
+      const nx = px / (A * A), nz = pz / (B * B), nl = Math.hypot(nx, nz);
+      finSpots.push({ x: SX + px + (nx / nl) * 0.55, z: SZ + pz + (nz / nl) * 0.55, ry: Math.atan2(nx / nl, nz / nl) });
+    }
+    const fins = new THREE.InstancedMesh(finGeo, new THREE.MeshStandardMaterial({ color: 0xf1f3f5, roughness: 0.45, metalness: 0.35 }), finSpots.length);
+    finSpots.forEach((f, i) => { m4.makeRotationY(f.ry); m4.setPosition(f.x, 0, f.z); fins.setMatrixAt(i, m4); });
+    fins.castShadow = fins.receiveShadow = true;
+    this.root.add(fins);
+    // Travature radiali sulla copertura e anello LED sul bordo (si accende di notte)
+    const RIBS = 40;
+    const ribs = new THREE.InstancedMesh(new THREE.BoxGeometry(0.5, 1.1, 1), new THREE.MeshStandardMaterial({ color: 0xe8ebee, roughness: 0.35, metalness: 0.6 }), RIBS);
+    const rq = new THREE.Quaternion(), rp = new THREE.Vector3(), rs = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
+    for (let i = 0; i < RIBS; i++) {
+      const a = (i / RIBS) * Math.PI * 2;
+      const x0 = Math.sin(a) * A * 0.72, z0 = -Math.cos(a) * B * 0.72, x1 = Math.sin(a) * A * 1.04, z1 = -Math.cos(a) * B * 1.04;
+      rq.setFromAxisAngle(UP, Math.atan2(x1 - x0, z1 - z0));
+      rp.set(SX + (x0 + x1) / 2, H + 0.75, SZ + (z0 + z1) / 2);
+      rs.set(1, 1, Math.hypot(x1 - x0, z1 - z0));
+      ribs.setMatrixAt(i, m4.compose(rp, rq, rs));
+    }
+    ribs.castShadow = true;
+    this.root.add(ribs);
+    const ledMat = new THREE.MeshStandardMaterial({ color: ledCol, emissive: ledCol, emissiveIntensity: 0, roughness: 0.4 });
+    this.windowMaterials.push(ledMat);
+    const ledRing = new THREE.Mesh(new THREE.CylinderGeometry(1.045, 1.045, 0.9, 72, 1, true), ledMat);
+    ledRing.scale.set(A, 1, B);
+    ledRing.position.set(SX, H + 0.15, SZ);
+    this.root.add(ledRing);
     const pitchCanvas = makeCanvas(64, 64);
     const pg = pitchCanvas.getContext('2d');
     for (let i = 0; i < 8; i++) { pg.fillStyle = i % 2 ? '#3f8f40' : '#367f37'; pg.fillRect(i * 8, 0, 8, 64); }
@@ -976,16 +1363,43 @@ export class CityWorld {
     pitch.rotation.x = -Math.PI / 2;
     pitch.position.set(SX, 1.5, SZ);
     this.root.add(pitch);
-    // Torri faro
-    const lampMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff6dd, emissiveIntensity: 1.8 });
+    // Torri faro a traliccio con la griglia di lampade rivolta verso il campo
+    const TB = new Batch();
+    const latC = makeCanvas(64, 256);
+    const lg = latC.getContext('2d');
+    lg.clearRect(0, 0, 64, 256);
+    lg.fillStyle = '#ffffff'; lg.fillRect(0, 0, 7, 256); lg.fillRect(57, 0, 7, 256);
+    for (let y = 0; y < 256; y += 64) lg.fillRect(0, y, 64, 5);
+    lg.strokeStyle = '#ffffff'; lg.lineWidth = 4;
+    for (let y = 0; y < 256; y += 64) { lg.beginPath(); lg.moveTo(5, y + 3); lg.lineTo(59, y + 61); lg.moveTo(59, y + 3); lg.lineTo(5, y + 61); lg.stroke(); }
+    const latTex = new THREE.CanvasTexture(latC);
+    latTex.colorSpace = THREE.SRGBColorSpace;
+    latTex.wrapS = latTex.wrapT = THREE.RepeatWrapping;
+    const latMat = new THREE.MeshStandardMaterial({ color: 0x9aa1a9, map: latTex, alphaTest: 0.5, side: THREE.DoubleSide, metalness: 0.6, roughness: 0.45 });
+    const lampC = makeCanvas(256, 128);
+    const lpg = lampC.getContext('2d');
+    lpg.fillStyle = '#16191e'; lpg.fillRect(0, 0, 256, 128);
+    for (let j = 0; j < 4; j++) for (let i = 0; i < 8; i++) {
+      const x = 16 + i * 32, y = 16 + j * 32;
+      const gr = lpg.createRadialGradient(x, y, 1, x, y, 14);
+      gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.55, '#fff3d0'); gr.addColorStop(1, '#3a3428');
+      lpg.fillStyle = gr; lpg.beginPath(); lpg.arc(x, y, 13, 0, Math.PI * 2); lpg.fill();
+    }
+    const lampTex = new THREE.CanvasTexture(lampC);
+    lampTex.colorSpace = THREE.SRGBColorSpace;
+    const lampMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: lampTex, emissive: 0xffffff, emissiveMap: lampTex, emissiveIntensity: 1.8, roughness: 0.4 });
+    const towerGeo = (geo, x, y, z, ry, rx) => { geo.rotateX(rx); geo.rotateY(ry); geo.translate(x, y, z); return geo; };
     for (const [ax, az] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
       const tx = SX + ax * A * 0.78, tz = SZ + az * B * 0.78;
-      const mast = new THREE.Mesh(new THREE.BoxGeometry(0.8, 30, 0.8), ironMat);
-      mast.position.set(tx, 15, tz);
-      const panel = new THREE.Mesh(new THREE.BoxGeometry(5, 3, 0.4), lampMat);
-      panel.position.set(tx, 31, tz);
-      panel.lookAt(SX, 0, SZ);
-      this.root.add(mast, panel);
+      const mast = new THREE.CylinderGeometry(0.55, 1.25, 30, 4, 1, true);
+      mast.rotateY(Math.PI / 4);
+      TB.add(latMat, mast, tx, 15, tz, 0, 0, 0, [4, 7]);
+      TB.box(ironMat, 0.25, 30, 0.25, tx, 15, tz);
+      const yaw = Math.atan2(SX - tx, SZ - tz);
+      TB.add(ironMat, towerGeo(new THREE.BoxGeometry(6.2, 3.8, 0.45), tx, 31, tz, yaw, 0.3));
+      TB.add(lampMat, towerGeo(new THREE.PlaneGeometry(5.8, 3.4).translate(0, 0, 0.24), tx, 31, tz, yaw, 0.3));
+      TB.add(ironMat, towerGeo(new THREE.BoxGeometry(6.6, 0.12, 1.6), tx, 29, tz, yaw, 0));
+      this.addStaticBox(tx, 15, tz, 0.9, 15, 0.9);
     }
     // Collider: anello di box lungo l'ellisse
     for (let i = 0; i < 44; i++) {
@@ -1008,6 +1422,76 @@ export class CityWorld {
     nameSign.rotation.y = Math.PI;
     this.root.add(nameSign);
     this.addDoor('stadium', SX, faceZ, { ...BUILDING_TYPES.stadium, name: stadium.name }, 2.6, -1);
+    // Stendardi della squadra sulla facciata, ai lati dell'ingresso
+    const banC = makeCanvas(128, 448);
+    const banG = banC.getContext('2d');
+    banG.fillStyle = hexOf(team.c1); banG.fillRect(0, 0, 128, 448);
+    banG.fillStyle = hexOf(team.c2); banG.fillRect(46, 0, 36, 448);
+    banG.fillStyle = '#ffffff'; banG.beginPath(); banG.arc(64, 92, 46, 0, Math.PI * 2); banG.fill();
+    banG.fillStyle = hexOf(team.c1); banG.beginPath(); banG.arc(64, 92, 39, 0, Math.PI * 2); banG.fill();
+    const initials = team.name.split(/\s+/).map((w) => w[0]).join('').slice(0, 3).toUpperCase();
+    banG.fillStyle = lumOf(team.c1) > 0.6 ? '#111111' : '#ffffff';
+    banG.font = '700 34px Oswald, Impact, sans-serif'; banG.textAlign = 'center'; banG.textBaseline = 'middle';
+    banG.fillText(initials, 64, 94);
+    banG.save();
+    banG.translate(64, 300); banG.rotate(-Math.PI / 2);
+    let bpx = 40;
+    banG.font = `700 ${bpx}px Oswald, Impact, sans-serif`;
+    while (banG.measureText(team.name.toUpperCase()).width > 250 && bpx > 16) { bpx -= 2; banG.font = `700 ${bpx}px Oswald, Impact, sans-serif`; }
+    banG.lineWidth = 5; banG.strokeStyle = 'rgba(0,0,0,0.55)'; banG.strokeText(team.name.toUpperCase(), 0, 0);
+    banG.fillStyle = '#ffffff'; banG.fillText(team.name.toUpperCase(), 0, 0);
+    banG.restore();
+    const banTex = new THREE.CanvasTexture(banC);
+    banTex.colorSpace = THREE.SRGBColorSpace;
+    const bannerMat = new THREE.MeshStandardMaterial({ map: banTex, roughness: 0.8, side: THREE.DoubleSide });
+    for (const k of [4, 6, 8, -5, -7, -9]) {
+      const a = ((k + 0.5) / FINS) * Math.PI * 2;
+      const px = Math.sin(a) * A, pz = -Math.cos(a) * B;
+      const nx = px / (A * A), nz = pz / (B * B), nl = Math.hypot(nx, nz);
+      TB.add(bannerMat, new THREE.PlaneGeometry(2.6, 9), SX + px + (nx / nl) * 0.3, 11, SZ + pz + (nz / nl) * 0.3, 0, Math.atan2(nx / nl, nz / nl), 0);
+    }
+    // Tornelli davanti all'ingresso (passaggio libero al centro, verso la porta)
+    const tsZ = faceZ - 5;
+    const tsSteel = new THREE.MeshStandardMaterial({ color: 0xb8bec6, roughness: 0.3, metalness: 0.85 });
+    for (const sx of [-1, 1]) {
+      for (let k = 0; k < 4; k++) {
+        const x = SX + sx * (3.2 + k * 1.5);
+        TB.box(ironMat, 0.32, 1.0, 0.7, x, 0.5, tsZ);
+        TB.box(tsSteel, 0.36, 0.05, 0.74, x, 1.02, tsZ);
+        TB.cyl(tsSteel, 0.025, 0.025, 0.55, 6, x - sx * 0.44, 0.9, tsZ, 0, 0, Math.PI / 2);
+        TB.box(tsSteel, 0.05, 0.95, 0.05, x + sx * 0.75, 0.48, tsZ - 0.33);
+        TB.box(tsSteel, 0.05, 0.95, 0.05, x + sx * 0.75, 0.48, tsZ + 0.33);
+      }
+      this.addStaticBox(SX + sx * 5.45, 0.5, tsZ, 2.6, 0.5, 0.4);
+    }
+    TB.build(this.root, true);
+    // Maxischermo sulla facciata, sopra l'ingresso: nome dello stadio e della squadra
+    const scC = makeCanvas(1024, 448);
+    const scg = scC.getContext('2d');
+    scg.fillStyle = '#05070b'; scg.fillRect(0, 0, 1024, 448);
+    scg.fillStyle = hexOf(team.c1); scg.fillRect(0, 0, 1024, 18);
+    scg.fillStyle = hexOf(team.c2); scg.fillRect(0, 430, 1024, 18);
+    scg.textAlign = 'center'; scg.textBaseline = 'middle';
+    const fitLine = (text, px, weight, color, y) => {
+      scg.font = `${weight} ${px}px Oswald, Impact, sans-serif`;
+      while (scg.measureText(text).width > 940 && px > 18) { px -= 2; scg.font = `${weight} ${px}px Oswald, Impact, sans-serif`; }
+      scg.fillStyle = color; scg.fillText(text, 512, y);
+    };
+    fitLine(stadium.name.toUpperCase(), 88, 700, '#ffd24a', 150);
+    fitLine(team.name.toUpperCase(), 62, 600, '#ffffff', 262);
+    fitLine(tr('Benvenuti allo stadio'), 44, 500, '#bfe3ff', 352);
+    scg.fillStyle = 'rgba(0,0,0,0.3)';
+    for (let x = 0; x < 1024; x += 4) scg.fillRect(x, 0, 1, 448);
+    for (let y = 0; y < 448; y += 4) scg.fillRect(0, y, 1024, 1);
+    const scTex = new THREE.CanvasTexture(scC);
+    scTex.colorSpace = THREE.SRGBColorSpace;
+    scTex.anisotropy = 4;
+    const screen = new THREE.Mesh(new THREE.PlaneGeometry(14, 6.1), new THREE.MeshBasicMaterial({ map: scTex, toneMapped: false }));
+    screen.position.set(SX, 15.2, SZ - B - 0.95);
+    screen.rotation.y = Math.PI;
+    const screenFrame = new THREE.Mesh(new THREE.BoxGeometry(14.6, 6.7, 0.5), ironMat);
+    screenFrame.position.set(SX, 15.2, SZ - B - 0.6);
+    this.root.add(screen, screenFrame);
     this.mapData.buildings.push({ x: SX, z: SZ, w: A * 2, d: B * 2, district: 'church' });
 
     /* --- Centro Polisportivo: edificio vetrato con tetto a volta e striscione degli sport --- */
@@ -1243,13 +1727,20 @@ export class CityWorld {
     const q = new THREE.Quaternion();
     const one = new THREE.Vector3(1, 1, 1);
     const p = new THREE.Vector3();
-    // Semafori: incroci interni del centro (escluse le strade di bordo), un palo per ogni angolo.
+    // Semafori: metà degli incroci interni del centro, a scacchiera (isSignalized), un palo per ogni angolo.
     // Ogni testa guarda il traffico che arriva lungo un asse: gruppo 0 = asse Z (nord-sud), gruppo 1 = asse X.
+    // Negli altri incroci interni: STOP per chi arriva lungo l'asse nord-sud (precedenza all'asse est-ovest).
     const poles = [];
     const heads = [[], []];
+    const innerStops = [];
     for (let i = 1; i < GRID; i++) {
       for (let j = 1; j < GRID; j++) {
         const ix = lines[i], iz = lines[j];
+        if (!isSignalized(i, j)) {
+          // Cartello alla destra di chi arriva da nord (verso +Z) e da sud (verso −Z), oltre le strisce pedonali
+          innerStops.push([ix - ROAD / 2 - 0.6, iz - ROAD / 2 - 3.5, Math.PI], [ix + ROAD / 2 + 0.6, iz + ROAD / 2 + 3.5, 0]);
+          continue;
+        }
         for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
           // Il palo sta sul marciapiede vicino all'angolo (lontano dal lampione d'angolo);
           // la testa guarda chi arriva verso l'incrocio lungo il suo asse
@@ -1338,7 +1829,8 @@ export class CityWorld {
     });
     const allLines = [];
     for (let i = -RINGS; i <= GRID + RINGS; i++) allLines.push(-HALF + i * CELL);
-    const stops = [], yields = [], limits = [];
+    const stops = [...innerStops], yields = [], limits = [];
+    for (const [x, z] of innerStops) this.addStaticBox(x, SIDEWALK_H + 1.2, z, 0.06, 1.2, 0.06);
     for (const ix of allLines) {
       for (const iz of allLines) {
         const inner = Math.abs(ix) < HALF - 1 && Math.abs(iz) < HALF - 1;
@@ -1375,13 +1867,25 @@ export class CityWorld {
     inst(back, new THREE.MeshStandardMaterial({ color: 0x8a8f96, roughness: 0.6, metalness: 0.4 }), [...stops, ...limits]);
   }
 
+  /**
+   * Secondi da cui il semaforo dell'asse (0 = nord-sud, 1 = est-ovest) è rosso al tempo t, oppure −1 se è verde
+   * o giallo. Stesso ciclo di updateTraffic: asse Z verde 0-14 s e giallo 14-17 s, asse X verde 17-31 s e giallo 31-34 s.
+   */
+  redSince(axis, t) {
+    const k = ((t % LIGHT_CYCLE) + LIGHT_CYCLE) % LIGHT_CYCLE;
+    const half = LIGHT_GREEN + LIGHT_YELLOW;
+    if (axis === 0) return k >= half ? k - half : -1;
+    return k < half ? k : -1;
+  }
+
   /** Ciclo dei semafori: 14 s verde, 3 s giallo, poi tocca all'altro asse (rosso per l'asse fermo). */
   updateTraffic(t, night) {
     this.night = night; // usato anche da edicole votive e fontane (update)
     if (!this.trafficMats) return;
-    const cycle = 34;
-    const k = t % cycle;
-    const phase = k < 14 ? 0 : k < 17 ? 1 : k < 31 ? 2 : 3; // 0: Z verde · 1: Z giallo · 2: X verde · 3: X giallo
+    const k = t % LIGHT_CYCLE;
+    const half = LIGHT_GREEN + LIGHT_YELLOW;
+    // 0: Z verde · 1: Z giallo · 2: X verde · 3: X giallo
+    const phase = k < LIGHT_GREEN ? 0 : k < half ? 1 : k < half + LIGHT_GREEN ? 2 : 3;
     const glow = 2.2 + night * 1.6;
     if (phase === this.trafficPhase && Math.abs(glow - (this.trafficGlow || 0)) < 0.05) return;
     this.trafficPhase = phase;
@@ -1637,8 +2141,8 @@ export class CityWorld {
       const s = 0.8 + rng() * 0.6;
       p.set(x, y - 0.2, z);
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rng() * Math.PI * 2);
-      // Niente alberi su stazione e autodromo (stesse estrazioni: il generatore non cambia)
-      const onStation = stationMask(x, z) > 0.01 || circuitMask(x, z) > 0.01;
+      // Niente alberi su stazione, autodromo e distributori (stesse estrazioni: il generatore non cambia)
+      const onStation = stationMask(x, z) > 0.01 || circuitMask(x, z) > 0.01 || fuelMask(x, z) > 0.01;
       sc.setScalar(onStation ? 0 : s);
       m4.compose(p, q, sc);
       trunks.setMatrixAt(i, m4);
@@ -2495,6 +2999,7 @@ export class CityWorld {
     if (this.riviera) this.riviera.update(t);
     if (this.cemetery) this.cemetery.update(t, this.night || 0);
     if (this.circuit) this.circuit.update(t, focus);
+    if (this.fuel) this.fuel.update(t, this.night || 0);
     for (let i = 0; i < this.doorRings.length; i++) {
       const r = this.doorRings[i];
       r.material.opacity = 0.32 + Math.sin(t * 2.6 + i) * 0.16;
@@ -2506,6 +3011,7 @@ export class CityWorld {
   dispose() {
     if (this.station) this.station.dispose();
     if (this.circuit) this.circuit.dispose();
+    if (this.fuel) this.fuel.dispose();
     for (const b of this.bodies) this.physics.removeBody(b);
     this.bodies.length = 0;
     this.scene.remove(this.root);

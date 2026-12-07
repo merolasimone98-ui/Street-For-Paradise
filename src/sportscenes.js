@@ -7,6 +7,8 @@ import { lookFromOutfit } from './player.js';
 import { audio } from './audio.js';
 import { tr } from './i18n.js';
 import { disposeObject3D } from './ui.js';
+import * as CANNON from 'cannon-es';
+import { Batch } from './railway.js';
 
 const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.7, metalness: 0, ...o });
 const lerp = THREE.MathUtils.lerp;
@@ -298,13 +300,226 @@ export function buildSportsHall(I, ctx) {
 }
 
 /* =====================================================================
-   INTERNO: Stadio da calcio (all'aperto, tribune, pubblico, riflettori)
+   INTERNO: Stadio da calcio (all'aperto): prato rigato con la segnatura completa, porte con la rete, tribune a
+   gradoni con sedili e scalinate, parapetto in vetro, coperture con travature, fascia LED e riflettori, torri
+   faro a traliccio, due maxischermi, cartelloni LED che scorrono, panchine e tunnel gonfiabile dei giocatori
    ===================================================================== */
+const STAND = { rows: 12, step: 2.2, rise: 1.25, edgeX: 60, edgeZN: -46, edgeZS: 36, roofIn: 6, roofY: 21.5 };
+// Scalinate tra i settori (posizione lungo la fila): tribune lunghe (z), curva nord e tribuna sud (x)
+const AISLES = { side: [-40, -26, -12, 2, 16, 30], north: [-56, -42, -28, -14, 0, 14, 28, 42, 56], south: [-54, -40, -26, -12, 12, 26, 40, 54] };
+const TUNNEL_HW = 4.4; // mezza larghezza del tunnel degli spogliatoi (muri compresi)
+const ROOF_T = 0.8;
+
+function roundRectPath(g, x, y, w, h, r) {
+  g.beginPath();
+  g.moveTo(x + r, y);
+  g.arcTo(x + w, y, x + w, y + h, r);
+  g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r);
+  g.arcTo(x, y, x + w, y, r);
+  g.closePath();
+}
+
+/** Luminanza approssimata di un colore 0xRRGGBB (0..1). */
+const lum = (c) => (((c >> 16) & 255) * 0.299 + ((c >> 8) & 255) * 0.587 + (c & 255) * 0.114) / 255;
+
+/** Ruota (prima inclinazione rx, poi direzione ry) e sposta una geometria: per oggetti orientati in diagonale. */
+function placeGeo(geo, x, y, z, ry = 0, rx = 0) {
+  if (rx) geo.rotateX(rx);
+  if (ry) geo.rotateY(ry);
+  geo.translate(x, y, z);
+  return geo;
+}
+
+/** Quadrilatero da 4 vertici (in senso antiorario visto dal lato anteriore). */
+function quadGeo(a, b, c, d) {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute([...a, ...b, ...c, ...d], 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
+  geo.setIndex([0, 1, 2, 0, 2, 3]);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Testo su una tela grande quanto il pannello (niente lettere stirate), adattato alla larghezza. */
+function stadiumSignTexture(text, w, h, color = '#ffffff', bg = 'rgba(16,22,40,0.96)') {
+  const H = 128, W = Math.round((H * w) / h);
+  return canvasTexture(W, H, (g) => {
+    g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    g.fillStyle = color; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const label = tr(text);
+    let px = 74;
+    g.font = `700 ${px}px Oswald, Impact, sans-serif`;
+    while (g.measureText(label).width > W * 0.9 && px > 20) { px -= 3; g.font = `700 ${px}px Oswald, Impact, sans-serif`; }
+    g.fillText(label, W / 2, H / 2 + 3);
+  });
+}
+
+/** Texture e materiali dello stadio, nei colori delle squadre. */
+function stadiumMaterials(st) {
+  const home = st.teams[0], away = st.teams[1] || st.teams[0];
+  const seatTex = canvasTexture(64, 64, (g) => {
+    g.clearRect(0, 0, 64, 64);
+    g.fillStyle = '#ffffff'; roundRectPath(g, 9, 3, 46, 31, 9); g.fill();
+    g.fillStyle = 'rgba(0,0,0,0.22)'; g.fillRect(11, 27, 42, 6);
+    g.fillStyle = '#e6e6e6'; roundRectPath(g, 6, 36, 52, 9, 4); g.fill();
+    g.fillStyle = '#6a6a6a'; g.fillRect(28, 45, 8, 19);
+  });
+  const netTex = canvasTexture(128, 128, (g) => {
+    g.clearRect(0, 0, 128, 128);
+    g.strokeStyle = 'rgba(255,255,255,0.95)'; g.lineWidth = 3;
+    for (let i = 0; i < 8; i++) {
+      const p = i * 16 + 8;
+      g.beginPath(); g.moveTo(p, 0); g.lineTo(p, 128); g.stroke();
+      g.beginPath(); g.moveTo(0, p); g.lineTo(128, p); g.stroke();
+    }
+  });
+  const trussTex = canvasTexture(256, 256, (g) => {
+    g.fillStyle = '#c9cdd3'; g.fillRect(0, 0, 256, 256);
+    g.fillStyle = '#b8bdc4'; for (let y = 32; y < 256; y += 64) g.fillRect(0, y, 256, 6);
+    g.strokeStyle = '#5d636c'; g.lineWidth = 9;
+    g.beginPath(); g.moveTo(0, 18); g.lineTo(256, 18); g.moveTo(0, 238); g.lineTo(256, 238); g.stroke();
+    g.lineWidth = 6;
+    g.beginPath(); g.moveTo(0, 18); g.lineTo(128, 238); g.lineTo(256, 18); g.moveTo(0, 18); g.lineTo(0, 238); g.moveTo(128, 18); g.lineTo(128, 238); g.stroke();
+  });
+  const latticeTex = canvasTexture(64, 256, (g) => {
+    g.clearRect(0, 0, 64, 256);
+    g.fillStyle = '#ffffff';
+    g.fillRect(0, 0, 7, 256); g.fillRect(57, 0, 7, 256);
+    for (let y = 0; y < 256; y += 64) g.fillRect(0, y, 64, 5);
+    g.strokeStyle = '#ffffff'; g.lineWidth = 4;
+    for (let y = 0; y < 256; y += 64) { g.beginPath(); g.moveTo(5, y + 3); g.lineTo(59, y + 61); g.moveTo(59, y + 3); g.lineTo(5, y + 61); g.stroke(); }
+  });
+  const lampTex = canvasTexture(256, 128, (g) => {
+    g.fillStyle = '#16191e'; g.fillRect(0, 0, 256, 128);
+    for (let j = 0; j < 4; j++) for (let i = 0; i < 8; i++) {
+      const x = 16 + i * 32, y = 16 + j * 32;
+      const gr = g.createRadialGradient(x, y, 1, x, y, 14);
+      gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.55, '#fff3d0'); gr.addColorStop(1, '#3a3428');
+      g.fillStyle = gr; g.beginPath(); g.arc(x, y, 13, 0, Math.PI * 2); g.fill();
+    }
+  });
+  // Cartelloni LED a bordo campo (scorrono): 6 pubblicità da 5 m in 30 m
+  const ads = ['STREET FOR PARADISE', 'SFP SPORT', st.name.toUpperCase(), `${tr('FORZA')} ${home.name.toUpperCase()}`, 'SFP TV', away.name.toUpperCase()];
+  const adBg = ['#0b2a5b', '#b3122a', '#123a2b', hexStr(home.c1), '#2b2b30', hexStr(away.c1)];
+  const adTex = canvasTexture(2048, 64, (g, W, H) => {
+    ads.forEach((a, i) => {
+      const x0 = (i * W) / 6, cw = W / 6;
+      g.fillStyle = adBg[i]; g.fillRect(x0, 0, cw, H);
+      g.fillStyle = lum(parseInt(adBg[i].slice(1), 16)) > 0.6 ? '#111111' : '#ffffff';
+      let px = 30;
+      g.font = `700 ${px}px Oswald, Inter, sans-serif`;
+      while (g.measureText(a).width > cw * 0.9 && px > 12) { px -= 2; g.font = `700 ${px}px Oswald, Inter, sans-serif`; }
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(a, x0 + cw / 2, H / 2 + 2);
+    });
+    g.fillStyle = 'rgba(0,0,0,0.3)';
+    for (let x = 0; x < W; x += 4) g.fillRect(x, 0, 1, H);
+    for (let y = 0; y < H; y += 4) g.fillRect(0, y, W, 1);
+  });
+  // Fascia LED tra i due anelli delle tribune: colori di casa, nome della squadra e dello stadio
+  const band = lum(home.c1) < 0.12 ? home.c2 : home.c1;
+  const bandTex = canvasTexture(2048, 64, (g, W, H) => {
+    const gr = g.createLinearGradient(0, 0, W, 0);
+    gr.addColorStop(0, hexStr(band)); gr.addColorStop(0.5, '#05070b'); gr.addColorStop(1, hexStr(band));
+    g.fillStyle = gr; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#ffffff'; g.font = '700 34px Oswald, Inter, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const words = [home.name.toUpperCase(), '★', st.name.toUpperCase(), '★'];
+    words.forEach((t, i) => g.fillText(t, ((i + 0.5) * W) / 4, H / 2 + 2));
+    g.fillStyle = 'rgba(0,0,0,0.35)';
+    for (let x = 0; x < W; x += 4) g.fillRect(x, 0, 1, H);
+    for (let y = 0; y < H; y += 4) g.fillRect(0, y, W, 1);
+  });
+  const c2 = lum(home.c2) > 0.92 ? 0xe9ebee : home.c2;
+  return {
+    seatTex, adTex, bandTex,
+    concrete: std(0x8d9096, { roughness: 0.92 }),
+    step: std(0xa9acb2, { roughness: 0.88 }),
+    nosing: std(0xf2c230, { roughness: 0.6 }),
+    back: std(0x7b7f86, { roughness: 0.9 }),
+    seat1: new THREE.MeshStandardMaterial({ color: home.c1, map: seatTex, alphaTest: 0.5, roughness: 0.5 }),
+    seat2: new THREE.MeshStandardMaterial({ color: c2, map: seatTex, alphaTest: 0.5, roughness: 0.5 }),
+    glass: new THREE.MeshStandardMaterial({ color: 0xbfd8e6, transparent: true, opacity: 0.22, roughness: 0.05, metalness: 0.1, depthWrite: false, side: THREE.DoubleSide }),
+    steel: std(0x8a9098, { metalness: 0.7, roughness: 0.4 }),
+    dark: std(0x23272d, { metalness: 0.5, roughness: 0.5 }),
+    roof: new THREE.MeshStandardMaterial({ color: 0xdfe3e8, map: trussTex, roughness: 0.75, metalness: 0.2 }),
+    ledRoof: new THREE.MeshStandardMaterial({ color: band, emissive: band, emissiveIntensity: 1.2, roughness: 0.4 }),
+    roofLamp: new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff3da, emissiveIntensity: 2.6 }),
+    lamps: new THREE.MeshStandardMaterial({ color: 0xffffff, map: lampTex, emissive: 0xffffff, emissiveMap: lampTex, emissiveIntensity: 2.2, roughness: 0.4 }),
+    lattice: new THREE.MeshStandardMaterial({ color: 0x9aa1a9, map: latticeTex, alphaTest: 0.5, side: THREE.DoubleSide, metalness: 0.6, roughness: 0.45 }),
+    white: std(0xffffff, { roughness: 0.35 }),
+    net: new THREE.MeshStandardMaterial({ color: 0xffffff, map: netTex, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.9 }),
+    flag: std(home.c1, { roughness: 0.7, side: THREE.DoubleSide }),
+    ads: new THREE.MeshStandardMaterial({ color: 0xffffff, map: adTex, emissive: 0xffffff, emissiveMap: adTex, emissiveIntensity: 0.55, roughness: 0.6 }),
+    band: new THREE.MeshStandardMaterial({ color: 0xffffff, map: bandTex, emissive: 0xffffff, emissiveMap: bandTex, emissiveIntensity: 0.7, roughness: 0.5 }),
+    perspex: new THREE.MeshStandardMaterial({ color: 0xcfe3f0, transparent: true, opacity: 0.3, roughness: 0.08, depthWrite: false, side: THREE.DoubleSide }),
+    benchHome: std(home.c1, { roughness: 0.45 }),
+    benchAway: std(away.c1, { roughness: 0.45 }),
+    inflatable: std(home.c1, { roughness: 0.45, side: THREE.DoubleSide }),
+    inflatable2: std(c2, { roughness: 0.4 }),
+  };
+}
+
+/** Prato con le strisce del taglio (5 m) e un leggero motivo a scacchi, segnatura completa e aree tecniche. */
+function stadiumGrass() {
+  const W = 2048, H = 1400; // 120 × 82 m (x −60..60, z −46..36)
+  return canvasTexture(W, H, (g) => {
+    const ppm = W / 120;
+    const X = (x) => ((x + 60) / 120) * W, Z = (z) => ((z + 46) / 82) * H;
+    for (let i = 0; i < 24; i++) {
+      for (let j = 0; j < 11; j++) {
+        const base = i % 2 ? [62, 142, 64] : [52, 124, 54];
+        const k = j % 2 ? 1.035 : 0.975;
+        g.fillStyle = `rgb(${Math.round(base[0] * k)},${Math.round(base[1] * k)},${Math.round(base[2] * k)})`;
+        g.fillRect(X(-60 + i * 5), Z(-46 + j * 8), 5 * ppm + 1, 8 * ppm + 1);
+      }
+    }
+    for (let i = 0; i < 26000; i++) {
+      g.fillStyle = Math.random() < 0.5 ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.04)';
+      g.fillRect(Math.random() * W, Math.random() * H, 2, 2);
+    }
+    g.strokeStyle = 'rgba(255,255,255,0.95)';
+    g.fillStyle = 'rgba(255,255,255,0.95)';
+    g.lineWidth = 3;
+    const cz = -6;
+    const arc = (x, z, r, a0, a1) => { g.beginPath(); g.arc(X(x), Z(z), r * ppm, a0, a1); g.stroke(); };
+    const spot = (x, z) => { g.beginPath(); g.arc(X(x), Z(z), 0.2 * ppm, 0, Math.PI * 2); g.fill(); };
+    const rect = (x0, z0, x1, z1) => g.strokeRect(X(Math.min(x0, x1)), Z(Math.min(z0, z1)), Math.abs(x1 - x0) * ppm, Math.abs(z1 - z0) * ppm);
+    rect(-50, cz - 32, 50, cz + 32);
+    g.beginPath(); g.moveTo(X(0), Z(cz - 32)); g.lineTo(X(0), Z(cz + 32)); g.stroke();
+    arc(0, cz, 9.15, 0, Math.PI * 2);
+    spot(0, cz);
+    for (const s of [-1, 1]) {
+      const gx = s * 50;
+      rect(gx, cz - 20.16, gx - s * 16.5, cz + 20.16);
+      rect(gx, cz - 9.16, gx - s * 5.5, cz + 9.16);
+      spot(s * 39, cz);
+      if (s > 0) arc(39, cz, 9.15, Math.PI - 0.927, Math.PI + 0.927);
+      else arc(-39, cz, 9.15, -0.927, 0.927);
+      // Archi d'angolo (1 m)
+      if (s > 0) { arc(50, cz - 32, 1, Math.PI / 2, Math.PI); arc(50, cz + 32, 1, Math.PI, Math.PI * 1.5); }
+      else { arc(-50, cz - 32, 1, 0, Math.PI / 2); arc(-50, cz + 32, 1, Math.PI * 1.5, Math.PI * 2); }
+    }
+    // Aree tecniche tratteggiate davanti alle panchine
+    g.setLineDash([12, 9]);
+    g.lineWidth = 2.5;
+    for (const s of [-1, 1]) {
+      const xa = s * 5.5, xb = s * 14.5;
+      g.beginPath();
+      g.moveTo(X(xa), Z(32.4)); g.lineTo(X(xa), Z(27)); g.lineTo(X(xb), Z(27)); g.lineTo(X(xb), Z(32.4));
+      g.stroke();
+    }
+    g.setLineDash([]);
+  });
+}
+
 export function buildStadium(I, ctx) {
   const w = 170, d = 124, h = 40;
-  const st = ctx.stadium || { name: 'Stadio', teams: [{ c1: 0x2b62c4, c2: 0xffffff }, { c1: 0xd8202a, c2: 0xffffff }] };
+  const st = ctx.stadium || { name: 'Stadio', teams: [{ name: 'Casa', c1: 0x2b62c4, c2: 0xffffff }, { name: 'Ospiti', c1: 0xd8202a, c2: 0xffffff }] };
+  const home = st.teams[0];
   const rng = I.rng;
-  // Cielo (sfera con gradiente serale) e luci
+  const { rows, step, rise, edgeX, edgeZN, edgeZS, roofIn, roofY } = STAND;
+  // Cielo (sfera con gradiente serale) e luci: ambiente, sole, 4 torri faro e 2 luci nel tunnel (sempre le stesse)
   const skyTex = canvasTexture(16, 256, (g, W, H) => {
     const gr = g.createLinearGradient(0, 0, 0, H);
     gr.addColorStop(0, '#0b1830'); gr.addColorStop(0.45, '#27466e'); gr.addColorStop(0.62, '#f2a35e'); gr.addColorStop(1, '#3a2a28');
@@ -317,132 +532,305 @@ export function buildStadium(I, ctx) {
   const sun = new THREE.DirectionalLight(0xfff2dd, 2.2);
   sun.position.set(40, 80, 30);
   I.group.add(sun);
-  // Prato con strisce e linee
-  const grass = canvasTexture(1024, 680, (g, W, H) => {
-    for (let i = 0; i < 20; i++) { g.fillStyle = i % 2 ? '#3f8f40' : '#367f37'; g.fillRect((i * W) / 20, 0, W / 20 + 1, H); }
-    for (let i = 0; i < 4000; i++) { g.fillStyle = `rgba(0,0,0,${rng() * 0.05})`; g.fillRect(rng() * W, rng() * H, 2, 2); }
-    const sx = W / 112, sz = H / 76;
-    const X = (x) => (x + 56) * sx, Z = (z) => (z + 38) * sz;
-    g.strokeStyle = '#ffffff'; g.lineWidth = 3;
-    g.strokeRect(X(-50), Z(-32), 100 * sx, 64 * sz);
-    g.beginPath(); g.moveTo(X(0), Z(-32)); g.lineTo(X(0), Z(32)); g.stroke();
-    g.beginPath(); g.arc(X(0), Z(0), 9.15 * sx, 0, Math.PI * 2); g.stroke();
-    for (const s of [-1, 1]) {
-      g.strokeRect(s < 0 ? X(-50) : X(50 - 16.5), Z(-20.15), 16.5 * sx, 40.3 * sz);
-      g.strokeRect(s < 0 ? X(-50) : X(50 - 5.5), Z(-9.15), 5.5 * sx, 18.3 * sz);
-      g.beginPath(); g.arc(X(s * 39), Z(0), 9.15 * sx, s < 0 ? -0.93 : Math.PI - 0.93, s < 0 ? 0.93 : Math.PI + 0.93); g.stroke();
-    }
-  });
-  const pitch = I.mesh(new THREE.PlaneGeometry(112, 76), new THREE.MeshStandardMaterial({ map: grass, roughness: 0.95 }), 0, 0.01, -6);
+
+  const M = stadiumMaterials(st);
+  const B = new Batch();
+  // Tutti i collider nuovi dello stadio in un solo corpo statico composto
+  const body = new CANNON.Body({ mass: 0, type: CANNON.Body.STATIC, material: I.staticMaterial });
+  const solid = (bw, bh, bd, x, y, z) => body.addShape(new CANNON.Box(new CANNON.Vec3(bw / 2, bh / 2, bd / 2)), new CANNON.Vec3(x, y, z));
+
+  // Prato rigato fino ai cartelloni (120 × 82 m) e piazzale sotto le tribune
+  const pitch = I.mesh(new THREE.PlaneGeometry(120, 82), new THREE.MeshStandardMaterial({ map: stadiumGrass(), roughness: 0.92 }), 0, 0.01, -5);
   pitch.rotation.x = -Math.PI / 2;
-  const apron = I.mesh(new THREE.PlaneGeometry(w, d), std(0x2d6b33, { roughness: 1 }), 0, 0.0, 0);
+  const apron = I.mesh(new THREE.PlaneGeometry(w + 40, d + 40), std(0x5b5f64, { roughness: 1 }), 0, -0.02, -5);
   apron.rotation.x = -Math.PI / 2;
-  // Porte
-  const postMat = std(0xffffff, { roughness: 0.35 });
+
+  // Porte: pali e traversa, telaio, rete (fondo, tetto e fianchi) che ferma anche il giocatore
   for (const s of [-1, 1]) {
-    const gx = s * 50;
-    I.box(0.12, 2.44, 0.12, postMat, gx, 1.22, -6 - 3.66, { solid: true });
-    I.box(0.12, 2.44, 0.12, postMat, gx, 1.22, -6 + 3.66, { solid: true });
-    I.box(0.12, 0.12, 7.44, postMat, gx, 2.44, -6);
-    const net = I.mesh(new THREE.BoxGeometry(2, 2.4, 7.3), new THREE.MeshStandardMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: 0.6 }), gx + s * 1, 1.2, -6);
-    void net;
-  }
-  // Tribune a gradoni sui 4 lati (con collider del muretto) e tunnel degli spogliatoi a sud
-  const concrete = std(0x8d9096, { roughness: 0.9 });
-  const seatCols = [0x2b62c4, 0xd8d8d8];
-  const rows = 12, step = 2.2, rise = 1.25;
-  const edgeX = 60, edgeZN = -46, edgeZS = 36; // bordo interno delle tribune
-  const spots = [];
-  const sideRow = (r, axis, sign) => {
-    const y = (r + 1) * rise;
-    const seat = std(seatCols[r % 2] === 0x2b62c4 ? st.teams[0].c1 : 0xd8d8d8, { roughness: 0.6 });
-    if (axis === 'x') {
-      const x = sign * (edgeX + r * step + step / 2);
-      I.box(step, y, edgeZS - edgeZN + 2 * (r + 1) * step, concrete, x, y / 2, (edgeZN + edgeZS) / 2);
-      I.box(step * 0.9, 0.12, edgeZS - edgeZN + 2 * r * step, seat, x, y + 0.06, (edgeZN + edgeZS) / 2);
-      for (let z = edgeZN + 2; z < edgeZS - 2; z += 1.0) if (rng() < 0.86) spots.push({ x, y: y + 0.1, z: z + rng() * 0.3, ry: sign > 0 ? -Math.PI / 2 : Math.PI / 2 });
-    } else {
-      const z = sign < 0 ? edgeZN - r * step - step / 2 : edgeZS + r * step + step / 2;
-      const len = 2 * (edgeX + r * step);
-      if (sign > 0) {
-        // Tunnel al centro della tribuna sud (x ∈ [-4, 4])
-        const half = (len / 2 - 4) / 2;
-        for (const sx of [-1, 1]) {
-          I.box(len / 2 - 4, y, step, concrete, sx * (4 + half), y / 2, z);
-          I.box(len / 2 - 4, 0.12, step * 0.9, seat, sx * (4 + half), y + 0.06, z);
-        }
-      } else {
-        I.box(len, y, step, concrete, 0, y / 2, z);
-        I.box(len, 0.12, step * 0.9, seat, 0, y + 0.06, z);
-      }
-      for (let x = -len / 2 + 2; x < len / 2 - 2; x += 1.0) {
-        if (sign > 0 && Math.abs(x) < 5) continue;
-        if (rng() < 0.86) spots.push({ x: x + rng() * 0.3, y: y + 0.1, z, ry: sign < 0 ? 0 : Math.PI });
-      }
+    const gx = s * 50, cz = -6, hw = 3.66, gh = 2.44, depth = 2.0;
+    for (const pz of [cz - hw - 0.06, cz + hw + 0.06]) {
+      B.cyl(M.white, 0.06, 0.06, gh, 12, gx, gh / 2, pz);
+      solid(0.14, gh, 0.14, gx, gh / 2, pz);
+      B.cyl(M.steel, 0.025, 0.025, gh, 6, gx + s * depth, gh / 2, pz);
+      B.cyl(M.steel, 0.025, 0.025, depth, 6, gx + s * depth / 2, gh - 0.02, pz, 0, 0, Math.PI / 2);
     }
+    B.cyl(M.white, 0.06, 0.06, 2 * hw + 0.24, 12, gx, gh, cz, Math.PI / 2, 0, 0);
+    B.cyl(M.steel, 0.025, 0.025, 2 * hw, 6, gx + s * depth, gh - 0.03, cz, Math.PI / 2, 0, 0);
+    B.add(M.net, new THREE.PlaneGeometry(2 * hw, gh), gx + s * depth, gh / 2, cz, 0, Math.PI / 2, 0, [2 * hw, gh]);
+    B.add(M.net, new THREE.PlaneGeometry(depth, 2 * hw), gx + s * depth / 2, gh, cz, -Math.PI / 2, 0, 0, [depth, 2 * hw]);
+    for (const pz of [cz - hw, cz + hw]) B.add(M.net, new THREE.PlaneGeometry(depth, gh), gx + s * depth / 2, gh / 2, pz, 0, 0, 0, [depth, gh]);
+    solid(0.1, gh, 2 * hw + 0.2, gx + s * (depth + 0.05), gh / 2, cz);
+    for (const pz of [cz - hw - 0.05, cz + hw + 0.05]) solid(depth, gh, 0.1, gx + s * depth / 2, gh / 2, pz);
+  }
+  // Bandierine del calcio d'angolo
+  for (const fx of [-50, 50]) for (const fz of [-38, 26]) {
+    B.cyl(M.white, 0.022, 0.022, 1.6, 6, fx, 0.8, fz);
+    B.add(M.flag, new THREE.PlaneGeometry(0.45, 0.32), fx - Math.sign(fx) * 0.24, 1.42, fz);
+  }
+
+  // Tribune a gradoni sui 4 lati: sedili (strisce di schienali nei colori di casa), scalinate con i bordi gialli,
+  // pubblico (non sulle scalinate) e, a sud, il tunnel degli spogliatoi che passa sotto le file più alte
+  const spots = [];
+  const nearAisle = (v, list) => list.some((a) => Math.abs(v - a) < 0.75);
+  const segments = (a, b, list, gaps = []) => {
+    const cuts = [...list.map((c) => [c - 0.6, c + 0.6]), ...gaps].filter(([u, v]) => v > a && u < b).sort((p, q) => p[0] - q[0]);
+    const out = [];
+    let cur = a;
+    for (const [u, v] of cuts) { if (u > cur + 0.3) out.push([cur, u]); cur = Math.max(cur, v); }
+    if (b > cur + 0.3) out.push([cur, b]);
+    return out;
   };
-  for (let r = 0; r < rows; r++) { sideRow(r, 'x', -1); sideRow(r, 'x', 1); sideRow(r, 'z', -1); sideRow(r, 'z', 1); }
-  // Muretto perimetrale (collider) con cartelloni pubblicitari
-  const adTex = canvasTexture(1024, 64, (g, W, H) => {
-    const ads = ['STREET FOR PARADISE', 'SFP SPORT', st.name.toUpperCase(), 'FORZA ' + st.teams[0].name.toUpperCase()];
-    ads.forEach((a, i) => {
-      g.fillStyle = ['#0b2a5b', '#b3122a', '#123a2b', '#2b2b30'][i]; g.fillRect((i * W) / 4, 0, W / 4, H);
-      g.fillStyle = '#fff'; g.font = '700 26px Oswald, Inter, sans-serif'; g.textAlign = 'center'; g.fillText(a, ((i + 0.5) * W) / 4, 42);
-    });
-  }, 6, 1);
-  const adMat = new THREE.MeshStandardMaterial({ map: adTex, emissive: 0xffffff, emissiveMap: adTex, emissiveIntensity: 0.5, roughness: 0.6 });
-  I.box(2 * edgeX, 1.1, 0.3, adMat, 0, 0.55, edgeZN + 0.2, { solid: true });
-  I.box(0.3, 1.1, edgeZS - edgeZN, adMat, -edgeX + 0.2, 0.55, (edgeZN + edgeZS) / 2, { solid: true });
-  I.box(0.3, 1.1, edgeZS - edgeZN, adMat, edgeX - 0.2, 0.55, (edgeZN + edgeZS) / 2, { solid: true });
-  for (const sx of [-1, 1]) I.box(edgeX - 5, 1.1, 0.3, adMat, sx * (5 + (edgeX - 5) / 2), 0.55, edgeZS - 0.2, { solid: true });
-  // Tunnel: pareti e copertura fino all'uscita
-  const tunnelMat = std(0x55595f, { roughness: 0.8 });
-  for (const sx of [-1, 1]) I.box(0.4, 4, d / 2 - edgeZS, tunnelMat, sx * 4.2, 2, (edgeZS + d / 2) / 2, { wall: true });
-  I.box(8.8, 0.4, d / 2 - edgeZS - 4, tunnelMat, 0, 4.2, (edgeZS + 4 + d / 2) / 2);
-  I.light(0, 3.6, d / 2 - 8, 0xfff2dd, 14, { fixture: 'panel', distance: 18 });
-  I.light(0, 3.6, edgeZS + 8, 0xfff2dd, 14, { fixture: 'panel', distance: 18 });
-  exitDoor(I, d, tunnelMat);
-  // Pubblico
-  I.stadiumCrowd = crowd(I, spots, [st.teams[0].c1, st.teams[0].c2, st.teams[0].c1, 0x2a2a2e, 0xd8d8d8, st.teams[1].c1], 1.15);
-  // Torri faro
-  const lampMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff6dd, emissiveIntensity: 2.4 });
+  for (const s of [-1, 1]) for (let r = 0; r < rows; r++) {
+    // Tribune lunghe (ovest/est), girano anche negli angoli
+    const y = (r + 1) * rise;
+    const xc = s * (edgeX + r * step + step / 2);
+    const z0 = edgeZN - (r + 1) * step, z1 = edgeZS + (r + 1) * step;
+    B.box(M.concrete, step, y, z1 - z0, xc, y / 2, (z0 + z1) / 2);
+    const seat = r < 6 ? M.seat1 : M.seat2;
+    for (const [a, b] of segments(z0 + 0.4, z1 - 0.4, AISLES.side)) {
+      B.add(seat, new THREE.PlaneGeometry(b - a, 0.75), xc + s * 0.35, y + 0.375, (a + b) / 2, 0, s > 0 ? -Math.PI / 2 : Math.PI / 2, 0, [(b - a) / 0.55, 1]);
+    }
+    for (const az of AISLES.side) {
+      B.box(M.step, step / 2, rise / 2, 1.2, xc + (s * step) / 4, y + rise / 4, az);
+      B.box(M.nosing, 0.06, 0.025, 1.2, xc - s * (step / 2 - 0.03), y + 0.012, az);
+      B.box(M.nosing, 0.06, 0.025, 1.2, xc + s * 0.03, y + rise / 2 + 0.012, az);
+    }
+    for (let z = edgeZN + 2; z < edgeZS - 2; z += 1.0) {
+      const zz = z + rng() * 0.3;
+      if (rng() < 0.86 && !nearAisle(zz, AISLES.side)) spots.push({ x: xc, y: y + 0.1, z: zz, ry: s > 0 ? -Math.PI / 2 : Math.PI / 2 });
+    }
+  }
+  for (const s of [-1, 1]) for (let r = 0; r < rows; r++) {
+    // Curva nord (s = −1) e tribuna sud con il tunnel (s = +1)
+    const y = (r + 1) * rise;
+    const zc = s < 0 ? edgeZN - r * step - step / 2 : edgeZS + r * step + step / 2;
+    const half = edgeX + r * step;
+    const aisles = s < 0 ? AISLES.north : AISLES.south;
+    const open = s > 0 && y < 4.8; // le prime file lasciano il tunnel scoperto, le altre ci passano sopra
+    if (s > 0) {
+      for (const sx of [-1, 1]) B.box(M.concrete, half - TUNNEL_HW, y, step, sx * (TUNNEL_HW + (half - TUNNEL_HW) / 2), y / 2, zc);
+      if (!open) B.box(M.concrete, 2 * TUNNEL_HW, y - 4.6, step, 0, 4.6 + (y - 4.6) / 2, zc);
+    } else B.box(M.concrete, 2 * half, y, step, 0, y / 2, zc);
+    const seat = r < 6 ? M.seat1 : M.seat2;
+    const gaps = open ? [[-TUNNEL_HW - 0.1, TUNNEL_HW + 0.1]] : [];
+    for (const [a, b] of segments(-half + 0.4, half - 0.4, aisles, gaps)) {
+      B.add(seat, new THREE.PlaneGeometry(b - a, 0.75), (a + b) / 2, y + 0.375, zc + s * 0.35, 0, s < 0 ? 0 : Math.PI, 0, [(b - a) / 0.55, 1]);
+    }
+    for (const ax of aisles) {
+      if (Math.abs(ax) > half - 0.6) continue;
+      B.box(M.step, 1.2, rise / 2, step / 2, ax, y + rise / 4, zc + (s * step) / 4);
+      B.box(M.nosing, 1.2, 0.025, 0.06, ax, y + 0.012, zc - s * (step / 2 - 0.03));
+      B.box(M.nosing, 1.2, 0.025, 0.06, ax, y + rise / 2 + 0.012, zc + s * 0.03);
+    }
+    for (let x = -half + 2; x < half - 2; x += 1.0) {
+      const xx = x + rng() * 0.3;
+      if (open && Math.abs(xx) < TUNNEL_HW + 0.6) continue;
+      if (rng() < 0.86 && !nearAisle(xx, aisles)) spots.push({ x: xx, y: y + 0.1, z: zc, ry: s < 0 ? 0 : Math.PI });
+    }
+  }
+  // Parapetto in vetro con corrimano davanti alla prima fila
+  const glassY = rise + 0.425;
+  for (const s of [-1, 1]) {
+    B.add(M.glass, new THREE.PlaneGeometry(edgeZS - edgeZN, 0.85), s * (edgeX + 0.07), glassY, (edgeZN + edgeZS) / 2, 0, Math.PI / 2, 0);
+    B.cyl(M.steel, 0.035, 0.035, edgeZS - edgeZN, 6, s * (edgeX + 0.07), rise + 0.87, (edgeZN + edgeZS) / 2, Math.PI / 2, 0, 0);
+  }
+  B.add(M.glass, new THREE.PlaneGeometry(2 * edgeX, 0.85), 0, glassY, edgeZN - 0.07);
+  B.cyl(M.steel, 0.035, 0.035, 2 * edgeX, 6, 0, rise + 0.87, edgeZN - 0.07, 0, 0, Math.PI / 2);
+  for (const sx of [-1, 1]) {
+    const len = edgeX - TUNNEL_HW, cx = sx * (TUNNEL_HW + len / 2);
+    B.add(M.glass, new THREE.PlaneGeometry(len, 0.85), cx, glassY, edgeZS + 0.07);
+    B.cyl(M.steel, 0.035, 0.035, len, 6, cx, rise + 0.87, edgeZS + 0.07, 0, 0, Math.PI / 2);
+  }
+  // Fascia LED tra il primo e il secondo anello (alzata della 7ª fila)
+  const bandY = 6.5 * rise, bandH = 1.1, rIn = 6 * step;
+  for (const s of [-1, 1]) {
+    const len = edgeZS - edgeZN + 2 * rIn;
+    B.add(M.band, new THREE.PlaneGeometry(len, bandH), s * (edgeX + rIn - 0.03), bandY, (edgeZN + edgeZS) / 2, 0, s > 0 ? -Math.PI / 2 : Math.PI / 2, 0, [len / 24, 1]);
+  }
+  for (const s of [-1, 1]) {
+    const len = 2 * (edgeX + rIn);
+    B.add(M.band, new THREE.PlaneGeometry(len, bandH), 0, bandY, s < 0 ? edgeZN - rIn + 0.03 : edgeZS + rIn - 0.03, 0, s < 0 ? 0 : Math.PI, 0, [len / 24, 1]);
+  }
+  // Muri di fondo e coperture con travature, fascia LED sul bordo e riflettori sotto la gronda
+  const outer = rows * step; // profondità delle tribune
+  const wallH = roofY - ROOF_T / 2 - rows * rise, wallY = rows * rise + wallH / 2;
+  const zA = edgeZN - outer, zB = edgeZS + outer;
+  for (const s of [-1, 1]) {
+    B.box(M.back, 0.4, wallH, zB - zA, s * (edgeX + outer + 0.2), wallY, (zA + zB) / 2);
+    const x0 = edgeX + roofIn, x1 = edgeX + outer + 1;
+    B.box(M.roof, x1 - x0, ROOF_T, zB - zA + 2, s * (x0 + x1) / 2, roofY, (zA + zB) / 2, 0, [(x1 - x0) / 6, (zB - zA + 2) / 6]);
+    const ez0 = edgeZN - roofIn, ez1 = edgeZS + roofIn;
+    B.box(M.ledRoof, 0.3, 1.2, ez1 - ez0, s * (x0 - 0.15), roofY - 0.2, (ez0 + ez1) / 2);
+    for (let z = ez0 + 3; z < ez1 - 2; z += 7) B.box(M.roofLamp, 0.7, 0.3, 1.3, s * (x0 + 1.4), roofY - ROOF_T / 2 - 0.15, z);
+  }
+  for (const s of [-1, 1]) {
+    const zIn = s < 0 ? edgeZN - roofIn : edgeZS + roofIn, zOut = s < 0 ? zA - 1 : zB + 1;
+    const xr = edgeX + roofIn;
+    B.box(M.back, 2 * (edgeX + outer + 0.4), wallH, 0.4, 0, wallY, s < 0 ? zA - 0.2 : zB + 0.2);
+    B.box(M.roof, 2 * xr, ROOF_T, Math.abs(zOut - zIn), 0, roofY, (zIn + zOut) / 2, 0, [(2 * xr) / 6, Math.abs(zOut - zIn) / 6]);
+    B.box(M.ledRoof, 2 * xr + 0.3, 1.2, 0.3, 0, roofY - 0.2, zIn - s * 0.15);
+    for (let x = -xr + 3; x < xr - 2; x += 7) B.box(M.roofLamp, 1.3, 0.3, 0.7, x, roofY - ROOF_T / 2 - 0.15, zIn + s * 1.4);
+  }
+  // Torri faro a traliccio negli angoli con la griglia di lampade (le 4 luci di sempre)
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    const tx = sx * (edgeX + rows * step + 6), tz = sz < 0 ? edgeZN - rows * step - 6 : edgeZS + rows * step + 6;
-    I.box(1.2, 42, 1.2, std(0x6b7078, { metalness: 0.7, roughness: 0.4 }), tx, 21, tz);
-    const panel = I.box(8, 4, 0.5, lampMat, tx, 43, tz);
-    panel.lookAt(I.group.position.x, 0, I.group.position.z - 6);
+    const tx = sx * (edgeX + outer + 6), tz = sz < 0 ? zA - 6 : zB + 6;
+    const mast = new THREE.CylinderGeometry(0.75, 1.7, 42, 4, 1, true);
+    mast.rotateY(Math.PI / 4);
+    B.add(M.lattice, mast, tx, 21, tz, 0, 0, 0, [4, 10]);
+    B.box(M.steel, 0.3, 42, 0.3, tx, 21, tz);
+    const yaw = Math.atan2(-tx, -5 - tz);
+    B.add(M.dark, placeGeo(new THREE.BoxGeometry(10.4, 6.2, 0.6), tx, 43.5, tz, yaw, 0.35));
+    B.add(M.lamps, placeGeo(new THREE.PlaneGeometry(9.8, 5.6).translate(0, 0, 0.31), tx, 43.5, tz, yaw, 0.35));
+    B.add(M.steel, placeGeo(new THREE.BoxGeometry(10.8, 0.15, 2.4), tx, 40, tz, yaw));
     const l = new THREE.PointLight(0xfff6e8, 900, 220, 1.6);
     l.position.set(tx * 0.8, 38, tz * 0.8);
     I.group.add(l);
   }
-  // Tabellone luminoso sulla tribuna nord
+  // Cartelloni LED a bordo campo (scorrono) che chiudono il campo, con l'apertura del tunnel a sud
+  const board = (len, x, z, alongZ) => {
+    if (alongZ) B.box(M.ads, 0.3, 1.1, len, x, 0.55, z, 0, [len / 30, 1]);
+    else B.box(M.ads, len, 1.1, 0.3, x, 0.55, z, 0, [len / 30, 1]);
+    solid(alongZ ? 0.3 : len, 1.1, alongZ ? len : 0.3, x, 0.55, z);
+  };
+  board(2 * edgeX, 0, edgeZN + 0.2, false);
+  board(edgeZS - edgeZN, -edgeX + 0.2, (edgeZN + edgeZS) / 2, true);
+  board(edgeZS - edgeZN, edgeX - 0.2, (edgeZN + edgeZS) / 2, true);
+  for (const sx of [-1, 1]) board(edgeX - TUNNEL_HW, sx * (TUNNEL_HW + (edgeX - TUNNEL_HW) / 2), edgeZS - 0.2, false);
+  I.animators.push((t) => {
+    M.adTex.offset.x = (t * 0.035) % 1;
+    M.bandTex.offset.x = (-t * 0.02) % 1;
+  });
+  // Panchine delle due squadre (casa a ovest del tunnel, ospiti a est) con guscio trasparente
+  const dugout = (xc, seatMat) => {
+    const z0 = 32.4, z1 = edgeZS - 0.36, dz = z1 - z0, zc = (z0 + z1) / 2, wd = 7;
+    B.box(M.step, wd, 0.12, dz, xc, 0.06, zc);
+    B.box(M.step, wd, 0.3, dz / 2, xc, 0.27, zc + dz / 4);
+    for (let row = 0; row < 2; row++) for (let i = 0; i < 9; i++) {
+      const x = xc - wd / 2 + 0.55 + (i * (wd - 1.1)) / 8;
+      const base = row ? 0.42 : 0.12;
+      const zz = row ? z1 - 0.55 : z0 + dz * 0.38;
+      B.box(seatMat, 0.48, 0.08, 0.44, x, base + 0.42, zz);
+      B.box(seatMat, 0.48, 0.55, 0.07, x, base + 0.75, zz + 0.24);
+      B.box(M.dark, 0.06, 0.4, 0.06, x, base + 0.2, zz);
+    }
+    B.box(M.dark, wd, 2.3, 0.08, xc, 1.15, z1 - 0.04);
+    for (const sx of [-1, 1]) {
+      const ex = xc + (sx * wd) / 2;
+      B.box(M.steel, 0.07, 2.3, 0.07, ex, 1.15, z1 - 0.1);
+      B.box(M.steel, 0.07, 1.7, 0.07, ex, 0.85, z0 + 0.05);
+      B.add(M.perspex, quadGeo([ex, 0.1, z1], [ex, 0.1, z0], [ex, 1.7, z0], [ex, 2.3, z1]));
+    }
+    B.add(M.perspex, quadGeo([xc - wd / 2, 2.3, z1], [xc + wd / 2, 2.3, z1], [xc + wd / 2, 1.7, z0], [xc - wd / 2, 1.7, z0]));
+    B.box(M.steel, wd, 0.06, 0.06, xc, 1.7, z0 + 0.05);
+    solid(wd, 2.3, dz, xc, 1.15, zc);
+  };
+  dugout(-10, M.benchHome);
+  dugout(10, M.benchAway);
+  // Tunnel gonfiabile dei giocatori, dall'uscita degli spogliatoi verso il campo
+  const tubeLen = 4.1, tubeZ = edgeZS - tubeLen / 2;
+  const tube = new THREE.CylinderGeometry(3.3, 3.3, tubeLen, 22, 1, true, -Math.PI / 2, Math.PI);
+  tube.rotateX(-Math.PI / 2);
+  tube.scale(1, 0.85, 1);
+  B.add(M.inflatable, tube, 0, 0, tubeZ);
+  for (let k = 0; k < 4; k++) {
+    const ring = new THREE.TorusGeometry(3.3, 0.17, 8, 22, Math.PI);
+    ring.scale(1, 0.85, 1);
+    B.add(M.inflatable2, ring, 0, 0, edgeZS - tubeLen + 0.15 + k * ((tubeLen - 0.3) / 3));
+  }
+  for (const sx of [-1, 1]) solid(0.3, 2.6, tubeLen, sx * 3.35, 1.3, tubeZ);
+  // Tunnel degli spogliatoi: muri, soletta, architrave con il nome dello stadio, luci e uscita
+  const tunnelMat = std(0x55595f, { roughness: 0.8 });
+  for (const sx of [-1, 1]) I.box(0.4, 4.4, d / 2 - edgeZS, tunnelMat, sx * 4.2, 2.2, (edgeZS + d / 2) / 2, { wall: true });
+  B.box(tunnelMat, 2 * TUNNEL_HW, 0.4, d / 2 - edgeZS, 0, 4.4, (edgeZS + d / 2) / 2);
+  B.box(M.concrete, 2 * TUNNEL_HW, 1.6, 0.5, 0, 5.4, edgeZS + 0.25);
+  I.mesh(new THREE.PlaneGeometry(8.4, 1.3), new THREE.MeshBasicMaterial({ map: stadiumSignTexture(st.name.toUpperCase(), 8.4, 1.3), toneMapped: false }), 0, 5.4, edgeZS - 0.02, Math.PI);
+  I.light(0, 3.6, d / 2 - 8, 0xfff2dd, 14, { fixture: 'panel', distance: 18 });
+  I.light(0, 3.6, edgeZS + 8, 0xfff2dd, 14, { fixture: 'panel', distance: 18 });
+  // Postazione TV sul tetto del tunnel (dove le prime file sono aperte): pedana, parapetti in vetro,
+  // due telecamere su colonna con gli operatori (fuori dalla portata del giocatore: niente collider)
+  const deckY = 4.6, deckZ0 = edgeZS + 0.5, deckZ1 = edgeZS + 3 * step, deckL = deckZ1 - deckZ0, deckZc = (deckZ0 + deckZ1) / 2;
+  B.box(M.dark, 2 * TUNNEL_HW - 0.1, 0.06, deckL, 0, deckY + 0.03, deckZc);
+  for (const sx of [-1, 1]) {
+    B.add(M.glass, new THREE.PlaneGeometry(deckL, 0.95), sx * (TUNNEL_HW - 0.08), deckY + 0.52, deckZc, 0, Math.PI / 2, 0);
+    B.cyl(M.steel, 0.035, 0.035, deckL, 6, sx * (TUNNEL_HW - 0.08), deckY + 1.0, deckZc, Math.PI / 2, 0, 0);
+  }
+  for (const sx of [-1, 1]) {
+    const cx = sx * 2.2, cz = edgeZS + 2.0;
+    B.cyl(M.dark, 0.34, 0.38, 0.14, 14, cx, deckY + 0.13, cz);
+    B.cyl(M.steel, 0.06, 0.08, 1.15, 8, cx, deckY + 0.78, cz);
+    B.box(M.dark, 0.34, 0.36, 0.62, cx, deckY + 1.5, cz);
+    B.cyl(M.dark, 0.12, 0.1, 0.42, 14, cx, deckY + 1.52, cz - 0.5, Math.PI / 2, 0, 0);
+    B.cyl(M.glass, 0.085, 0.085, 0.02, 14, cx, deckY + 1.52, cz - 0.72, Math.PI / 2, 0, 0);
+    B.box(M.steel, 0.24, 0.17, 0.12, cx, deckY + 1.75, cz + 0.24);
+    B.box(M.steel, 0.5, 0.03, 0.03, cx, deckY + 1.32, cz + 0.42);
+    const op = makePerson({ ...randomLook(), shirt: 0x1d1d22, pants: 0x2a2a2e, shoes: 0x111111, sleeves: 'long', cap: 0x1d1d22, glasses: null, height: 1.74 });
+    op.position.set(cx + sx * 0.1, deckY + 0.06, cz + 0.85);
+    op.rotation.y = Math.PI;
+    op.traverse((m) => { if (m.isMesh) m.castShadow = true; });
+    I.group.add(op);
+    const opAnim = new HumanAnimator(op);
+    const ph = sx * 1.7;
+    I.animators.push((t, dt) => opAnim.update(dt, { speed: 0, look: Math.sin(t * 0.3 + ph) * 0.25 }));
+  }
+  exitDoor(I, d, tunnelMat);
+  // Pubblico
+  I.stadiumCrowd = crowd(I, spots, [home.c1, home.c2, home.c1, 0x2a2a2e, 0xd8d8d8, (st.teams[1] || home).c1], 1.15);
+
+  // Maxischermi appesi alle coperture nord e sud (stessa immagine: punteggio e messaggi)
   const sbCanvas = document.createElement('canvas');
   sbCanvas.width = 1024; sbCanvas.height = 384;
   const sbTex = new THREE.CanvasTexture(sbCanvas);
   sbTex.colorSpace = THREE.SRGBColorSpace;
+  sbTex.anisotropy = 4;
+  const away = st.teams[1] || home;
   const drawBoard = (title, sub) => {
     const g = sbCanvas.getContext('2d');
-    g.fillStyle = '#05070b'; g.fillRect(0, 0, 1024, 384);
-    g.fillStyle = '#ffd24a'; g.font = '700 66px Oswald, Inter, sans-serif'; g.textAlign = 'center';
-    g.fillText(title, 512, 150);
-    g.fillStyle = '#ffffff'; g.font = '500 44px Inter, sans-serif';
-    g.fillText(sub, 512, 250);
+    g.fillStyle = '#04060a'; g.fillRect(0, 0, 1024, 384);
+    g.fillStyle = hexStr(home.c1); g.fillRect(0, 0, 1024, 16);
+    g.fillStyle = hexStr(away.c1); g.fillRect(0, 368, 1024, 16);
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+    const fit = (txt, px, weight, fam, maxW) => {
+      g.font = `${weight} ${px}px ${fam}`;
+      while (g.measureText(txt).width > maxW && px > 18) { px -= 2; g.font = `${weight} ${px}px ${fam}`; }
+    };
+    g.fillStyle = '#ffd24a'; fit(title, 70, 700, 'Oswald, Inter, sans-serif', 960);
+    g.fillText(title, 512, 160);
+    g.fillStyle = '#ffffff'; fit(sub, 46, 500, 'Inter, sans-serif', 940);
+    g.fillText(sub, 512, 262);
+    g.fillStyle = 'rgba(0,0,0,0.3)';
+    for (let x = 0; x < 1024; x += 4) g.fillRect(x, 0, 1, 384);
+    for (let y = 0; y < 384; y += 4) g.fillRect(0, y, 1024, 1);
     sbTex.needsUpdate = true;
   };
   drawBoard(st.name.toUpperCase(), tr('Benvenuti allo stadio'));
-  const boardMesh = I.mesh(new THREE.PlaneGeometry(26, 9.75), new THREE.MeshBasicMaterial({ map: sbTex, toneMapped: false }), 0, rows * rise + 8, edgeZN - rows * step - 1);
-  void boardMesh;
+  const screenMat = new THREE.MeshBasicMaterial({ map: sbTex, toneMapped: false });
+  for (const s of [-1, 1]) {
+    const z = s < 0 ? edgeZN - roofIn + 0.7 : edgeZS + roofIn - 0.7;
+    const sy = roofY - ROOF_T / 2 - 4.15;
+    I.mesh(new THREE.PlaneGeometry(20, 7.5), screenMat, 0, sy, z, s < 0 ? 0 : Math.PI);
+    B.box(M.dark, 20.8, 8.3, 0.4, 0, sy, z + s * 0.32); // telaio dietro lo schermo
+  }
   I.scoreboard = drawBoard;
-  // Insegna con il nome dello stadio sopra il tunnel
-  I.sign(st.name.toUpperCase(), '#ffffff', 16, 1.8, 0, rows * rise * 0.55, edgeZS + 0.4, Math.PI, 'rgba(16,22,40,0.95)');
-  // Segreteria tornei nel tunnel e podio sul prato davanti al tunnel
+
+  // Unione delle geometrie (poche draw call) e corpo fisico composto
+  for (const [m, geo] of B.merge()) {
+    const mesh = new THREE.Mesh(geo, m);
+    mesh.receiveShadow = !m.transparent;
+    I.group.add(mesh);
+  }
+  const o = I.toWorld(0, 0, 0);
+  body.position.set(o.x, o.y, o.z);
+  I.physics.addBody(body);
+  I.bodies.push(body);
+
+  // Segreteria tornei nel tunnel e podio sul prato (lontano dalle panchine)
   I.box(2.4, 1.0, 0.7, std(0x1d3557), 2.6, 0.5, d / 2 - 9, { solid: true });
   I.npc({ shirt: 0xf0b43c, pants: 0x1d1d22 }, 3.2, d / 2 - 9.8, -Math.PI / 2);
   I.sign('SEGRETERIA TORNEI', '#ffd24a', 2.6, 0.4, 3.9, 2.6, d / 2 - 9, -Math.PI / 2, 'rgba(16,22,40,0.95)');
   I.interact(1.2, d / 2 - 9, 'segreteria tornei di calcio', 'sportsdesk', {}, 1.8);
   I.sportsReturn = { ...I.toWorld(0, 0, d / 2 - 12), facing: Math.PI };
-  buildPodium(I, 14, 29);
-  I.tvSet = { from: { x: 0, z: edgeZS + 4 }, line: { x: 0, z: 22 }, axis: 'x', spacing: 1.1, cam: { x: 0, z: 34 } };
+  buildPodium(I, 24, 29);
+  I.tvSet = { from: { x: 0, z: edgeZS + 4 }, line: { x: 0, z: 22 }, axis: 'x', spacing: 1.1, cam: { x: 0, z: 34 }, orbit: { r: 28, y: 16, dy: 1.75 } };
   return { w, d, h };
 }
 
@@ -1044,7 +1432,9 @@ export class TvIntro extends SceneBase {
     if (crowdQ) crowdQ.excite = 1;
     audio.stadiumCrowd(this.dur);
     audio.fanfare();
-    this.setCamera(this.W(S.line.x + 30, 22, S.line.z + 40), this.W(S.line.x, 0, S.line.z), true);
+    // Panoramica iniziale: sopra il campo (stadio, sotto le coperture) o dall'alto (centro polisportivo)
+    const O = S.orbit;
+    this.setCamera(O ? this.W(S.line.x, O.y, S.line.z + O.r) : this.W(S.line.x + 30, 22, S.line.z + 40), this.W(S.line.x, 0, S.line.z), true);
   }
 
   onKey(e) {
@@ -1079,7 +1469,8 @@ export class TvIntro extends SceneBase {
     const t = this.t;
     if (t < 4) {
       const a = t * 0.25;
-      this.setCamera(this.W(S.line.x + Math.sin(a) * 40, 20 - t * 2, S.line.z + Math.cos(a) * 40), this.W(S.line.x, 0, S.line.z));
+      const O = S.orbit || { r: 40, y: 20, dy: 2 };
+      this.setCamera(this.W(S.line.x + Math.sin(a) * O.r, O.y - t * O.dy, S.line.z + Math.cos(a) * O.r), this.W(S.line.x, 0, S.line.z));
     } else if (t < 7.5) {
       this.setCamera(this.W(S.line.x + 2, 1.7, S.line.z + 9), this.W(S.line.x, 1.2, S.line.z + 2));
     } else {

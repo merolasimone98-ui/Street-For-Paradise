@@ -5,6 +5,7 @@ import { settingsFormHtml, bindSettingsForm, loadSettings, setSetting, onSetting
 import { audio, bindUiSounds } from './audio.js';
 import { $, confirmDialog, isModalOpen } from './ui.js';
 import { LANGUAGES, getLanguage, getLocale } from './i18n.js';
+import { onInstallChange, promptInstall } from './pwa.js';
 
 export class Menu {
   /**
@@ -56,6 +57,12 @@ export class Menu {
       setSetting('lang', next);
       audio.click();
     });
+    // «INSTALLA APP»: compare solo quando il browser permette di installare il gioco (beforeinstallprompt)
+    this.btnInstall = $('btn-install');
+    if (this.btnInstall) {
+      onInstallChange((ok) => this.btnInstall.classList.toggle('hidden', !ok));
+      this.btnInstall.addEventListener('click', () => { audio.click(); promptInstall(); });
+    }
     this.updateLangButton();
     onSettingsChange(() => { this.updateLangButton(); if (this.active) this.refresh(); });
     this.btnNew.addEventListener('click', () => this.handleNew());

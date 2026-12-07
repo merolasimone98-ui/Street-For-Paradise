@@ -7,6 +7,10 @@ import { disposeObject3D } from './ui.js';
 import { BLOCK, GRID, CELL, HALF, RINGS, districtForRow, SIDEWALK_H } from './world.js';
 import { audio } from './audio.js';
 import { localFirstName, localNickname } from './names.js';
+import { MOBILE } from './settings.js';
+
+// Pedoni disegnati e animati entro questa distanza (su smartphone meno lontano: stessi pedoni, meno lavoro)
+const NEAR_DIST = MOBILE ? 55 : 75;
 
 const SIDEWALK_Y = SIDEWALK_H;
 
@@ -376,7 +380,7 @@ export class NpcManager {
         n.path = n.savedPath.path; n.pathIdx = n.savedPath.idx; n.onArrive = n.savedPath.cb; n.savedPath = null;
         n.lookTarget = null;
       }
-      const near = d < 75;
+      const near = d < NEAR_DIST;
       n.mesh.visible = near;
       if (near) n.update(dt);
       else {

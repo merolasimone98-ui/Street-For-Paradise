@@ -356,7 +356,7 @@ export function makePerson(opts = {}) {
   g.userData = {
     hips, spine, head, torso: spine, pelvis,
     armL: arms.L.upper, armR: arms.R.upper, foreArmL: arms.L.fore, foreArmR: arms.R.fore,
-    handL: arms.L.hand, handR: arms.R.hand, holdR: arms.R.hold,
+    handL: arms.L.hand, handR: arms.R.hand, holdR: arms.R.hold, holdL: arms.L.hold,
     legL: legs.L.thigh, legR: legs.R.thigh, shinL: legs.L.shin, shinR: legs.R.shin,
     footL: legs.L.foot, footR: legs.R.foot,
     hipHeight: HIP_Y * scale, scale, female: f,
@@ -497,6 +497,35 @@ export function makeHeldItem(kind) {
     add(new THREE.TorusGeometry(0.02, 0.007, 6, 12, Math.PI * 1.5), metal, 0, -0.02, 0.19, Math.PI / 2);
   } else if (kind === 'cash') {
     add(new THREE.BoxGeometry(0.07, 0.012, 0.14), mat(0x7fb07a, { roughness: 0.9 }), 0, -0.02, 0.05);
+  } else if (kind === 'hotelkey') {
+    // Chiave d'albergo d'ottone con il grande portachiavi numerato della camera
+    const brass = mat(0xc9a646, { metalness: 0.95, roughness: 0.28 });
+    add(new THREE.CylinderGeometry(0.004, 0.004, 0.08, 8), brass, 0, -0.02, 0.05, Math.PI / 2);
+    add(new THREE.TorusGeometry(0.014, 0.004, 6, 14), brass, 0, -0.02, 0.0);
+    add(new THREE.BoxGeometry(0.004, 0.014, 0.018), brass, 0, -0.03, 0.085);
+    const fob = add(new THREE.CylinderGeometry(0.026, 0.03, 0.075, 10), mat(0x7a1f2b, { roughness: 0.45 }), 0, -0.055, -0.03);
+    fob.rotation.z = 0.25;
+  } else if (kind === 'ticket') {
+    // Biglietto del treno: cartoncino bianco con la fascia rossa
+    add(new THREE.BoxGeometry(0.06, 0.002, 0.1), mat(0xf4f1ea, { roughness: 0.8 }), 0, -0.02, 0.05);
+    add(new THREE.BoxGeometry(0.061, 0.0025, 0.025), mat(0xb3122a, { roughness: 0.6 }), 0, -0.02, 0.085);
+  } else if (kind === 'suitcase') {
+    // Bagaglio a mano impugnato per la maniglia: il trolley pende sotto la mano, lungo la gamba
+    const shell = mat(0x23324d, { roughness: 0.38, metalness: 0.15 });
+    const trim = mat(0x16181c, { roughness: 0.6 });
+    const steel = mat(0xb9bec4, { metalness: 0.9, roughness: 0.3 });
+    const body = add(new THREE.BoxGeometry(0.22, 0.5, 0.38), shell, 0, -0.31, 0.02);
+    body.castShadow = true;
+    for (const dz of [-0.07, 0.07]) add(new THREE.BoxGeometry(0.225, 0.48, 0.012), trim, 0, -0.31, 0.02 + dz);
+    add(new THREE.BoxGeometry(0.226, 0.03, 0.385), trim, 0, -0.07, 0.02);
+    add(new THREE.BoxGeometry(0.03, 0.025, 0.12), trim, 0, -0.035, 0.02);
+    for (const dz of [-0.05, 0.05]) add(new THREE.BoxGeometry(0.02, 0.04, 0.02), steel, 0, -0.05, 0.02 + dz);
+    for (const dz of [-0.15, 0.15]) {
+      const w = add(new THREE.CylinderGeometry(0.022, 0.022, 0.02, 10), trim, -0.08, -0.575, 0.02 + dz);
+      w.rotation.z = Math.PI / 2;
+    }
+    // Etichetta del bagaglio
+    add(new THREE.BoxGeometry(0.004, 0.05, 0.035), mat(0xf2c200, { roughness: 0.6 }), 0.115, -0.12, 0.12);
   } else if (kind === 'flashlight') {
     add(new THREE.CylinderGeometry(0.018, 0.022, 0.16, 12), mat(0x2a2b2e, { metalness: 0.6 }), 0, -0.02, 0.05, Math.PI / 2);
     add(new THREE.CircleGeometry(0.02, 12), new THREE.MeshBasicMaterial({ color: 0xfff6d8 }), 0, -0.02, 0.131);
@@ -549,7 +578,7 @@ export function makeHeldItem(kind) {
    Animatore: idle (spostamento del peso), camminata, corsa, salto, seduto, sdraiato, telefono, bere, in sella
    ===================================================================== */
 const POSE_KEYS = ['hipsY', 'hipsYaw', 'hipsRoll', 'spineX', 'spineY', 'spineZ', 'headX', 'headY', 'thighL', 'thighR', 'shinL', 'shinR', 'footL', 'footR',
-  'armLx', 'armRx', 'armLz', 'armRz', 'foreL', 'foreR', 'handL', 'handR'];
+  'armLx', 'armRx', 'armLz', 'armRz', 'foreL', 'foreR', 'handL', 'handR', 'legLz', 'legRz'];
 
 export class HumanAnimator {
   constructor(person) {
@@ -572,7 +601,7 @@ export class HumanAnimator {
    * @param {{ speed?: number, grounded?: boolean, state?: string, look?: number, drinkT?: number }} s
    *   state: 'auto' (idle/walk/run in base alla velocità) | 'sit' | 'lie' | 'phone' | 'ride' | 'jump' | 'drink'
    */
-  update(dt, { speed = 0, grounded = true, state = 'auto', look = 0, drinkT = 0, lean = 0, pedal = null } = {}) {
+  update(dt, { speed = 0, grounded = true, state = 'auto', look = 0, drinkT = 0, lean = 0, pedal = null, phone = false, steer = 0, luggage = false, carry = false } = {}) {
     this.time += dt;
     // Velocità filtrata (niente scatti quando un NPC si ferma o riparte) e tempo in aria (salti brevi più morbidi)
     this.sSpeed += (speed - this.sSpeed) * (1 - Math.exp(-9 * dt));
@@ -601,6 +630,28 @@ export class HumanAnimator {
       t.armLz = -0.12; t.armRz = 0.12;
       t.headY = 0.2;
       rate = 5;
+    } else if (state === 'drive') {
+      // Al volante: seduto con le gambe in avanti verso i pedali, schiena appoggiata, mani sul volante che segue lo sterzo
+      t.thighL = t.thighR = -1.42;
+      t.shinL = t.shinR = 1.02;
+      t.footL = t.footR = -0.25;
+      t.spineX = -0.06;
+      t.armLx = -1.02 + steer * 0.16;
+      t.armRx = -1.02 - steer * 0.16;
+      t.armLz = 0.16; t.armRz = -0.16;
+      t.foreL = t.foreR = -0.62;
+      t.headX = 0.04;
+      t.headY = look * 0.6;
+      rate = 10;
+    } else if (state === 'stow') {
+      // Solleva il bagaglio sulla cappelliera: braccia alzate davanti, busto dritto, sguardo in alto
+      t.armLx = t.armRx = -2.55;
+      t.armLz = 0.22; t.armRz = -0.22;
+      t.foreL = t.foreR = -0.45;
+      t.handL = t.handR = 0.2;
+      t.spineX = -0.06;
+      t.headX = -0.32;
+      rate = 7;
     } else if (state === 'ride') {
       t.thighL = t.thighR = -1.25;
       t.shinL = t.shinR = 1.35;
@@ -667,6 +718,19 @@ export class HumanAnimator {
       t.foreL = t.foreR = -1.65;
       t.handL = t.handR = 0.25;
       rate = 6;
+    } else if (state === 'reach') {
+      // Benzinaio: allunga la destra verso la colonnina per prendere (o riagganciare) la pistola dell'erogatore
+      t.armRx = -1.2; t.armRz = 0.12; t.foreR = -0.3; t.handR = 0.15;
+      t.armLz = -0.1; t.foreL = -0.2;
+      t.spineX = 0.1; t.headX = 0.18;
+      rate = 8;
+    } else if (state === 'nozzle') {
+      // Benzinaio: pistola nel bocchettone, braccio destro teso verso il serbatoio, mano sinistra sul fianco
+      t.armRx = -0.72; t.armRz = 0.06; t.foreR = -0.28; t.handR = 0.2;
+      t.armLx = 0.1; t.armLz = -0.55; t.foreL = -1.7; t.handL = 0.3;
+      t.spineX = 0.16; t.headX = 0.3 + Math.sin(this.time * 0.7) * 0.03;
+      t.hipsRoll = 0.03; t.thighL = -0.05; t.thighR = 0.04;
+      rate = 8;
     } else if (!grounded || state === 'jump') {
       t.thighL = -0.95; t.thighR = -0.25;
       t.shinL = 1.25; t.shinR = 0.55;
@@ -726,6 +790,33 @@ export class HumanAnimator {
       t.foreR = -1.35;
       t.headX = 0.35;
       t.headY = 0;
+    }
+    if (phone && (state === 'drive' || state === 'ride')) {
+      // Telefono alla guida: la mano destra lo tiene alzato accanto al viso (ben visibile anche da dietro),
+      // la sinistra resta sul volante o sul manubrio; lo sguardo resta sulla strada.
+      // phone === 'front' (prima persona nell'abitacolo): davanti al petto, dentro la visuale.
+      if (phone === 'front') {
+        t.armRx = -1.05; t.armRz = 0.12; t.foreR = -1.2; t.handR = 0.15;
+      } else {
+        t.armRx = -1.32; t.armRz = 0.3; t.foreR = -1.4; t.handR = 0.25;
+      }
+      t.headX = state === 'ride' ? t.headX + 0.12 : 0.12;
+      t.headY = -0.18;
+    }
+    if (carry && state === 'auto') {
+      // Porta qualcosa davanti a sé con la destra (la pistola dell'erogatore): avambraccio piegato, oscilla poco
+      t.armRx = -0.4 + t.armRx * 0.2;
+      t.armRz = 0.14;
+      t.foreR = -1.05;
+      t.handR = 0.1;
+    }
+    if (luggage && (state === 'auto' || state === 'phone')) {
+      // Bagaglio a mano nella sinistra: braccio teso e un po' scostato dal fianco, oscilla poco
+      t.armLx *= 0.25;
+      t.armLz = -0.2;
+      t.foreL = -0.05;
+      t.handL = 0;
+      t.spineZ += 0.05;
     }
     if (state === 'aim') {
       // Pistola puntata a due mani all'altezza degli occhi
@@ -797,6 +888,18 @@ export class HumanAnimator {
       t.armLz = 0.32 + k * 0.18; t.armRz = -0.32 - k * 0.18;
       t.foreL = t.foreR = -1.05;
       rate = 16;
+    } else if (state === 'flag') {
+      // Commissario al traguardo: bandiera a scacchi sventolata sopra la testa (braccio destro a otto),
+      // mano sinistra sul fianco, busto che accompagna il movimento
+      const w = Math.sin(this.time * 9.5);
+      t.armRx = -2.55 + Math.cos(this.time * 9.5) * 0.25;
+      t.armRz = 0.55 + w * 0.5;
+      t.foreR = -0.35 - w * 0.15;
+      t.handR = 0.1;
+      t.armLx = -0.25; t.armLz = -0.5; t.foreL = -1.4;
+      t.spineZ = w * 0.06;
+      t.headX = -0.05;
+      rate = 14;
     } else if (state === 'shoot') {
       // Tiro a canestro: palla sopra la testa, gomiti piegati
       t.armLx = t.armRx = -2.5;
@@ -809,7 +912,7 @@ export class HumanAnimator {
       danceTargets(t, this.time);
       rate = 9;
     } else if (state && state.startsWith('play_')) {
-      playTargets(t, state.slice(5), this.time);
+      playTargets(t, state.slice(5), this.time, this.female);
       rate = 14;
     }
 
@@ -843,6 +946,8 @@ export class HumanAnimator {
     u.head.rotation.y = c.headY;
     u.legL.rotation.x = c.thighL;
     u.legR.rotation.x = c.thighR;
+    u.legL.rotation.z = c.legLz; // gambe divaricate (violoncello, arpa)
+    u.legR.rotation.z = c.legRz;
     u.shinL.rotation.x = c.shinL;
     u.shinR.rotation.x = c.shinR;
     u.footL.rotation.x = c.footL;
@@ -900,41 +1005,213 @@ function danceTargets(t, time) {
   }
 }
 
-/** Pose degli strumenti del laboratorio musicale. */
-function playTargets(t, kind, time) {
-  const seated = kind === 'piano' || kind === 'drums';
-  if (seated) {
+/* =====================================================================
+   Musicisti: pose con cinematica inversa. Le mani raggiungono punti precisi dello strumento (impugnature
+   in coordinate dello strumento) e arts.js monta lo strumento sul busto con la stessa matrice: mani e
+   strumento restano a contatto per qualsiasi corporatura. Assi del busto: +X = lato sinistro del personaggio
+   (braccio 'R'), −X = lato destro (braccio 'L'), +Z = davanti.
+   ===================================================================== */
+const _hl = new THREE.Vector3();
+const _hr = new THREE.Vector3();
+const _iq = new THREE.Quaternion();
+const _ie = new THREE.Euler();
+
+/**
+ * IK analitica del braccio (spalla con rotazioni X/Z, gomito sull'asse X): porta il punto di presa della mano
+ * in (x, y, z) dello spazio del busto. `wrist` piega il polso (il gomito si adatta per tenere la presa ferma).
+ */
+export function armIK(t, side, x, y, z, female = false, wrist = 0) {
+  const sx = side === 'L' ? -1 : 1;
+  const px = x - sx * (female ? 0.185 : 0.21), py = y - 0.405, pz = z;
+  const L1 = 0.29;
+  // Avambraccio + mano come un unico segmento dal gomito al punto di presa
+  const ey = -0.26 - 0.07 * Math.cos(wrist) - 0.015 * Math.sin(wrist);
+  const ez = -0.07 * Math.sin(wrist) + 0.015 * Math.cos(wrist);
+  const L2 = Math.hypot(ey, ez), beta = Math.atan2(-ez, -ey);
+  const r = Math.hypot(px, py, pz);
+  const k = Math.max(-1, Math.min(1, (r * r - L1 * L1 - L2 * L2) / (2 * L1 * L2)));
+  const fore = -Math.acos(k) - beta;
+  const hy = Math.min(-1e-3, -L1 - L2 * Math.cos(beta + fore)), hz = -L2 * Math.sin(beta + fore);
+  const c = Math.asin(Math.max(-1, Math.min(1, -px / hy)));
+  let a = Math.atan2(pz, py) - Math.atan2(hz, hy * Math.cos(c));
+  if (a > Math.PI / 2) a -= Math.PI * 2;
+  if (a < -Math.PI * 1.5) a += Math.PI * 2;
+  t[`arm${side}x`] = a;
+  t[`arm${side}z`] = c;
+  t[`fore${side}`] = fore;
+  t[`hand${side}`] = wrist;
+}
+
+/**
+ * Strumenti del laboratorio musicale.
+ * - Portati: `mount` = origine dello strumento nello spazio del busto (`p`), asse X dello strumento e
+ *   suggerimento per l'asse Z (davanti/tavola). `mouth`/`chin` = punto dello strumento portato alla bocca o sotto
+ *   il mento (l'origine si ricava dalla testa nella posa `head`). `body` = montato sul bacino (non segue il busto).
+ *   Impugnature `L`/`R` in coordinate dello strumento; `bow` = punto di contatto dell'arco, `stroke` = [centro,
+ *   ampiezza, periodo] della corsa della mano dell'arco.
+ * - Fissi (`fixed`: pianoforte, batteria, arpa): mani in coordinate del corpo, lo strumento è nella sala.
+ */
+export const MUSIC_RIGS = {
+  piano: { seated: true, fixed: true, lean: 0.1, head: [0.3, 0] },
+  drums: { seated: true, fixed: true, lean: 0.05, head: [0.1, 0] },
+  harp: { seated: true, fixed: true, lean: 0.06, head: [0.18, 0.22], knees: 0.2 },
+  guitar: { mount: { p: [-0.06, 0.11, 0.2], x: [0.86, 0.42, 0.28], z: [-0.25, 0.1, 1] }, L: [0.06, 0, 0.075], R: [0.47, -0.035, -0.005], head: [0.32, 0.35], lean: 0.06 },
+  eguitar: { mount: { p: [-0.05, 0.03, 0.18], x: [0.86, 0.36, 0.3], z: [-0.25, 0.1, 1] }, L: [0.02, 0, 0.045], R: [0.44, -0.03, -0.005], head: [0.26, 0.3], lean: 0.08 },
+  bass: { mount: { p: [-0.06, 0.05, 0.18], x: [0.86, 0.34, 0.3], z: [-0.25, 0.1, 1] }, L: [-0.02, 0.01, 0.045], R: [0.6, -0.03, -0.005], head: [0.25, 0.25], lean: 0.06 },
+  violin: { chin: [-0.16, 0.05, 0.045], mount: { x: [0.5, 0.1, 0.86], z: [-0.4, 0.92, 0.05] }, R: [0.27, -0.005, -0.015], bow: [-0.01, 0, 0.05], stroke: [0.32, 0.17, 1.64], head: [0.32, 0.5] },
+  cello: { seated: true, body: true, knees: 0.38, mount: { p: [0.05, 0.12, 0.26], x: [0.25, 0.94, -0.22], z: [-0.05, 0.25, 1] }, R: [0.5, -0.03, -0.01], bow: [-0.07, 0, 0.135], stroke: [0.26, 0.13, 2.0], head: [0.18, 0.3], lean: 0.12 },
+  sax: { mouth: [0.62, 0, -0.115], mount: { x: [0.3, 1, -0.12], z: [-0.35, 0, 1] }, L: [0.19, 0, 0.05], R: [0.33, 0, 0.045], head: [0.1, 0] },
+  trumpet: { mouth: [0, 0, 0], mount: { x: [0, -0.12, 1], z: [-1, 0, 0] }, L: [0.24, 0.075, 0], R: [0.27, 0, -0.05], head: [0.04, 0], lean: -0.05 },
+  flute: { mouth: [0, 0.02, -0.012], mount: { x: [-1, -0.25, 0.3], z: [-0.3, 0, -1] }, L: [0.37, -0.015, 0], R: [0.12, -0.015, 0], head: [0.06, -0.1] },
+  accordion: { seated: true, mount: { p: [0, 0.14, 0.25], x: [1, 0, 0.05], z: [0, 0, 1] }, L: [-0.27, 0.02, 0.06], R: [0.25, 0, 0], head: [0.15, 0.1], lean: 0.04 },
+};
+
+const RIG_CACHE = Object.create(null);
+/** Matrice di montaggio di uno strumento portato: origine, rotazione e assi nello spazio del busto (o del corpo). */
+export function rigFrame(kind) {
+  if (!Object.prototype.hasOwnProperty.call(MUSIC_RIGS, kind)) return null;
+  if (RIG_CACHE[kind]) return RIG_CACHE[kind];
+  const r = MUSIC_RIGS[kind];
+  if (!r || !r.mount) return null;
+  const X = new THREE.Vector3(...r.mount.x).normalize();
+  const Z = new THREE.Vector3(...r.mount.z);
+  Z.addScaledVector(X, -Z.dot(X)).normalize();
+  const Y = new THREE.Vector3().crossVectors(Z, X);
+  const quat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z));
+  let pos;
+  if (r.mouth || r.chin) {
+    // Imboccatura alle labbra (o mentoniera sotto il lato sinistro della mascella) con la testa nella posa del rig
+    const [hx, hy] = r.head || [0, 0];
+    pos = (r.mouth ? new THREE.Vector3(0, 0.055, 0.1) : new THREE.Vector3(0.045, 0, 0.04)).applyEuler(new THREE.Euler(hx, hy, 0));
+    pos.y += 0.55;
+    pos.sub(new THREE.Vector3(...(r.mouth || r.chin)).applyQuaternion(quat));
+  } else pos = new THREE.Vector3(...r.mount.p);
+  // L'arco scorre verso il lato destro del musicista (−X del busto)
+  return (RIG_CACHE[kind] = { pos, quat, X, Y, Z, bowSign: Y.x > 0 ? -1 : 1 });
+}
+
+/** Punto dello strumento (coordinate locali) nello spazio di montaggio. */
+export function rigPoint(F, x, y, z, out = new THREE.Vector3()) {
+  return out.set(x, y, z).applyQuaternion(F.quat).add(F.pos);
+}
+
+/** Apertura del mantice della fisarmonica (metri, positivo = aperto) al tempo dell'animatore. */
+export function accordionOpen(time) {
+  return 0.045 * Math.sin(time * 2.6);
+}
+
+/** Distanza fra il punto di contatto e la mano dell'arco (violino, violoncello) al tempo dell'animatore. */
+export function bowTravel(kind, time) {
+  const s = MUSIC_RIGS[kind].stroke;
+  return s[0] + s[1] * Math.sin((time * Math.PI * 2) / s[2]);
+}
+
+/** Pose degli strumenti del laboratorio musicale: le mani seguono in IK i punti dello strumento. */
+function playTargets(t, kind, time, female) {
+  if (!Object.prototype.hasOwnProperty.call(MUSIC_RIGS, kind)) kind = 'guitar';
+  const r = MUSIC_RIGS[kind];
+  const s = Math.sin;
+  if (r.seated) {
     t.thighL = t.thighR = -1.5;
     t.shinL = t.shinR = 1.45;
-    t.spineX = 0.12;
+    if (r.knees) { t.legLz = -r.knees; t.legRz = r.knees; }
   }
-  if (kind === 'piano') {
-    t.armLx = -1.05 + Math.sin(time * 9) * 0.06; t.armRx = -1.05 + Math.sin(time * 11 + 1) * 0.06;
-    t.armLz = 0.15 + Math.sin(time * 1.7) * 0.18; t.armRz = -0.15 + Math.sin(time * 1.3 + 2) * 0.18;
-    t.foreL = t.foreR = -0.75;
-    t.handL = Math.sin(time * 13) * 0.35; t.handR = Math.sin(time * 15 + 1) * 0.35;
-    t.headX = 0.25; t.headY = Math.sin(time * 0.9) * 0.15;
-  } else if (kind === 'drums') {
-    t.armLx = -0.95 + Math.sin(time * 10) * 0.38; t.armRx = -0.95 + Math.sin(time * 10 + Math.PI) * 0.38;
-    t.armLz = 0.2; t.armRz = -0.25 + Math.sin(time * 2.5) * 0.25;
-    t.foreL = t.foreR = -1.15;
-    t.headX = Math.sin(time * 10) * 0.1;
-  } else if (kind === 'guitar') {
-    t.armLx = -1.0; t.armLz = -0.55; t.foreL = -0.9; t.handL = Math.sin(time * 3) * 0.2;
-    t.armRx = -0.45; t.armRz = 0.25; t.foreR = -1.2 + Math.sin(time * 12) * 0.32;
-    t.headX = 0.25; t.headY = -0.3;
-    t.thighL = Math.max(0, Math.sin(time * 4)) * -0.12;
-  } else if (kind === 'violin') {
-    t.armLx = -1.45; t.armLz = -0.55; t.foreL = -1.1;
-    t.armRx = -1.05; t.armRz = 0.55 + Math.sin(time * 2.6) * 0.5; t.foreR = -0.85;
-    t.headY = 0.35; t.headX = 0.2; t.spineZ = Math.sin(time * 1.3) * 0.06;
+  t.spineX = r.lean || 0;
+  t.headX = r.head ? r.head[0] : 0;
+  t.headY = r.head ? r.head[1] : 0;
+  const L = _hl, R = _hr;
+  let wl = 0.1, wr = 0.1;
+  if (r.fixed) {
+    // Strumenti della sala: mani in coordinate del corpo (origine sul busto, senza la sua rotazione)
+    if (kind === 'piano') {
+      // mano destra (braccio L) negli acuti, sinistra (braccio R) nei bassi; dita che premono i tasti
+      L.set(-0.2 + s(time * 1.3) * 0.1, 0.15 + Math.max(0, s(time * 13)) * 0.015, 0.38);
+      R.set(0.21 + s(time * 0.9 + 1) * 0.09, 0.15 + Math.max(0, s(time * 11 + 1)) * 0.015, 0.37);
+      wl = 0.3 + s(time * 13) * 0.15;
+      wr = 0.3 + s(time * 11 + 1) * 0.15;
+      t.spineZ = s(time * 0.9) * 0.04;
+      t.headY = s(time * 0.6) * 0.12;
+    } else if (kind === 'drums') {
+      const beat = time * (110 / 60);
+      const fill = Math.floor(beat / 4) % 4 === 3 && beat % 4 >= 2;
+      if (fill) {
+        // rullata sui tom da sinistra a destra
+        const k = ((beat % 4) - 2) / 2;
+        L.set(0.12 - k * 0.5, 0.16 + Math.abs(s(beat * Math.PI * 2)) * 0.1, 0.36 + s(k * Math.PI) * 0.05);
+        R.set(0.22 - k * 0.5, 0.16 + Math.abs(s(beat * Math.PI * 2 + Math.PI / 2)) * 0.1, 0.33 + s(k * Math.PI) * 0.05);
+      } else {
+        // destra (braccio L) sul ride a ottavi, sinistra (braccio R) sul rullante al 2 e al 4
+        L.set(-0.3, 0.26 + Math.abs(s(beat * Math.PI)) * 0.07, 0.38);
+        R.set(0.13, 0.09 + Math.abs(Math.cos(beat * Math.PI / 2)) * 0.13, 0.36);
+      }
+      wl = wr = 0.35;
+      t.footL = Math.max(0, 1 - Math.abs(s(beat * Math.PI / 2)) * 3) * 0.35; // cassa sull'1 e sul 3
+      t.headX += Math.abs(s(beat * Math.PI)) * 0.05;
+    } else {
+      // arpa: le mani pizzicano le corde ai due lati della tavola armonica (piano delle corde a x = −0,17)
+      const k = time * 2.4;
+      R.set(-0.09 + s(k * 1.3) * 0.015, 0.3 + s(k) * 0.1, 0.36 + s(k * 0.7) * 0.025);
+      L.set(-0.26 - s(k * 1.1 + 1) * 0.015, 0.36 + s(k + 2) * 0.09, 0.34 + s(k * 0.8 + 1) * 0.025);
+      wl = wr = 0.25;
+      t.spineY = 0.12;
+    }
   } else {
-    // flauto traverso: le mani a destra del viso, dita che si muovono
-    t.armLx = -1.3; t.armLz = -0.05; t.foreL = -1.6;
-    t.armRx = -1.2; t.armRz = 0.65; t.foreR = -1.4;
-    t.handL = Math.sin(time * 12) * 0.2; t.handR = Math.sin(time * 9 + 1) * 0.2;
-    t.headY = 0.2; t.spineY = Math.sin(time * 1.1) * 0.1;
+    const F = rigFrame(kind);
+    let [lx, ly, lz] = r.L || [0, 0, 0];
+    let [rx, ry, rz] = r.R;
+    switch (kind) {
+      case 'guitar':
+        ly += Math.cos(time * Math.PI * 2) * 0.05; // pennata giù e su
+        rx += s(time * Math.PI / 2) > 0 ? 0.02 : -0.02; // cambio d'accordo
+        wl = 0.3; wr = 0.5;
+        t.thighL = Math.max(0, s(time * 4)) * -0.08;
+        break;
+      case 'eguitar':
+        ly += s(time * Math.PI * 8) * 0.025;
+        rx += s(time * Math.PI / 2) > 0 ? 0.03 : -0.01;
+        wl = 0.35; wr = 0.5;
+        t.headX += Math.abs(s(time * 3.4)) * 0.12;
+        t.thighL = Math.max(0, s(time * 3.4)) * -0.12;
+        break;
+      case 'bass':
+        ly += s(time * Math.PI * 5) * 0.018;
+        rx += s(time * 0.8) * 0.04;
+        wl = 0.25; wr = 0.5;
+        t.spineZ = s(time * 1.7) * 0.04;
+        break;
+      case 'violin': wr = 0.45 + s(time * 7) * 0.12; t.spineZ = s(time * 1.3) * 0.05; break;
+      case 'cello': wr = 0.4 + s(time * 6) * 0.12; break;
+      case 'sax':
+        wl = 0.25 + s(time * 9) * 0.15; wr = 0.25 + s(time * 7 + 1) * 0.15;
+        t.spineZ = s(time * 1.1) * 0.05;
+        t.thighR = Math.max(0, s(time * 2.2)) * -0.08;
+        break;
+      case 'trumpet': wl = 0.15 + s(time * 10) * 0.12; t.spineX += s(time * 0.7) * 0.03; break;
+      case 'flute':
+        wl = 0.1 + s(time * 9) * 0.12; wr = 0.1 + s(time * 11 + 1) * 0.12;
+        t.spineZ = s(time * 0.9) * 0.05;
+        break;
+      case 'accordion':
+        rx += accordionOpen(time); // la mano sinistra segue il mantice
+        wl = 0.2 + s(time * 8) * 0.12;
+        t.spineZ = s(time * 1.3) * 0.04;
+        break;
+      default: break;
+    }
+    rigPoint(F, rx, ry, rz, R);
+    if (r.bow) {
+      rigPoint(F, r.bow[0], r.bow[1] + F.bowSign * bowTravel(kind, time), r.bow[2] + 0.03, L);
+      wl = 0.2;
+    } else rigPoint(F, lx, ly, lz, L);
   }
+  if (r.fixed || r.body) {
+    // Dallo spazio del corpo a quello del busto: le mani restano sullo strumento anche se il busto si piega
+    _iq.setFromEuler(_ie.set(t.spineX, t.spineY, t.spineZ)).invert();
+    L.applyQuaternion(_iq);
+    R.applyQuaternion(_iq);
+  }
+  armIK(t, 'L', L.x, L.y, L.z, female, wl);
+  armIK(t, 'R', R.x, R.y, R.z, female, wr);
 }
 
 /** Aspetto casuale per gli NPC. */

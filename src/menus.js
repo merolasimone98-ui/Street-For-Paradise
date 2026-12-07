@@ -7,14 +7,14 @@ import { settingsFormHtml, bindSettingsForm, loadSettings } from './settings.js'
 import { audio, bindUiSounds } from './audio.js';
 import { $, confirmDialog } from './ui.js';
 import { rewardFor, levelTitle, MAX_AURA_LEVEL, PARADISE_LEVEL, PARADISE_PREVIEW_LEVEL } from './aura.js';
-import { tr } from './i18n.js';
+import { tr, compareText } from './i18n.js';
 import { saintForLevel, saintFallbackImage, fetchSaintImage } from './saints.js';
 
 /** Nomi della legenda per i simboli che non sono edifici con porta. */
 const LEGEND_NAMES = {
   atm: 'Bancomat', monument: 'Piazza del Monumento', cemetery: 'Cimitero', mural: 'Murales di Maradona',
   riviera: 'Riviera · Lungomare', food: 'Street food', fountain: 'Fontana', madonna: 'Madonna', crucifix: 'Crocifisso',
-  station: 'Stazione', circuit: 'Autodromo',
+  station: 'Stazione', circuit: 'Autodromo', fuel: 'Distributore di benzina',
 };
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -116,12 +116,22 @@ export class EscMenu {
   }
 
   renderMap(page) {
-    // Legenda: solo i simboli presenti sulla mappa di questa città
+    // Legenda: solo i simboli presenti sulla mappa di questa città, tutti in ordine alfabetico (nella lingua del gioco)
     const md = this.game.world.mapData;
     const present = new Set(['atm', ...md.doors.map((d) => d.type), ...(md.landmarks || []).map((l) => l.type)]);
+    const entries = Object.entries(MAP_ICONS).filter(([k]) => present.has(k)).map(([k, v]) => ({
+      name: LEGEND_NAMES[k] || (BUILDING_TYPES[k] ? BUILDING_TYPES[k].name : k),
+      icon: `<i style="background:${v.color}">${esc(v.letter)}</i>`,
+    }));
+    entries.push(
+      { name: 'Persone', icon: '<i style="background:#ffffff;border-radius:50%"></i>' },
+      { name: 'Senzatetto', icon: '<i style="background:#c9a77a;border-radius:50%"></i>' },
+      { name: 'Tuoi veicoli', icon: '<i style="background:#4fd1c5"></i>' },
+    );
+    if (this.game.remotes && this.game.remotes.avatars.size) entries.push({ name: 'Amici (multiplayer)', icon: '<i style="background:#f0b43c;border-radius:50%;box-shadow:0 0 0 2px #000"></i>' });
+    entries.sort((a, b) => compareText(a.name, b.name));
     page.innerHTML = `<div class="map-wrap"><canvas id="big-map" width="900" height="900"></canvas>
-      <div class="map-legend">${Object.entries(MAP_ICONS).filter(([k]) => present.has(k)).map(([k, v]) => `<span><i style="background:${v.color}">${esc(v.letter)}</i>${esc(LEGEND_NAMES[k] || (BUILDING_TYPES[k] ? BUILDING_TYPES[k].name : k))}</span>`).join('')}
-      <span><i style="background:#ffffff;border-radius:50%"></i>Persone</span><span><i style="background:#c9a77a;border-radius:50%"></i>Senzatetto</span><span><i style="background:#4fd1c5"></i>Tuoi veicoli</span>${this.game.remotes && this.game.remotes.avatars.size ? '<span><i style="background:#f0b43c;border-radius:50%;box-shadow:0 0 0 2px #000"></i>Amici (multiplayer)</span>' : ''}</div></div>`;
+      <div class="map-legend">${entries.map((e) => `<span>${e.icon}${esc(e.name)}</span>`).join('')}</div></div>`;
     this.drawMap($('big-map'));
   }
 
@@ -449,12 +459,14 @@ export class TabMenu {
     if (it.cat === 'cibo') actions = `<button class="btn-solid small" data-tb="use" data-id="${it.id}">Mangia / Bevi</button>`;
     else if (it.cat === 'medicinali') actions = `<button class="btn-solid small" data-tb="use" data-id="${it.id}">Usa</button>`;
     else if (it.cat === 'illegali') actions = `<button class="btn-solid small danger" data-tb="use" data-id="${it.id}">Assumi</button>`;
+    else if (ITEMS[it.id] && ITEMS[it.id].fuelCan) actions = `<button class="btn-solid small" data-tb="use" data-id="${it.id}">Versa nel serbatoio</button>`;
     else if (ITEMS[it.id] && ITEMS[it.id].smoke) actions = `<button class="btn-solid small danger" data-tb="use" data-id="${it.id}">Fuma</button>`;
     else if (ITEMS[it.id] && ITEMS[it.id].helmet) actions = `<button class="btn-solid small" data-tb="helmet" data-id="${it.id}">${st.helmet === it.id ? 'Non usarlo più' : 'Usa in moto'}</button>`;
     else if (ITEMS[it.id] && ITEMS[it.id].hold) actions = `<button class="btn-solid small" data-tb="equip" data-id="${it.id}">${st.equipped === it.id ? 'Riponi' : 'Impugna'}</button>`;
     else if (it.cat === 'vestiti') actions = `<button class="btn-solid small" data-tb="wear" data-id="${it.id}" ${it.worn ? 'disabled' : ''}>${it.worn ? 'Indossato' : 'Indossa'}</button>`;
     else if (it.id === 'carta_credito') actions = '<button class="btn-ghost small" data-tb="pin">Mostra PIN</button>';
-    return `<div class="det-ico">${it.icon || '📦'}</div><div class="det-info"><b>${esc(it.name)}</b><span>${esc(it.desc || '')}${it.heal ? ` · +${it.heal} salute` : ''}</span></div>${actions}`;
+    const extra = this.game.itemExtraDesc ? this.game.itemExtraDesc(it.id) : '';
+    return `<div class="det-ico">${it.icon || '📦'}</div><div class="det-info"><b>${esc(it.name)}</b><span>${esc(it.desc || '')}${it.heal ? ` · +${it.heal} salute` : ''}</span>${extra ? `<small class="det-extra">${esc(extra)}</small>` : ''}</div>${actions}`;
   }
 
   renderPhone() {
@@ -513,7 +525,7 @@ export class TabMenu {
       const here = g.ownedVehicles();
       const away = g.vehicles.elsewhere();
       screen = `<div class="ph-card"><b>Garage di casa · ${esc(g.homeCity.city)}</b><small>Sei in viaggio a ${esc(g.city.city)}: i veicoli restano dove li hai lasciati.</small></div>
-        ${section('In questa città', `<div class="ph-list">${here.map((v) => row('data-tb="noop"', v.rental ? '🔑' : icon(v.kind), v.name, `${v.rental ? 'noleggio · ' : ''}a ${Math.round(Math.hypot(v.x - f.x, v.z - f.z))} m · ${Math.round(v.health)}%`, '📍')).join('') || '<p class="ph-empty">Nessun veicolo qui: noleggiane uno alla stazione.</p>'}</div>`)}
+        ${section('In questa città', `<div class="ph-list">${here.map((v) => row('data-tb="noop"', v.rental ? '🔑' : icon(v.kind), v.name, `${v.rental ? 'noleggio · ' : ''}a ${Math.round(Math.hypot(v.x - f.x, v.z - f.z))} m · ${Math.round(v.health)}%${v.fuel !== null ? ` · ⛽ ${v.fuel}%` : ''}`, '📍')).join('') || '<p class="ph-empty">Nessun veicolo qui: noleggiane uno alla stazione.</p>'}</div>`)}
         ${section('In altre città', `<div class="ph-list">${away.map((v) => row('data-tb="noop"', v.inGarage ? '🏠' : icon((VEHICLE_MODELS[v.model] || {}).kind), v.name, `${v.inGarage ? 'nel garage di casa' : 'parcheggiato'} · ${getCity(v.city).city}`, '›')).join('') || '<p class="ph-empty">Nessuno.</p>'}</div>`)}
         <button class="ph-btn" data-tb="app" data-s="trains">Treni e autonoleggio</button>`;
     } else if (this.phoneScreen === 'garage') {
@@ -523,8 +535,8 @@ export class TabMenu {
       const icon = (k) => ({ bike: '🚲', scooter: '🛵', moto: '🏍️' }[k] || '🚗');
       const f = g.mapPosition();
       screen = `<div class="ph-card"><b>Garage di casa</b><small>Box occupati ${garaged.length}/${g.garage.capacity} · G sulla mappa</small></div>
-        ${section('Nel garage', `<div class="ph-list">${garaged.map((v) => row('data-tb="noop"', icon(v.kind), v.name, `Condizioni ${Math.round(v.health)}%`, '🅿️')).join('') || '<p class="ph-empty">Nessun veicolo nei box.</p>'}</div>`)}
-        ${section('In città', `<div class="ph-list">${outside.map((v) => row('data-tb="noop"', icon(v.kind), v.name, `a ${Math.round(Math.hypot(v.x - f.x, v.z - f.z))} m · ${Math.round(v.health)}%`, '📍')).join('') || '<p class="ph-empty">Nessun veicolo parcheggiato fuori.</p>'}</div>`)}
+        ${section('Nel garage', `<div class="ph-list">${garaged.map((v) => row('data-tb="noop"', icon(v.kind), v.name, `Condizioni ${Math.round(v.health)}%${v.fuel !== null ? ` · ⛽ ${v.fuel}%` : ''}`, '🅿️')).join('') || '<p class="ph-empty">Nessun veicolo nei box.</p>'}</div>`)}
+        ${section('In città', `<div class="ph-list">${outside.map((v) => row('data-tb="noop"', icon(v.kind), v.name, `a ${Math.round(Math.hypot(v.x - f.x, v.z - f.z))} m · ${Math.round(v.health)}%${v.fuel !== null ? ` · ⛽ ${v.fuel}%` : ''}`, '📍')).join('') || '<p class="ph-empty">Nessun veicolo parcheggiato fuori.</p>'}</div>`)}
         <button class="ph-btn" data-tb="app" data-s="dealer">Ordina un veicolo (consegna in garage)</button>`;
     } else if (this.phoneScreen === 'notes') {
       screen = `<div class="ph-card"><b>Note</b>

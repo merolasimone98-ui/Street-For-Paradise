@@ -62,14 +62,16 @@ class ArcadeRunner {
       <div class="arc-title">${esc(opts.title || '')}</div>
       <canvas class="arc-canvas"></canvas>
       <div class="arc-msg hidden"></div>
-      <div class="arc-help">${game.help} · <span>ESC ×2 = ritirati</span></div>`;
+      <div class="arc-help"><i class="arc-ht">${game.help}</i> · <span>ESC ×2 = ritirati</span></div>`;
     document.body.appendChild(this.root);
     this.canvas = this.root.querySelector('canvas');
     this.ctx = this.canvas.getContext('2d');
     this.el = {
       sa: this.root.querySelector('.arc-sa'), sb: this.root.querySelector('.arc-sb'),
       info: this.root.querySelector('.arc-info'), msg: this.root.querySelector('.arc-msg'),
+      help: this.root.querySelector('.arc-help'), helpText: this.root.querySelector('.arc-ht'),
     };
+    this.helpShown = game.help;
     this.keys = new Set();
     this.pressed = new Set();
     this.escT = 0;
@@ -159,6 +161,15 @@ class ArcadeRunner {
     this.el.sa.textContent = g.scoreA;
     this.el.sb.textContent = g.scoreB;
     this.el.info.textContent = g.info ? g.info() : '';
+    // Comandi che cambiano durante la partita (calcio: portiere guidato dal giocatore)
+    if (g.helpNow) {
+      const h = g.helpNow();
+      if (h !== this.helpShown) {
+        this.helpShown = h;
+        this.el.helpText.textContent = h;
+        this.el.help.classList.toggle('hot', h !== g.help);
+      }
+    }
     g.draw(this.ctx, this.W, this.H, this.t);
     this.pressed.clear();
     this.raf = requestAnimationFrame((t) => this.frame(t));
@@ -919,6 +930,18 @@ class Fencing {
    ===================================================================== */
 const FORM5 = [[-0.95, 0], [-0.55, -0.45], [-0.55, 0.45], [-0.15, 0], [0.3, 0]];
 const FORM11 = [[-0.95, 0], [-0.66, -0.62], [-0.7, -0.22], [-0.7, 0.22], [-0.66, 0.62], [-0.3, -0.62], [-0.34, -0.2], [-0.34, 0.2], [-0.3, 0.62], [0.05, -0.2], [0.05, 0.2]];
+// Portiere guidato dal giocatore
+const SLOWMO = 0.42; // velocità del gioco mentre arriva un tiro avversario (tempo per tuffarsi)
+const SLOWMO_TIME = 1.4; // secondi reali di rallentatore al massimo
+const KEEPER_HOLD = 6; // secondi al massimo con la palla in mano, poi rinvia da solo
+
+/** Distanza del punto (px, py) dal segmento { ax, ay, bx, by }. */
+function segDist(px, py, s) {
+  const ex = s.bx - s.ax, ey = s.by - s.ay;
+  const L = ex * ex + ey * ey;
+  const t = L > 0 ? clamp(((px - s.ax) * ex + (py - s.ay) * ey) / L, 0, 1) : 0;
+  return Math.hypot(px - (s.ax + ex * t), py - (s.ay + ey * t));
+}
 
 class Football {
   constructor(opts, big) {
@@ -930,11 +953,19 @@ class Football {
     this.nameB = opts.away.name;
     this.colorA = hex(opts.home.c1);
     this.colorB = hex(opts.away.c1);
-    this.help = 'WASD/frecce muovi · SHIFT scatto · SPAZIO tiro (senza palla: contrasto) · K o J passaggio';
+    this.help = 'WASD/frecce muovi · SHIFT scatto · SPAZIO tiro (senza palla: contrasto) · K o J passaggio · Q portiere';
+    this.helpKeeper = 'PORTIERE: WASD muovi · SPAZIO tuffo (con W/S di lato) · con la palla: SPAZIO rinvio, K o J passaggio · Q torna in campo';
     this.goLabel = 'CALCIO D\'INIZIO!';
+    this.lblKeeper = tr('PORTIERE');
+    this.lblShot = tr('TIRO! Tuffati con SPAZIO');
     this.FL = big ? 100 : 40;
     this.FW = big ? 64 : 20;
     this.GW = big ? 7.32 : 3;
+    this.box = big ? { d: 16.5, w: 40.3 } : { d: 6, w: 12 }; // area di rigore: il portiere non ne esce
+    this.gkCtl = false; // il giocatore guida il portiere
+    this.slowmo = 0;
+    this.noSave = 0;
+    this.saves = 0;
     this.dur = big ? 180 : 150;
     this.minutes = big ? 90 : 40;
     this.time = 0;
@@ -948,10 +979,14 @@ class Football {
         this.agents.push({ team, i, gk: i === 0, hx: fx * s * this.FL / 2, hy: fy * this.FW / 2, x: 0, y: 0, vx: 0, vy: 0, fx: s, fy: 0, stun: 0, num: i === 0 ? 1 : i + (big ? 1 : 4) });
       });
     }
-    this.ball = { x: 0, y: 0, vx: 0, vy: 0, owner: null, last: 0, z: 0 };
+    this.keeper = this.agents.find((a) => a.team === 0 && a.gk);
+    this.ball = { x: 0, y: 0, vx: 0, vy: 0, owner: null, last: 0, z: 0, px: 0, py: 0 };
     this.ctrl = null;
     this.kickoff(Math.random() < 0.5 ? 0 : 1);
   }
+
+  /** Comandi mostrati sotto il campo: cambiano quando guidi il portiere. */
+  helpNow() { return this.gkCtl ? this.helpKeeper : this.help; }
 
   info() {
     const m = Math.min(this.minutes, Math.floor((this.time / this.dur) * this.minutes));
@@ -967,7 +1002,12 @@ class Football {
       if (!a.gk && Math.sign(a.x) === (a.team === 0 ? 1 : -1)) a.x = -a.x * 0.2; // ognuno nella propria metà
       a.vx = a.vy = 0;
       a.stun = 0;
+      a.dive = null;
     }
+    this.gkCtl = false;
+    this.slowmo = 0;
+    this.noSave = 0;
+    this.kpHolding = false;
     const taker = this.agents.find((a) => a.team === team && a.i === (this.big ? 10 : 4));
     taker.x = team === 0 ? -0.6 : 0.6;
     taker.y = 0;
@@ -992,7 +1032,7 @@ class Football {
   }
 
   speedOf(a, sprint) {
-    if (a === this.ctrl) return sprint ? 8.6 : 6.6;
+    if (a === this.ctrl) return a.gk ? (sprint ? 7.2 : 5.8) : (sprint ? 8.6 : 6.6);
     if (a.team === 1) return (a.gk ? 6.2 : 5.4) + this.skill * 2.3;
     return a.gk ? 6.5 : 6.1;
   }
@@ -1017,6 +1057,8 @@ class Football {
     b.kicker = a;
     b.kickT = 0.25;
     audio.kick(power > 16 ? 1 : 0.6);
+    // Rinvio o passaggio del portiere guidato: il controllo torna al giocatore di movimento
+    if (a === this.keeper) { this.gkCtl = false; this.holdT = 0; }
   }
 
   shoot(a, aimY = null) {
@@ -1026,6 +1068,8 @@ class Football {
     const want = aimY != null ? aimY * this.GW * 0.42 : rand(-0.35, 0.35) * this.GW;
     const ty = want + (1 - acc) * rand(-this.GW, this.GW) * 0.9;
     this.kick(a, gx, ty, this.big ? 27 : 22);
+    // Tiro avversario: passi al portiere e il gioco rallenta per darti il tempo di tuffarti
+    if (a.team === 1) { this.gkCtl = true; this.slowmo = SLOWMO_TIME; }
   }
 
   pass(a, preferDir = null) {
@@ -1057,11 +1101,13 @@ class Football {
     audio.goal(team === 0);
     this.celebrate = 2.2;
     this.nextKick = 1 - team;
+    this.slowmo = 0;
     if (this.extra) this.over = true;
   }
 
   restart(team, x, y) {
     const b = this.ball;
+    this.slowmo = 0;
     const { a } = this.nearest(team, x, y, null, true);
     a.x = clamp(x, -this.FL / 2, this.FL / 2);
     a.y = clamp(y, -this.FW / 2, this.FW / 2);
@@ -1071,12 +1117,15 @@ class Football {
     this.pause = 0.6;
   }
 
-  update(dt, inp) {
+  update(dtReal, inp) {
     const b = this.ball;
+    let dt = dtReal;
+    if (this.slowmo > 0) { this.slowmo -= dtReal; dt *= SLOWMO; }
     this.ad.tick(dt);
     if (this.celebrate > 0) {
       this.celebrate -= dt;
       this.integrateBall(dt, true);
+      this.updateDives(dt);
       if (this.celebrate <= 0 && !this.over) this.kickoff(this.nextKick);
       return;
     }
@@ -1090,18 +1139,37 @@ class Football {
       if (this.extraT > 45) { this.penalties(); return; }
     }
     if (this.pause > 0) { this.pause -= dt; }
+    this.noSave = Math.max(0, this.noSave - dt);
 
-    // Giocatore controllato: il portatore della squadra 0 o il più vicino alla palla
-    if (b.owner && b.owner.team === 0 && !b.owner.gk) this.ctrl = b.owner;
+    // Portiere: Q per passare a lui e per tornare in campo; lo prendi da solo sui tiri avversari e quando ha la palla
+    const kp = this.keeper;
+    if (inp.pressed('KeyQ')) {
+      if (!this.gkCtl) this.gkCtl = true;
+      else if (b.owner !== kp && !kp.dive) this.gkCtl = false;
+    }
+    if (b.owner === kp) {
+      if (!this.kpHolding) this.holdT = 0;
+      this.kpHolding = true;
+      this.gkCtl = true;
+    } else {
+      this.kpHolding = false;
+      // Pericolo finito: la palla a un compagno o nell'altra metà campo
+      if (this.gkCtl && !kp.dive && this.slowmo <= 0 && ((b.owner && b.owner.team === 0) || b.x > 0)) this.gkCtl = false;
+    }
+
+    // Giocatore controllato: il portiere, il portatore della squadra 0 o il più vicino alla palla
+    if (this.gkCtl) this.ctrl = kp;
+    else if (b.owner && b.owner.team === 0 && !b.owner.gk) this.ctrl = b.owner;
     else {
       const n = this.nearest(0, b.x, b.y, null, true);
-      if (!this.ctrl || (this.ctrl !== n.a && Math.hypot(this.ctrl.x - b.x, this.ctrl.y - b.y) > n.d + 2)) this.ctrl = n.a;
+      if (!this.ctrl || this.ctrl.gk || (this.ctrl !== n.a && Math.hypot(this.ctrl.x - b.x, this.ctrl.y - b.y) > n.d + 2)) this.ctrl = n.a;
     }
     const c = this.ctrl;
     const mx = (inp.down('KeyD', 'ArrowRight') ? 1 : 0) - (inp.down('KeyA', 'ArrowLeft') ? 1 : 0);
     const my = (inp.down('KeyS', 'ArrowDown') ? 1 : 0) - (inp.down('KeyW', 'ArrowUp') ? 1 : 0);
     const sprint = inp.down('ShiftLeft', 'ShiftRight');
-    if (c && c.stun <= 0) {
+    if (c && c.gk) this.controlKeeper(c, mx, my, sprint, inp, dt);
+    else if (c && c.stun <= 0) {
       const len = Math.hypot(mx, my) || 1;
       const sp = this.speedOf(c, sprint);
       c.vx += ((mx / len) * sp - c.vx) * Math.min(1, dt * 10);
@@ -1120,14 +1188,33 @@ class Football {
     // IA di tutti gli altri
     for (const a of this.agents) {
       a.stun = Math.max(0, a.stun - dt);
-      if (a === c) continue;
+      if (a === c || a.dive) continue;
       if (a.stun > 0) { a.vx *= 0.9; a.vy *= 0.9; continue; }
       this.think(a, dt);
     }
+    this.updateDives(dt);
     for (const a of this.agents) {
       a.x = clamp(a.x + a.vx * dt, -this.FL / 2 - 2, this.FL / 2 + 2);
       a.y = clamp(a.y + a.vy * dt, -this.FW / 2 - 2, this.FW / 2 + 2);
-      if (Math.hypot(a.vx, a.vy) > 0.3 && a !== c) { const l = Math.hypot(a.vx, a.vy); a.fx = a.vx / l; a.fy = a.vy / l; }
+      if (Math.hypot(a.vx, a.vy) > 0.3 && a !== c && !a.dive) { const l = Math.hypot(a.vx, a.vy); a.fx = a.vx / l; a.fy = a.vy / l; }
+    }
+    // Il portiere guidato dal giocatore non esce dalla sua area di rigore
+    if (c && c.gk) {
+      const hx = this.FL / 2;
+      c.x = clamp(c.x, -hx + 0.1, -hx + this.box.d - 0.3);
+      c.y = clamp(c.y, -this.box.w / 2 + 0.3, this.box.w / 2 - 0.3);
+    }
+    // Uscita bassa: il tuffo sui piedi dell'attaccante può portargli via la palla
+    if (kp.dive && !kp.dive.tried && kp.dive.t < kp.dive.dur && b.owner && b.owner.team !== kp.team) {
+      const R = this.keeperReach(kp);
+      if (segDist(b.x, b.y, R) < R.r) {
+        kp.dive.tried = true;
+        if (Math.random() < 0.6) {
+          b.owner.stun = 0.6; b.owner = kp; b.last = kp.team; this.holdT = 0; this.kpHolding = true;
+          this.saves++;
+          audio.catchBall(); this.api.message(tr('Parata!'), 900);
+        }
+      }
     }
     // Contrasti dei bot (e dei compagni) sul portatore avversario
     if (b.owner && !b.owner.gk) {
@@ -1138,6 +1225,112 @@ class Football {
       }
     }
     this.integrateBall(dt, false);
+    // Il rallentatore finisce appena il tiro è parato, deviato o non punta più verso la porta
+    if (this.slowmo > 0 && (b.owner || b.vx > -4)) this.slowmo = 0;
+  }
+
+  /** Portiere guidato dal giocatore: spostamenti nell'area, tuffi, rinvii e passaggi. */
+  controlKeeper(k, mx, my, sprint, inp, dt) {
+    const b = this.ball;
+    if (k.dive || k.stun > 0) return;
+    const len = Math.hypot(mx, my) || 1;
+    const sp = this.speedOf(k, sprint);
+    k.vx += ((mx / len) * sp - k.vx) * Math.min(1, dt * 12);
+    k.vy += ((my / len) * sp - k.vy) * Math.min(1, dt * 12);
+    if (b.owner === k) {
+      if (mx || my) { k.fx = mx / len; k.fy = my / len; }
+      this.holdT += dt;
+      if (this.pause > 0) return;
+      if (inp.pressed('Space', 'Mouse0')) this.clearance(k, my);
+      else if (inp.pressed('KeyK', 'KeyJ')) { if (!this.pass(k, mx || my ? { x: k.fx, y: k.fy } : null)) this.clearance(k, my); }
+      else if (this.holdT > KEEPER_HOLD) { if (!this.pass(k)) this.clearance(k, 0); }
+      return;
+    }
+    // Senza palla guarda sempre la palla; SPAZIO = tuffo
+    const dx = b.x - k.x, dy = b.y - k.y, d = Math.hypot(dx, dy) || 1;
+    k.fx = dx / d; k.fy = dy / d;
+    if (inp.pressed('Space', 'Mouse0')) this.startDive(k, mx, my);
+  }
+
+  /** Rinvio lungo del portiere verso la metà campo avversaria (W/S per angolarlo). */
+  clearance(k, my) {
+    const dir = this.attackDir(k.team);
+    const ty = clamp(k.y + my * this.FW * 0.3 + rand(-2, 2), -this.FW / 2 + 1.5, this.FW / 2 - 1.5);
+    this.kick(k, k.x + dir * this.FL * 0.5, ty, this.big ? 24 : 18);
+  }
+
+  /** Tuffo: nella direzione tenuta (o verso la palla vicina, oppure parata sul posto), poi qualche istante a terra. */
+  startDive(k, mx, my) {
+    const b = this.ball;
+    let dx = mx, dy = my;
+    if (!dx && !dy) {
+      const ex = b.x - k.x, ey = b.y - k.y, d = Math.hypot(ex, ey);
+      if (d > 0.4 && d < (this.big ? 7 : 4)) { dx = ex; dy = ey; }
+    }
+    const len = Math.hypot(dx, dy);
+    if (len > 0) { dx /= len; dy /= len; }
+    const sp = this.big ? 7.6 : 6.2;
+    k.dive = { t: 0, dur: 0.42, rec: 0.55, dx, dy, tried: false };
+    k.vx = dx * sp;
+    k.vy = dy * sp;
+    if (len > 0) { k.fx = dx; k.fy = dy; }
+    audio.jump();
+  }
+
+  /** Avanza i tuffi: slancio che si spegne, poi il portiere resta a terra e si rialza. */
+  updateDives(dt) {
+    for (const a of this.agents) {
+      const v = a.dive;
+      if (!v) continue;
+      v.t += dt;
+      const f = Math.exp((v.t < v.dur ? -2.4 : -14) * dt);
+      a.vx *= f;
+      a.vy *= f;
+      if (v.t >= v.dur + v.rec) a.dive = null;
+    }
+  }
+
+  /** Zona di parata: un cerchio da fermo, una capsula dai piedi ai guanti durante il tuffo (anche a terra). */
+  keeperReach(k) {
+    const v = k.dive;
+    if (!v) return { ax: k.x, ay: k.y, bx: k.x, by: k.y, r: this.big ? 1.0 : 0.85 };
+    if (!v.dx && !v.dy) return { ax: k.x, ay: k.y, bx: k.x, by: k.y, r: this.big ? 1.35 : 1.1 };
+    const ext = clamp(v.t / 0.12, 0.35, 1) * (this.big ? 1.5 : 1.15);
+    return { ax: k.x - v.dx * 0.45, ay: k.y - v.dy * 0.45, bx: k.x + v.dx * ext, by: k.y + v.dy * ext, r: 0.5 };
+  }
+
+  /** Palla libera vicino al portiere guidato: presa, respinta o (a volte) palla che sfugge. true = toccata. */
+  keeperTouch(k, sp) {
+    const b = this.ball;
+    if (this.noSave > 0) return false;
+    const R = this.keeperReach(k);
+    const d = Math.min(segDist(b.x, b.y, R), segDist((b.x + b.px) / 2, (b.y + b.py) / 2, R));
+    if (d > R.r) return false;
+    if (sp <= 9) { b.owner = k; b.last = k.team; this.holdT = 0; this.kpHolding = true; audio.catchBall(); return true; }
+    const v = k.dive;
+    const lying = v && v.t > v.dur;
+    if (Math.random() < (lying ? 0.55 : v ? 0.9 : 0.8)) {
+      if (v && (sp > (this.big ? 21 : 17) || Math.random() < 0.3)) {
+        // Respinta: la palla torna in campo, lontano dalla porta
+        b.vx = this.attackDir(k.team) * rand(5, 9);
+        b.vy = (b.y >= k.y ? 1 : -1) * rand(3, 8);
+        b.last = k.team; b.kicker = k; b.kickT = 0.4;
+        audio.kick(0.7);
+        this.api.message(tr('Respinta!'), 900);
+      } else {
+        b.owner = k; b.last = k.team; this.holdT = 0; this.kpHolding = true;
+        audio.catchBall();
+        this.api.message(tr('Parata!'), 900);
+      }
+      this.saves++;
+      this.slowmo = 0;
+    } else {
+      // Non trattenuta: la palla prosegue appena frenata
+      b.vx *= 0.8;
+      b.vy *= 0.8;
+      this.noSave = 0.35;
+    }
+    return true;
   }
 
   /** Decisioni dell'IA: portiere, portatore, pressing e posizioni della formazione. */
@@ -1200,6 +1393,8 @@ class Football {
 
   integrateBall(dt, frozen) {
     const b = this.ball;
+    b.px = b.x;
+    b.py = b.y;
     if (b.owner && !frozen) {
       const o = b.owner;
       b.x = o.x + o.fx * 0.55;
@@ -1218,6 +1413,9 @@ class Football {
       const sp = Math.hypot(b.vx, b.vy);
       for (const a of this.agents) {
         if (a.stun > 0 || (a === b.kicker && b.kickT > 0)) continue;
+        // Portiere guidato dal giocatore: conta la sua posizione e il tuffo, non il caso
+        if (a.gk && a === this.ctrl) { if (this.keeperTouch(a, sp)) break; continue; }
+        if (a.dive) continue;
         const d = Math.hypot(a.x - b.x, a.y - b.y);
         const r = a.gk ? 1.05 : 0.7;
         if (d > r) continue;
@@ -1315,21 +1513,31 @@ class Football {
       const kit = a.team === 0 ? this.home : this.away;
       const shirt = a.gk ? (a.team === 0 ? '#2fd06a' : '#ff8c1a') : hex(kit.c1);
       const trim = a.gk ? '#111' : hex(kit.c2);
-      c.fillStyle = 'rgba(0,0,0,0.3)';
-      c.beginPath(); c.ellipse(X(a.x) + 2, Y(a.y) + 3, r, r * 0.7, 0, 0, Math.PI * 2); c.fill();
-      c.fillStyle = shirt;
-      c.beginPath(); c.arc(X(a.x), Y(a.y), r, 0, Math.PI * 2); c.fill();
-      c.lineWidth = Math.max(2, r * 0.28); c.strokeStyle = trim; c.stroke();
-      // Direzione
-      c.fillStyle = trim;
-      c.beginPath(); c.arc(X(a.x + a.fx * 0.42), Y(a.y + a.fy * 0.42), r * 0.25, 0, Math.PI * 2); c.fill();
+      if (a.dive) this.drawDive(c, a, X, Y, S, r, shirt, trim);
+      else {
+        c.fillStyle = 'rgba(0,0,0,0.3)';
+        c.beginPath(); c.ellipse(X(a.x) + 2, Y(a.y) + 3, r, r * 0.7, 0, 0, Math.PI * 2); c.fill();
+        c.fillStyle = shirt;
+        c.beginPath(); c.arc(X(a.x), Y(a.y), r, 0, Math.PI * 2); c.fill();
+        c.lineWidth = Math.max(2, r * 0.28); c.strokeStyle = trim; c.stroke();
+        // Direzione
+        c.fillStyle = trim;
+        c.beginPath(); c.arc(X(a.x + a.fx * 0.42), Y(a.y + a.fy * 0.42), r * 0.25, 0, Math.PI * 2); c.fill();
+      }
       if (a === this.ctrl) {
         c.strokeStyle = '#ffd24a'; c.lineWidth = 2.5;
         c.beginPath(); c.arc(X(a.x), Y(a.y), r + 5, 0, Math.PI * 2); c.stroke();
         c.fillStyle = '#ffd24a';
         c.beginPath(); c.moveTo(X(a.x), Y(a.y) - r - 8); c.lineTo(X(a.x) - 6, Y(a.y) - r - 17); c.lineTo(X(a.x) + 6, Y(a.y) - r - 17); c.closePath(); c.fill();
+        if (a.gk) {
+          c.font = `800 ${Math.max(10, Math.round(r * 0.8))}px Inter, sans-serif`;
+          c.textAlign = 'center'; c.textBaseline = 'bottom';
+          c.lineWidth = 3; c.strokeStyle = 'rgba(0,0,0,0.65)';
+          c.strokeText(this.lblKeeper, X(a.x), Y(a.y) - r - 20);
+          c.fillText(this.lblKeeper, X(a.x), Y(a.y) - r - 20);
+        }
       }
-      if (r >= 9) {
+      if (r >= 9 && !a.dive) {
         c.fillStyle = a.gk ? '#111' : (kit.c1 === 0xf2f2f2 || kit.c1 === 0xffffff ? '#111' : '#fff');
         c.font = `700 ${Math.round(r * 0.9)}px Inter, sans-serif`;
         c.textAlign = 'center'; c.textBaseline = 'middle';
@@ -1357,5 +1565,41 @@ class Football {
       }
       c.fillStyle = '#fff'; c.fillRect(mX(b.x) - 1.5, mY(b.y) - 1.5, 3, 3);
     }
+    // Rallentatore sul tiro avversario: bande scure e invito al tuffo
+    if (this.slowmo > 0) {
+      const bh = Math.round(H * 0.06);
+      c.fillStyle = 'rgba(0,0,0,0.32)';
+      c.fillRect(0, 0, W, bh);
+      c.fillRect(0, H - bh, W, bh);
+      c.font = `800 ${Math.round(clamp(H * 0.032, 14, 26))}px Inter, sans-serif`;
+      c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.lineWidth = 4; c.strokeStyle = 'rgba(0,0,0,0.6)';
+      const ty = bh + Math.round(clamp(H * 0.05, 22, 40));
+      c.strokeText(this.lblShot, W / 2, ty);
+      c.fillStyle = '#ffd24a';
+      c.fillText(this.lblShot, W / 2, ty);
+    }
+  }
+
+  /** Portiere in tuffo (o a terra): corpo allungato dai piedi ai guanti, guanti bianchi alle estremità. */
+  drawDive(c, a, X, Y, S, r, shirt, trim) {
+    const v = a.dive;
+    const R = this.keeperReach(a);
+    const side = v.dx || v.dy;
+    const ang = side ? Math.atan2(v.dy, v.dx) : Math.PI / 2;
+    const half = side ? (Math.hypot(R.bx - R.ax, R.by - R.ay) * S) / 2 + r * 0.3 : R.r * S * 0.85;
+    c.save();
+    c.translate(X((R.ax + R.bx) / 2), Y((R.ay + R.by) / 2));
+    c.rotate(ang);
+    c.fillStyle = 'rgba(0,0,0,0.3)';
+    c.beginPath(); c.ellipse(3, 4, half, r * 0.72, 0, 0, Math.PI * 2); c.fill();
+    c.fillStyle = shirt;
+    c.beginPath(); c.ellipse(0, 0, half, r * 0.72, 0, 0, Math.PI * 2); c.fill();
+    c.lineWidth = Math.max(2, r * 0.25); c.strokeStyle = trim; c.stroke();
+    c.fillStyle = '#f6f6f6'; c.strokeStyle = '#222'; c.lineWidth = 1.5;
+    const g = Math.max(3, r * 0.34);
+    const ends = side ? [[half, -r * 0.42], [half, r * 0.42]] : [[half, 0], [-half, 0]];
+    for (const [gx, gy] of ends) { c.beginPath(); c.arc(gx, gy, g, 0, Math.PI * 2); c.fill(); c.stroke(); }
+    c.restore();
   }
 }

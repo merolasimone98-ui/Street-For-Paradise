@@ -66,9 +66,14 @@ export class Player {
     this.grounded = false;
     this.speed = 0;
     this.running = false;
-    this.pose = 'auto'; // 'auto' | 'sit' | 'lie' | 'ride' | 'hidden'
+    this.pose = 'auto'; // 'auto' | 'sit' | 'lie' | 'ride' | 'drive' | 'stand' | 'hidden'
     this.phone = false;
     this.heldKind = null;
+    this.luggage = false; // bagaglio a mano nella mano sinistra
+    this.luggageMesh = null;
+    this.rideSteer = 0; // sterzo dell'auto guidata (posa 'drive'): le mani seguono il volante
+    this.poseState = null; // stato dell'animatore imposto da una scena (es. 'stow' sul treno)
+    this.phoneFront = false; // prima persona al volante: il telefono si tiene davanti al petto
     this.prevVy = 0;
     this.onLand = null; // callback(velocitàImpatto)
     this.ray = new CANNON.RaycastResult();
@@ -101,6 +106,10 @@ export class Player {
     const held = this.heldKind;
     this.heldKind = null;
     this.setHeld(held);
+    const bag = this.luggage;
+    this.luggage = false;
+    this.luggageMesh = null;
+    this.setLuggage(bag);
     const helmet = this.helmetId;
     this.helmetId = null;
     this.showHelmet(helmet);
@@ -129,6 +138,19 @@ export class Player {
   updateHeld(equippedId) {
     const kind = this.phone ? 'phone' : (equippedId && ITEMS[equippedId] && ITEMS[equippedId].hold) || null;
     this.setHeld(kind);
+  }
+
+  /** Bagaglio a mano nella mano sinistra (si vede a piedi; seduti, in auto o in sella resta accanto/nel bagagliaio). */
+  setLuggage(on) {
+    on = !!on;
+    if (this.luggage === on && (!on || this.luggageMesh)) return;
+    this.luggage = on;
+    const hold = this.mesh.userData.holdL;
+    if (this.luggageMesh) { hold.remove(this.luggageMesh); disposeObject3D(this.luggageMesh); this.luggageMesh = null; }
+    if (on) {
+      this.luggageMesh = makeHeldItem('suitcase');
+      hold.add(this.luggageMesh);
+    }
   }
 
   setPosition(x, y, z, facing = 0) {
@@ -211,8 +233,8 @@ export class Player {
       const p = this.body.interpolatedPosition;
       this.mesh.position.set(p.x, p.y - PLAYER_RADIUS, p.z);
     }
-    if (this.pose === 'ride' && this.rideQuat) {
-      // In sella il corpo segue piega e impennata del mezzo
+    if ((this.pose === 'ride' || this.pose === 'drive') && this.rideQuat) {
+      // In sella (o al volante) il corpo segue piega, impennata e rotazione del mezzo
       this.mesh.quaternion.copy(this.rideQuat);
     } else if (this.pose !== 'lie') {
       this.mesh.rotation.set(0, this.facing, 0);
@@ -221,11 +243,14 @@ export class Player {
 
   animate(dt) {
     this.mesh.visible = this.pose !== 'hidden';
+    if (this.luggageMesh) this.luggageMesh.visible = this.pose === 'auto' || this.pose === 'stand';
     this.syncMesh();
     let state = 'auto';
     if (this.pose === 'sit') state = 'sit';
     else if (this.pose === 'lie') state = this.workState === 'under' ? 'under' : 'lie';
     else if (this.pose === 'ride') state = 'ride';
+    else if (this.pose === 'drive') state = 'drive';
+    else if (this.poseState) state = this.poseState; // es. 'stow' (bagaglio sulla cappelliera del treno)
     else if (this.workState) state = this.workState; // 'tinker' | 'hood' | 'give'
     else if (this.drinkT != null) state = 'drink';
     else if (this.aiming) state = 'aim';
@@ -236,6 +261,9 @@ export class Player {
       speed: this.pose === 'auto' && !this.workState ? this.speed : 0, grounded: this.grounded || this.pose !== 'auto',
       state, drinkT: this.drinkT || 0, lean: this.rideLean || 0,
       pedal: this.pose === 'ride' && this.pedalPhase != null ? this.pedalPhase : null,
+      phone: this.phone && (this.pose === 'ride' || this.pose === 'drive') ? (this.phoneFront ? 'front' : true) : false,
+      steer: this.pose === 'drive' ? this.rideSteer : 0,
+      luggage: !!this.luggageMesh && this.pose === 'auto',
     };
     this.animator.update(dt, this.animInput);
   }

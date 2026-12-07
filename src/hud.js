@@ -26,6 +26,7 @@ export class HUD {
       levelBox: $('hud-aura-box'), drunkBox: $('hud-drunk'), drunkBar: $('hud-drunk-bar'), drunkV: $('hud-drunk-v'),
       date: $('hud-date'),
       wanted: $('hud-wanted'), crosshair: $('crosshair'), vehBar: $('hud-veh-bar'), vehV: $('hud-veh-v'),
+      fuel: $('hud-fuel'), fuelBar: $('hud-fuel-bar'), fuelV: $('hud-fuel-v'),
       happyBox: $('hud-happy'), happyBar: $('hud-happy-bar'), happyV: $('hud-happy-v'), happyIco: $('hud-happy-ico'),
       speedUnit: $('hud-speed-unit'), gear: $('hud-gear'), gearV: $('hud-gear-v'), gearMode: $('hud-gear-mode'), rpm: $('hud-rpm'),
       balance: $('hud-balance'), balanceLabel: $('hud-balance-label'), balanceNeedle: $('hud-balance-needle'), beam: $('hud-beam'),
@@ -304,6 +305,16 @@ export class HUD {
       this.el.vehBar.style.transform = `scaleX(${Math.max(0, vh / 100)})`;
       this.el.vehBar.className = vh < 25 ? 'crit' : vh < 55 ? 'low' : '';
       this.setText('vehV', vh <= 0 ? 'GUASTO' : `${Math.round(vh)}%`);
+      // Benzina (bici e mezzi da gara non ne hanno)
+      const fuelOn = s.vehicle.fuel !== null && s.vehicle.fuel !== undefined;
+      this.el.fuel.classList.toggle('hidden', !fuelOn);
+      if (fuelOn) {
+        const f = s.vehicle.fuel;
+        this.el.fuelBar.style.transform = `scaleX(${Math.max(0, f / 100)})`;
+        const cls = f < 8 ? 'crit' : f < 15 ? 'low' : '';
+        if (this.el.fuelBar.className !== cls) this.el.fuelBar.className = cls;
+        this.setText('fuelV', f <= 0 ? 'A SECCO' : `${Math.round(f)}%`);
+      }
     } else {
       this.el.speed.classList.add('hidden');
     }

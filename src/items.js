@@ -5,6 +5,10 @@
 export const ITEMS = {
   // Telefono: sempre in tasca, si apre solo cliccandolo nell'inventario [TAB]
   telefono: { name: 'Telefono', cat: 'varie', price: 0, icon: '📱', desc: 'Cliccalo per aprirlo: contatti, mappa, garage, wallet e app.', phone: true },
+  // Viaggi: chiave della camera d'albergo e biglietto del treno (non si regalano)
+  chiave_hotel: { name: 'Chiave della camera', cat: 'varie', price: 0, icon: '🔑', hold: 'hotelkey', noGift: true, desc: 'Chiave d\'ottone del Grand Hotel: impugnala per aprire la porta della tua camera. Si riconsegna al check-out.' },
+  biglietto_treno: { name: 'Biglietto del treno', cat: 'documenti', price: 0, icon: '🎫', hold: 'ticket', noGift: true, desc: 'Biglietto Street Rail con treno, binario, carrozza e posto. Il capotreno lo ritira durante il controllo a bordo.' },
+  valigia: { name: 'Valigia', cat: 'varie', price: 0, icon: '🧳', luggage: true, noGift: true, desc: 'Bagaglio a mano: lo porti nella mano sinistra. Sul treno lo sistemi sulla cappelliera sopra il tuo posto e scendendo lo riprendi. Si lascia a casa.' },
   // Cibo e bevande
   panino: { name: 'Panino', cat: 'cibo', price: 7, heal: 12, icon: '🥪', desc: 'Prosciutto e formaggio.' },
   pizza_trancio: { name: 'Trancio di pizza', cat: 'cibo', price: 5, heal: 10, icon: '🍕', desc: 'Margherita, appena sfornata.' },
@@ -51,13 +55,16 @@ export const ITEMS = {
   // Tabacchi
   sigarette: { name: 'Pacchetto di sigarette', cat: 'varie', price: 10, icon: '🚬', desc: 'Nuoce gravemente alla salute. Comprarle costa −2 Aura; fumarne una toglie salute.', smoke: true },
   // Medaglie dei tornei sportivi (ricordi: non si usano né si vendono)
-  medaglia_oro: { name: "Medaglia d'oro", cat: 'varie', price: 0, icon: '🥇', desc: '1° posto in un torneo della Cittadella dello Sport.', keepsake: true },
-  medaglia_argento: { name: "Medaglia d'argento", cat: 'varie', price: 0, icon: '🥈', desc: '2° posto in un torneo della Cittadella dello Sport.', keepsake: true },
-  medaglia_bronzo: { name: 'Medaglia di bronzo', cat: 'varie', price: 0, icon: '🥉', desc: '3° posto in un torneo della Cittadella dello Sport.', keepsake: true },
+  // won: genere per «Vinta a …» / «Vinto a …» (città della vittoria, vedi PlayerState.addKeepsake)
+  medaglia_oro: { name: "Medaglia d'oro", cat: 'varie', price: 0, icon: '🥇', desc: '1° posto in un torneo della Cittadella dello Sport.', keepsake: true, won: 'f' },
+  medaglia_argento: { name: "Medaglia d'argento", cat: 'varie', price: 0, icon: '🥈', desc: '2° posto in un torneo della Cittadella dello Sport.', keepsake: true, won: 'f' },
+  medaglia_bronzo: { name: 'Medaglia di bronzo', cat: 'varie', price: 0, icon: '🥉', desc: '3° posto in un torneo della Cittadella dello Sport.', keepsake: true, won: 'f' },
   // Autodromo: trofei del podio di un Gran Premio (F1 o MotoGP)
-  trofeo_oro: { name: 'Trofeo del vincitore', cat: 'varie', price: 0, icon: '🏆', desc: "1° posto in un Gran Premio all'Autodromo.", keepsake: true },
-  trofeo_argento: { name: 'Trofeo del 2° classificato', cat: 'varie', price: 0, icon: '🏆', desc: "2° posto in un Gran Premio all'Autodromo.", keepsake: true },
-  trofeo_bronzo: { name: 'Trofeo del 3° classificato', cat: 'varie', price: 0, icon: '🏆', desc: "3° posto in un Gran Premio all'Autodromo.", keepsake: true },
+  trofeo_oro: { name: 'Trofeo del vincitore', cat: 'varie', price: 0, icon: '🏆', desc: "1° posto in un Gran Premio all'Autodromo.", keepsake: true, won: 'm' },
+  trofeo_argento: { name: 'Trofeo del 2° classificato', cat: 'varie', price: 0, icon: '🏆', desc: "2° posto in un Gran Premio all'Autodromo.", keepsake: true, won: 'm' },
+  trofeo_bronzo: { name: 'Trofeo del 3° classificato', cat: 'varie', price: 0, icon: '🏆', desc: "3° posto in un Gran Premio all'Autodromo.", keepsake: true, won: 'm' },
+  // Distributore di benzina: tanica d'emergenza (dall'inventario si versa nel serbatoio del tuo veicolo, standogli vicino)
+  tanica: { name: 'Tanica di benzina', cat: 'varie', price: 22, icon: '⛽', desc: '10 litri per le emergenze: avvicinati al tuo veicolo e versala nel serbatoio.', fuelCan: 10 },
   // Sostanze illegali (spacciatori nei vicoli). Più sono pesanti, più costano e più alterano vista e guida:
   // high = secondi di effetto · power = intensità visiva (0..1,6) · wobble = sbandamento dello sterzo (0..1)
   // · cliff = secondi di guida prima dell'allucinazione del burrone (null = solo sbandate, niente burrone)
@@ -162,13 +169,14 @@ export const SERVICE_PRICES = {
   bustedFine: 450, // multa per ogni stella al momento dell'arresto
   unpaidHospitalFine: 900, // multa se non puoi pagare le cure (va in debito)
   zeroAuraPenalty: 1000, // addebito giornaliero con Aura a zero
+  fuelPerLiter: 1.89, // benzina al distributore (servito dal benzinaio), al litro
 };
 
 /* ---------- Reati e infrazioni ---------- */
 export const PENALTIES = {
   theftAura: 10, // qualsiasi furto: veicoli (auto, moto, bici), oggetti, cibo e bevande non pagati
   redLightFine: 500, // passaggio con il semaforo rosso
-  redLightAura: 3,
+  redLightAura: 1, // Aura persa passando con il rosso (oltre alla multa)
   statuePrayerAura: 3, // Ave Maria davanti alla Madonna o Padre Nostro davanti al Crocifisso (città e chiese)
   statuePrayersPerDay: 2, // per ciascuna delle due statue
   confessionAura: 3, // Atto di dolore al confessionale, una volta al giorno

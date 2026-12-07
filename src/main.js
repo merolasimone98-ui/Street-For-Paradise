@@ -182,6 +182,8 @@ async function joinHostWorld(world) {
   if (app.state !== 'game' || !app.game) return;
   if (app.game.guest && app.game.worldKey === world.key) return;
   // In partita: si salva (la tua posizione resta nella tua città) e si ricostruisce la città dell'host
+  // (se eri già ospite e l'host ha cambiato città, noleggi e biglietto della città precedente si chiudono)
+  app.game.leaveGuestWorld();
   const save = app.game.getSaveData();
   if (!save) return;
   app.state = 'transition';
@@ -201,6 +203,7 @@ async function joinHostWorld(world) {
 /** Uscito dalla stanza da ospite: si torna nella propria città, nel punto in cui eri prima di entrare. */
 async function leaveHostWorld(reason) {
   if (app.state !== 'game' || !app.game || !app.game.guest) return;
+  app.game.leaveGuestWorld(); // noleggi restituiti e biglietto della stazione dell'host rimborsato
   const save = app.game.getSaveData();
   if (!save) return;
   app.state = 'transition';
@@ -233,7 +236,10 @@ async function returnToMenu() {
  */
 async function travel(save) {
   if (app.state !== 'game' || !save) return;
+  // Ospite di una stanza che parte in treno: lascia la stanza e arriva da solo (il salvataggio è già nella città d'arrivo)
+  const leftHost = multiplayer.role === 'guest' && app.game && app.game.guest ? (multiplayer.hostName() || 'Host') : null;
   app.state = 'transition';
+  if (leftHost) multiplayer.leave('left'); // leaveHostWorld non interviene: lo stato è già «transition»
   await fadeTo(1, 0.15, '#000');
   audio.stopAllLoops();
   multiplayer.attachGame(null); // durante il viaggio gli amici non ti vedono; all'arrivo l'host pubblica la nuova città
@@ -242,6 +248,7 @@ async function travel(save) {
     app.game = null;
   }
   await enterGame({ character: null, save });
+  if (leftHost) setTimeout(() => toast(`Sei partito in treno: hai lasciato la stanza di ${leftHost}.`, 4200), 1200);
 }
 
 async function backToMenu() {

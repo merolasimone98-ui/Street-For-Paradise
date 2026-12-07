@@ -54,6 +54,8 @@ export function parseRoomCode(s) {
 
 const clampInt = (v, a, b) => (Number.isFinite(v) ? Math.max(a, Math.min(b, Math.round(v))) : a);
 const finiteHour = (h) => (Number.isFinite(h) ? ((h % 24) + 24) % 24 : null);
+/** Giorno di calendario dell'host (orari condivisi come i treni): intero da 1 a 100.000, altrimenti null. */
+const finiteDay = (d) => (Number.isInteger(d) && d >= 1 && d <= 100000 ? d : null);
 const safeId = (v, max = 32) => (typeof v === 'string' && v.length <= max && /^[A-Za-z0-9_]+$/.test(v) ? v : null);
 
 const OUTFIT_SLOTS = ['shirt', 'pants', 'shoes', 'cap', 'bracelet', 'ring', 'glasses'];
@@ -236,6 +238,7 @@ class MultiplayerService {
     this.world = null; // città dell'host (parametri per costruirla uguale)
     this.spawn = null; // punto di comparsa accanto all'host
     this.clockHour = null; // ora di gioco dell'host
+    this.clockDay = null; // giorno di calendario dell'host (stessi treni in stazione per tutta la stanza)
     this.game = null; // partita in corso (null nei menu)
     this.profile = { look: null, lvl: 0 };
     const saved = loadSavedName();
@@ -494,7 +497,7 @@ class MultiplayerService {
       send(conn, {
         t: 'welcome', id: gid, code: this.code,
         players: [this.selfProfile(), ...[...this.peers.values()].filter((r) => r.id !== gid).map((r) => this.profileOf(r))],
-        world: this.world, spawn: this.spawnPoint(), clock: this.game ? +this.game.hour.toFixed(4) : null,
+        world: this.world, spawn: this.spawnPoint(), clock: this.game ? +this.game.hour.toFixed(4) : null, day: this.game ? this.game.day : null,
       });
       this.broadcast({ t: 'join', p: this.profileOf(rec) }, gid);
       this.addSystem(rec.name, 'è entrato nella stanza');
@@ -654,6 +657,7 @@ class MultiplayerService {
         this.world = sanitizeWorld(msg.world);
         this.spawn = sanitizeSpawn(msg.spawn);
         this.clockHour = finiteHour(msg.clock);
+        this.clockDay = finiteDay(msg.day);
         this.chat = [];
         this.startTimer();
         this.setStatus('joined', this.world ? `Connesso alla stanza ${this.code}.` : `Connesso alla stanza ${this.code}: in attesa che l'host entri in città.`);
@@ -719,6 +723,7 @@ class MultiplayerService {
         break;
       case 'clock':
         this.clockHour = finiteHour(msg.h);
+        if (finiteDay(msg.d) != null) this.clockDay = finiteDay(msg.d);
         if (this.clockHour != null) this.emit('clock', this.clockHour);
         break;
       case 'close':
@@ -826,7 +831,7 @@ class MultiplayerService {
     if (!g || this.role !== 'host') return;
     this.world = sanitizeWorld(g.mpWorldInfo());
     this.broadcast({ t: 'world', world: this.world, spawn: this.spawnPoint() });
-    this.broadcast({ t: 'clock', h: +g.hour.toFixed(4) });
+    this.broadcast({ t: 'clock', h: +g.hour.toFixed(4), d: g.day });
     this.lastClock = now();
     lobby.touch(); // la lista pubblica mostra la città in cui si trova l'host
   }
@@ -848,7 +853,7 @@ class MultiplayerService {
       for (const rec of [...this.peers.values()]) if (rec.conn && t - rec.lastSeen > TIMEOUT_MS) this.dropGuest(rec.conn, 'lost');
       if (this.game && t - this.lastClock > CLOCK_EVERY_MS) {
         this.lastClock = t;
-        this.broadcast({ t: 'clock', h: +this.game.hour.toFixed(4) });
+        this.broadcast({ t: 'clock', h: +this.game.hour.toFixed(4), d: this.game.day });
       }
     } else if (this.role === 'guest' && this.status === 'joined') {
       send(this.hostConn, { t: 'ka' });
@@ -892,6 +897,7 @@ class MultiplayerService {
     this.world = null;
     this.spawn = null;
     this.clockHour = null;
+    this.clockDay = null;
     this.joinFromMenu = false;
     this.peers.clear();
     // Chiusura un attimo dopo: i messaggi di saluto ('close' / 'bye') fanno in tempo a partire

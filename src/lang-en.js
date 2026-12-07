@@ -2822,4 +2822,16 @@ export const EN = {
   "🇬🇧 UK": "🇬🇧 UK",
   "Ping verso l’host": "Ping to the host",
   "Ping dichiarato dall’host": "Ping reported by the host",
+  // Multiplayer: ospiti (treni, case, noleggi)
+  "Il garage è di {*}: i tuoi veicoli restano nel garage della tua città.": "The garage belongs to {*}: your vehicles stay in your own city's garage.",
+  "Sei ospite nella città di {*}: puoi visitare la casa, ma le case si comprano nella tua città.": "You're a guest in {*}'s city: you can visit the house, but houses are bought in your own city.",
+  "Riposo": "Rest",
+  "Un riposo a casa di un amico": "A rest at a friend's home",
+  "Sei ospite nella città di {*}: l'ora segue quella dell'host. Salute e stamina al massimo.": "You're a guest in {*}'s city: the time follows the host's. Health and stamina restored.",
+  "Sei ospite nella città di {*}: il biglietto si paga con i tuoi soldi. Partendo in treno lasci la stanza e arrivi da solo a destinazione; se parte l'host, la stanza lo segue nella nuova città.": "You're a guest in {*}'s city: you pay for the ticket with your own money. Leaving by train you leave the room and arrive alone at your destination; if the host travels, the room follows them to the new city.",
+  "🔑 Lasci la città dell'amico: {*}.": "🔑 You're leaving your friend's city: {*}.",
+  "veicolo a noleggio restituito": "rental vehicle returned",
+  "{*} veicoli a noleggio restituiti": "{*} rental vehicles returned",
+  "biglietto del treno rimborsato ({*})": "train ticket refunded ({*})",
+  "Sei partito in treno: hai lasciato la stanza di {*}.": "You left by train: you left {*}'s room.",
 };

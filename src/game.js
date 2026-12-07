@@ -390,12 +390,43 @@ export class Game {
     };
   }
 
-  /** Da ospite casa, garage, letto, treni, albergo e noleggio restano nella tua città. */
-  guestBlocked() {
+  /**
+   * Ospite di una stanza multiplayer: quasi tutto funziona come in giocatore singolo (biglietteria e treni, albergo,
+   * noleggio, negozi, banca, ristoranti, officina, ospedale, lavori, visita della casa dell'host e delle case in
+   * vendita) con i TUOI soldi e il TUO salvataggio. Restano bloccate solo le cose che appartengono all'host:
+   * 'garage' (i suoi veicoli custoditi) e 'buyhouse' (le case di un'altra città non esistono nel tuo mondo).
+   * @param {'garage'|'buyhouse'} what
+   * @returns {boolean} true se l'azione è bloccata (con avviso)
+   */
+  guestBlocked(what) {
     if (!this.guest) return false;
-    this.toast('Sei ospite nella città di un amico: casa, garage, letto, treni, albergo e noleggio restano nella tua città.', 3600);
+    const host = multiplayer.hostName() || 'Host';
+    const texts = {
+      garage: `Il garage è di ${host}: i tuoi veicoli restano nel garage della tua città.`,
+      buyhouse: `Sei ospite nella città di ${host}: puoi visitare la casa, ma le case si comprano nella tua città.`,
+    };
+    if (!texts[what]) return false;
+    this.toast(texts[what], 3600);
     audio.error();
     return true;
+  }
+
+  /** Giorno di calendario per orari condivisi (treni): da ospite quello dell'host, così si vedono gli stessi treni. */
+  railDay() {
+    if (!this.guest || !Number.isFinite(multiplayer.clockDay)) return this.day;
+    // Messaggio dell'host ricevuto poco prima della mezzanotte: il giorno è già cambiato anche per lui
+    const h0 = multiplayer.clockHour;
+    return multiplayer.clockDay + (Number.isFinite(h0) && h0 > 18 && this.hour < 6 ? 1 : 0);
+  }
+
+  /**
+   * Ospite che lascia la città dell'host (fine stanza, cambio di città dell'host, ritorno al menu): i noleggi di
+   * questa città si restituiscono (danni addebitati) e un biglietto non usato da questa stazione si rimborsa per intero
+   * (gli orari della città dell'host non valgono nel tuo mondo). Da chiamare prima di getSaveData().
+   */
+  leaveGuestWorld() {
+    if (!this.guest || this.disposed || !this.railway) return;
+    this.railway.leaveGuestWorld();
   }
 
   /**
@@ -637,6 +668,7 @@ export class Game {
   exitToMenu() {
     if (this.exiting) return;
     this.exiting = true;
+    this.leaveGuestWorld();
     this.autosaver.saveNow();
     this.onExitToMenu();
   }
@@ -1819,7 +1851,7 @@ export class Game {
       }
       case 'pew': this.sitInPew(it.data.pew); break;
       case 'barber': this.dialogs.barber(it.data.seat); break;
-      case 'togarage': this.passInnerDoor('homegarage'); break;
+      case 'togarage': if (!this.guestBlocked('garage')) this.passInnerDoor('homegarage'); break;
       case 'offering': this.markChurchVisit(); this.dialogs.churchOffering(); break;
       case 'tohouse': this.passInnerDoor('home'); break;
       case 'hospital': this.hospital.reception(); break;
@@ -2236,9 +2268,8 @@ export class Game {
 
   /* ---------- Case nei quartieri residenziali ---------- */
   houseDoor(door) {
-    if (this.guestBlocked()) return;
     this.dialogs.houseForSale(door, {
-      onBuy: () => this.buyHouse(door),
+      onBuy: () => { if (!this.guestBlocked('buyhouse')) this.buyHouse(door); },
       onVisit: () => this.enterBuilding(door),
     });
   }
@@ -2890,7 +2921,8 @@ export class Game {
   }
 
   async sleep(data) {
-    if (this.transitioning || this.guestBlocked()) return;
+    if (this.transitioning) return;
+    if (this.guest) return this.guestRest(data);
     this.transitioning = true;
     this.rig.firstPerson = false;
     this.player.setPhysicsEnabled(false);
@@ -2919,6 +2951,36 @@ export class Game {
     if (it) this.player.setPosition(it.x, (it.y || 0) + 0.02, it.z, data.facing);
     this.autosaver.saveNow();
     await fadeTo(0, 1.0);
+    this.transitioning = false;
+  }
+
+  /**
+   * Ospite: a letto ci si riposa (salute e stamina al massimo) ma l'ora resta quella dell'host, condivisa da tutta
+   * la stanza; il calendario e il salvataggio restano i tuoi.
+   */
+  async guestRest(data) {
+    this.transitioning = true;
+    this.rig.firstPerson = false;
+    this.player.setPhysicsEnabled(false);
+    this.player.setPose('lie', data.lie, data.facing);
+    await new Promise((r) => setTimeout(r, 900));
+    await fadeTo(1, 1.0, '#000');
+    if (this.disposed) return;
+    const st = this.state;
+    st.heal(st.maxHealth);
+    st.stamina = st.maxStamina;
+    st.exhausted = false;
+    st.drunk = 0;
+    this.drunkView = 0;
+    st.changeHappiness(2, 'Un riposo a casa di un amico');
+    await this.showCaption('Riposo', `ore ${this.clockText()}`,
+      `Sei ospite nella città di ${multiplayer.hostName() || 'Host'}: l'ora segue quella dell'host. Salute e stamina al massimo.`, 2400);
+    this.player.setPose('auto');
+    this.player.setPhysicsEnabled(true);
+    const it = this.interior ? this.interior.interactables.find((i) => i.action === 'sleep') : null;
+    if (it) this.player.setPosition(it.x, (it.y || 0) + 0.02, it.z, data.facing);
+    this.autosaver.saveNow();
+    await fadeTo(0, 0.8);
     this.transitioning = false;
   }
 
@@ -3188,8 +3250,8 @@ export class Game {
 
   async enterBuilding(door) {
     if (this.transitioning || this.interior || this.driving) return;
-    // Da ospite la casa e il garage sono quelli dell'host: si resta fuori
-    if (this.guest && (door.type === 'home' || door.type === 'homegarage' || door.type === 'house')) { this.guestBlocked(); return; }
+    // Da ospite si entra nella casa dell'host e nelle case in vendita; il garage (veicoli dell'host) resta chiuso
+    if (door.type === 'homegarage' && this.guestBlocked('garage')) return;
     this.transitioning = true;
     this.hud.hidePrompt();
     if (door.type === 'homegarage') audio.shutter(); else audio.door();

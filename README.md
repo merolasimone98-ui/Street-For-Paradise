@@ -149,7 +149,7 @@ Vedi `CLAUDE.md` per l'elenco completo dei moduli in `/src`.
 Il salvataggio è in `localStorage`, uno per account (chiave `sfp_save_<nome utente>`): automatico ogni 30 s, in pausa e alla chiusura della pagina.
 Gli account sono in `sfp_accounts_v1` (solo hash e sale), la sessione «Resta connesso» in `sfp_active_session` (resta anche chiudendo il browser o l'app: si entra subito nel menu finché non premi «Cambia account / Esci»). Gli aggiornamenti del sito e il Service Worker non toccano mai questi dati.
 Le impostazioni grafiche sono in `sfp_settings_v1`; il nickname del multiplayer in `sfp_mp_v1`; tipo di stanza e paese preferiti in `sfp_lobby_v1`.
-Da ospite di una stanza multiplayer il salvataggio resta ancorato al punto della tua città in cui eri prima di entrare.
+Da ospite di una stanza multiplayer il salvataggio resta ancorato al punto della tua città in cui eri prima di entrare. Da ospite puoi usare biglietteria e treni, albergo, autonoleggio, negozi, banca, ristoranti, officina, ospedale e lavori, ed entrare nella casa dell'amico, sempre con i tuoi soldi; restano dell'host solo il suo garage e l'acquisto di case. Partendo in treno da ospite lasci la stanza; uscendo dalla città dell'amico i noleggi si restituiscono e un biglietto non usato si rimborsa.
 
 ## Modelli 3D personalizzati (opzionale)
 

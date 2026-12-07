@@ -1905,7 +1905,8 @@ export class VehicleManager {
 
   serializeOwned() {
     const here = this.list
-      .filter((v) => v.owner === 'player' || v.owner === 'stolen')
+      // Ospite in multiplayer: i noleggi sono della stazione dell'host (si restituiscono uscendo), non vanno salvati
+      .filter((v) => (v.owner === 'player' || v.owner === 'stolen') && !(this.guestMode && v.rental))
       .map((v) => {
         const o = {
           uid: v.uid, model: v.model, color: v.color, owner: v.owner, health: Math.round(v.health),

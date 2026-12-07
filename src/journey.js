@@ -15,13 +15,15 @@ import { PLANE_X, Landscape, CARRIAGE } from './carriage.js';
 import { CITIES, getCity, formatMoney } from './birthdata.js';
 import { PENALTIES, VEHICLE_MODELS, SERVICE_PRICES } from './items.js';
 import { audio } from './audio.js';
-import { fadeTo } from './ui.js';
+import { fadeTo, toast } from './ui.js';
+import { multiplayer } from './multiplayer.js';
 import { tr, getLocale } from './i18n.js';
 import { HOTEL_ROOMS, hotelRoom, floorName } from './hotel.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 /** Minuto assoluto di gioco (giorno 1 alle 00:00 = 0). */
-const absNow = (g) => (g.day - 1) * 1440 + g.hour * 60;
+// Minuti assoluti di gioco per l'orario dei treni (da ospite in multiplayer col giorno dell'host: stessi treni per tutti)
+const absNow = (g) => ((g.railDay ? g.railDay() : g.day) - 1) * 1440 + g.hour * 60;
 const cityName = (id) => getCity(id).city;
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
 const WAKE_HOUR = 7; // come in game.js: sveglia dopo una notte in albergo
@@ -243,7 +245,7 @@ export class RailwayService {
 
   ticketOffice(machine) {
     const g = this.game, d = g.dialogs, st = g.state;
-    if (!this.station || g.guestBlocked()) return; // da ospite di una stanza multiplayer niente treni
+    if (!this.station) return;
     const render = (msg = '') => {
       const now = absNow(g);
       const t = st.ticket;
@@ -269,6 +271,7 @@ export class RailwayService {
         body: `${msg ? `<p class="dlg-msg">${esc(msg)}</p>` : ''}
           ${t ? this.ticketHtml(t, { refund: !machine }) : ''}
           <div class="rail-board"><div class="rail-dep head"><b>Ora</b><span>Treno</span><span>Destinazione</span><span>Bin.</span><em>Stato</em></div>${this.departuresHtml(now)}</div>
+          ${g.guest ? `<p class="dlg-msg">Sei ospite nella città di ${esc(multiplayer.hostName() || 'Host')}: il biglietto si paga con i tuoi soldi. Partendo in treno lasci la stanza e arrivi da solo a destinazione; se parte l'host, la stanza lo segue nella nuova città.</p>` : ''}
           <p class="muted">Il biglietto indica treno, binario, carrozza e posto: sali con [E] quando il treno è in banchina («Imbarco»). Senza biglietto valido il capotreno fa la multa (prezzo del biglietto + sanzione) e perdi ${PENALTIES.fareEvasionAura} Aura. Se perdi il treno, il biglietto passa gratis al successivo.</p>
           ${t ? '' : d.payToggleHtml()}
           <div class="shop-list">${rows}</div>`,
@@ -355,7 +358,6 @@ export class RailwayService {
 
   hotelDesk() {
     const g = this.game, d = g.dialogs, st = g.state;
-    if (g.guestBlocked()) return;
     const price = hotelPrice(g.city);
     if (!this.deskNights) this.deskNights = 1;
     const nightsWord = (k) => (k === 1 ? 'notte' : 'notti');
@@ -460,7 +462,7 @@ export class RailwayService {
 
   rentalDesk() {
     const g = this.game, d = g.dialogs, st = g.state, S = this.station;
-    if (!S || g.guestBlocked()) return;
+    if (!S) return;
     const render = (msg = '') => {
       const mine = this.rentals();
       const desk = S.rentalSpot;
@@ -562,6 +564,28 @@ export class RailwayService {
     return n;
   }
 
+  /**
+   * Ospite che lascia la città dell'host: noleggi restituiti (danni addebitati) e biglietto non usato da questa
+   * stazione rimborsato per intero, perché l'orario dei treni dell'host non vale nel tuo mondo.
+   */
+  leaveGuestWorld() {
+    const g = this.game, st = g.state;
+    const n = this.returnRentals(true);
+    let back = 0;
+    if (st.ticket && st.ticket.from === this.cityId && !this.trip) {
+      back = Math.round(st.ticket.price || 0);
+      st.cash += back;
+      st.ticket = null;
+      this.syncTicketItem();
+    }
+    if (n || back) {
+      const parts = [];
+      if (n) parts.push(n === 1 ? 'veicolo a noleggio restituito' : `${n} veicoli a noleggio restituiti`);
+      if (back) parts.push(`biglietto del treno rimborsato (${formatMoney(back)})`);
+      setTimeout(() => toast(`🔑 Lasci la città dell'amico: ${parts.join(' · ')}.`, 4200), 1500);
+    }
+  }
+
   /* ---------- Treno in banchina: salita a bordo ---------- */
   consider(feet, consider) {
     const S = this.station;
@@ -580,7 +604,6 @@ export class RailwayService {
   async board(train) {
     const g = this.game, S = this.station;
     if (!S || this.trip || g.transitioning || g.interior || g.driving || g.disposed) return;
-    if (g.guestBlocked()) return;
     const info = train.plan;
     if (!info || info.arrivalOnly || train.phase !== 'dwell') return;
     if (g.police && g.police.wanted) {

@@ -1416,7 +1416,7 @@ class Station {
 
   update(dt, g, focus) {
     const S = STATION;
-    const now = (g.day - 1) * 1440 + g.hour * 60;
+    const now = ((g.railDay ? g.railDay() : g.day) - 1) * 1440 + g.hour * 60; // da ospite col giorno dell'host
     this.now = now;
     for (const t of this.trains) t.plan = null;
     // Treno su cui sei appena arrivato

@@ -1393,4 +1393,16 @@ export const RU = {
   "🇬🇧 UK": "🇬🇧 Великобритания",
   "Ping verso l’host": "Пинг до хоста",
   "Ping dichiarato dall’host": "Пинг, указанный хостом",
+  // Multiplayer: ospiti (treni, case, noleggi)
+  "Il garage è di {*}: i tuoi veicoli restano nel garage della tua città.": "Гараж принадлежит {*}: твои машины остаются в гараже твоего города.",
+  "Sei ospite nella città di {*}: puoi visitare la casa, ma le case si comprano nella tua città.": "Ты в гостях в городе {*}: дом можно посмотреть, но покупать дома можно только в своём городе.",
+  "Riposo": "Отдых",
+  "Un riposo a casa di un amico": "Отдых у друга",
+  "Sei ospite nella città di {*}: l'ora segue quella dell'host. Salute e stamina al massimo.": "Ты в гостях в городе {*}: время идёт по часам хоста. Здоровье и выносливость восстановлены.",
+  "Sei ospite nella città di {*}: il biglietto si paga con i tuoi soldi. Partendo in treno lasci la stanza e arrivi da solo a destinazione; se parte l'host, la stanza lo segue nella nuova città.": "Ты в гостях в городе {*}: билет оплачиваешь своими деньгами. Уехав на поезде, ты покинешь комнату и приедешь один; если уезжает хост, комната следует за ним в новый город.",
+  "🔑 Lasci la città dell'amico: {*}.": "🔑 Ты покидаешь город друга: {*}.",
+  "veicolo a noleggio restituito": "арендованный транспорт возвращён",
+  "{*} veicoli a noleggio restituiti": "возвращено арендованных машин: {*}",
+  "biglietto del treno rimborsato ({*})": "билет на поезд возвращён ({*})",
+  "Sei partito in treno: hai lasciato la stanza di {*}.": "Ты уехал на поезде: ты покинул комнату {*}.",
 };

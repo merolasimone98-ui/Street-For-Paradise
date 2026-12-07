@@ -1340,4 +1340,16 @@ export const DE = {
   "🇬🇧 UK": "🇬🇧 UK",
   "Ping verso l’host": "Ping zum Host",
   "Ping dichiarato dall’host": "Vom Host gemeldeter Ping",
+  // Multiplayer: ospiti (treni, case, noleggi)
+  "Il garage è di {*}: i tuoi veicoli restano nel garage della tua città.": "Die Garage gehört {*}: Deine Fahrzeuge bleiben in der Garage deiner Stadt.",
+  "Sei ospite nella città di {*}: puoi visitare la casa, ma le case si comprano nella tua città.": "Du bist Gast in der Stadt von {*}: Du kannst das Haus besichtigen, aber Häuser kaufst du in deiner Stadt.",
+  "Riposo": "Erholung",
+  "Un riposo a casa di un amico": "Eine Pause bei einem Freund",
+  "Sei ospite nella città di {*}: l'ora segue quella dell'host. Salute e stamina al massimo.": "Du bist Gast in der Stadt von {*}: Die Uhrzeit folgt dem Host. Gesundheit und Ausdauer voll.",
+  "Sei ospite nella città di {*}: il biglietto si paga con i tuoi soldi. Partendo in treno lasci la stanza e arrivi da solo a destinazione; se parte l'host, la stanza lo segue nella nuova città.": "Du bist Gast in der Stadt von {*}: Das Ticket bezahlst du mit deinem Geld. Fährst du mit dem Zug ab, verlässt du den Raum und kommst allein ans Ziel; reist der Host, folgt ihm der Raum in die neue Stadt.",
+  "🔑 Lasci la città dell'amico: {*}.": "🔑 Du verlässt die Stadt deines Freundes: {*}.",
+  "veicolo a noleggio restituito": "Mietfahrzeug zurückgegeben",
+  "{*} veicoli a noleggio restituiti": "{*} Mietfahrzeuge zurückgegeben",
+  "biglietto del treno rimborsato ({*})": "Zugticket erstattet ({*})",
+  "Sei partito in treno: hai lasciato la stanza di {*}.": "Du bist mit dem Zug abgefahren: Du hast den Raum von {*} verlassen.",
 };

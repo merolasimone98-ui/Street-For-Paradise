@@ -13,6 +13,19 @@ python -m http.server 8080
 
 Poi apri `http://localhost:8080`. I moduli ES6 non funzionano aprendo `index.html` con doppio clic.
 
+## Account
+
+All'apertura (dopo l'eventuale schermata «Installa app») si entra con un account: **ACCEDI** oppure **CREA ACCOUNT**. Ogni account ha il proprio salvataggio, quindi più persone possono giocare sullo stesso dispositivo ognuna con la propria vita.
+
+- Nome utente: 4-16 caratteri (lettere, numeri, `_` e `.`), unico; nomi riservati od offensivi non sono accettati.
+- Password: 8-64 caratteri con maiuscola, minuscola, numero e simbolo; le password comuni e quelle che contengono il nome utente sono rifiutate. Checklist e barra di robustezza in tempo reale, pulsante 👁 per mostrarla.
+- La password non viene mai salvata: solo sale casuale e hash PBKDF2-SHA-256 (100.000 iterazioni, Web Crypto).
+- Dopo 5 password sbagliate di fila l'account si blocca per 60 secondi.
+- «Resta connesso» evita di rifare l'accesso; dal menu principale «Cambia account / Esci» (in alto a destra) e, nelle Impostazioni, cambio password ed eliminazione dell'account.
+- Il salvataggio di una versione precedente (senza account) viene collegato al primo account che entra.
+
+Gli account vivono nel browser di questo dispositivo (non c'è un server): proteggono da un accesso casuale, ma chi controlla il dispositivo può sempre cancellare i dati del browser.
+
 ## Smartphone, tablet e app (PWA)
 
 Aprendo https://merolasimone98-ui.github.io/Street-For-Paradise/ nel browser compare la schermata **INSTALLA APP**: «Installa app» avvia l'installazione (Chrome/Edge su Android e PC) e poi porta al gioco; su iPhone/iPad mostra i passi «Condividi → Aggiungi alla schermata Home»; «Vai al gioco nel browser» salta l'installazione per questa sessione. Aperto dall'icona installata il gioco parte subito, senza schermata.
@@ -62,6 +75,7 @@ Su schermi touch compaiono da soli i comandi a sfioramento (su PC restano nascos
 
 ## Novità
 
+- **Account**: accesso e registrazione all'apertura del gioco, salvataggi separati per ogni account, password protette con PBKDF2, blocco dopo 5 tentativi errati, «Resta connesso», cambio password ed eliminazione dell'account; il nickname del multiplayer parte dal nome utente.
 - **Un circuito diverso per ogni città**: 18 tracciati di F1 e MotoGP con curve, rettilinei e ambientazione propri. Cittadini (tra i palazzi, muri e reti: New York, Mumbai, Seul, Los Angeles), costieri (porticciolo con barche, faro e palme: Napoli, Rio, Lagos, Sydney, Istanbul), veloci (paraboliche sopraelevate e pini: Berlino, Il Cairo, Londra, Johannesburg) e tecnici (tornanti, chicane, cordoli alti e tribune extra: Tokyo, Città del Messico, Mosca, Buenos Aires, Parigi). Scheda del tracciato all'Ufficio Gare, giri in base alla lunghezza, record separati per ogni circuito.
 - **Bandiera a scacchi**: a fine gara un commissario con il cappello ufficiale F1 o MotoGP sventola la bandiera sul traguardo, con l'inquadratura TV dell'arrivo.
 - **Stadi più belli**: prato rigato, tribune a due anelli con scalinate e parapetti in vetro, coperture con riflettori, torri faro, cartelloni LED che scorrono, panchine e tunnel degli spogliatoi.
@@ -131,7 +145,8 @@ furgoncini dello street food, pedoni, senzatetto e veicoli parcheggiati. Nelle c
 
 Vedi `CLAUDE.md` per l'elenco completo dei moduli in `/src`.
 
-Il salvataggio è in `localStorage` (chiave `sfp_save_v1`): automatico ogni 30 s, in pausa e alla chiusura della pagina.
+Il salvataggio è in `localStorage`, uno per account (chiave `sfp_save_<nome utente>`): automatico ogni 30 s, in pausa e alla chiusura della pagina.
+Gli account sono in `sfp_accounts_v1` (solo hash e sale), la sessione «Resta connesso» in `sfp_session_v1`.
 Le impostazioni grafiche sono in `sfp_settings_v1`; il nickname del multiplayer in `sfp_mp_v1`.
 Da ospite di una stanza multiplayer il salvataggio resta ancorato al punto della tua città in cui eri prima di entrare.
 

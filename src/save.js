@@ -1,12 +1,14 @@
 // Salvataggio su localStorage + autosalvataggio periodico.
+// Ogni account ha il suo salvataggio: «sfp_save_<nome utente in minuscolo>» (saveKey in auth.js); senza account
+// connesso (solo nei test) si usa il vecchio salvataggio unico «sfp_save_v1».
+import { saveKey } from './auth.js';
 
-const KEY = 'sfp_save_v1';
 const VERSION = 1;
 
 export const SaveSystem = {
   load() {
     try {
-      const raw = localStorage.getItem(KEY);
+      const raw = localStorage.getItem(saveKey());
       if (!raw) return null;
       const data = JSON.parse(raw);
       if (!data || data.version !== VERSION || !data.character || !data.player) return null;
@@ -23,7 +25,7 @@ export const SaveSystem = {
   save(data) {
     try {
       const payload = { ...data, version: VERSION, savedAt: Date.now() };
-      localStorage.setItem(KEY, JSON.stringify(payload));
+      localStorage.setItem(saveKey(), JSON.stringify(payload));
       return true;
     } catch (e) {
       console.warn('[SaveSystem] salvataggio non riuscito', e);
@@ -32,7 +34,7 @@ export const SaveSystem = {
   },
 
   clear() {
-    try { localStorage.removeItem(KEY); } catch (e) { /* storage non disponibile */ }
+    try { localStorage.removeItem(saveKey()); } catch (e) { /* storage non disponibile */ }
   },
 };
 

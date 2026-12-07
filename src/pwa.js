@@ -11,6 +11,15 @@ const INSTALLED_KEY = 'sfp_pwa_installed'; // localStorage: app installata su qu
 const remember = (on) => { try { if (on) localStorage.setItem(INSTALLED_KEY, '1'); else localStorage.removeItem(INSTALLED_KEY); } catch (e) { /* storage non disponibile */ } };
 
 let deferred = null;
+// Chiusura della schermata «Installa app» (subito risolta se non compare): poi viene l'accesso all'account
+let screenDone = null;
+const screenClosed = new Promise((resolve) => { screenDone = resolve; });
+
+/** Promessa risolta quando la schermata «Installa app» è chiusa (o non è mai comparsa). */
+export function installScreenClosed() {
+  return screenClosed;
+}
+
 let installed = false;
 const listeners = new Set();
 const notify = () => { for (const fn of listeners) { try { fn(!!deferred); } catch (e) { /* ascoltatore rotto */ } } };
@@ -82,8 +91,8 @@ export async function promptInstall() {
    ===================================================================== */
 function initInstallScreen() {
   const screen = document.getElementById('pwa-install-screen');
-  if (!screen) return;
-  if (isInstalledApp()) { remember(true); screen.remove(); return; } // dall'icona installata si entra subito nel gioco
+  if (!screen) { screenDone(); return; }
+  if (isInstalledApp()) { remember(true); screen.remove(); screenDone(); return; } // dall'icona installata si entra subito nel gioco
   const btnInstall = document.getElementById('pis-install');
   const btnBrowser = document.getElementById('pis-browser');
   const ios = document.getElementById('pis-ios');
@@ -96,7 +105,7 @@ function initInstallScreen() {
     if (!isOpen()) return;
     screen.classList.add('leaving');
     window.removeEventListener('keydown', onKey, true);
-    setTimeout(() => { screen.classList.add('hidden'); screen.classList.remove('leaving'); }, 360);
+    setTimeout(() => { screen.classList.add('hidden'); screen.classList.remove('leaving'); screenDone(); }, 360);
   };
 
   // Finché la schermata è aperta, i tasti non arrivano al menu che si carica sotto (Invio = «Premi per giocare»)
@@ -106,6 +115,7 @@ function initInstallScreen() {
     if (e.code === 'Escape') { e.preventDefault(); skip(); }
   };
   window.addEventListener('keydown', onKey, true);
+  if (!isOpen()) screenDone();
 
   const skip = () => {
     try { sessionStorage.setItem(SKIP_KEY, '1'); } catch (e) { /* storage non disponibile */ }

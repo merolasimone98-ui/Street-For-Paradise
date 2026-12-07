@@ -67,6 +67,55 @@
     })();
   </script>
 
+  <!-- Accesso / Registrazione (src/auth.js): subito dopo «Installa app», prima del menu principale -->
+  <section id="auth-screen" class="hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <img class="auth-icon" src="icon-192.png" alt="" width="58" height="58">
+        <div>
+          <div class="pis-kicker auth-kicker">Street for Paradise</div>
+          <h1 class="auth-title" id="auth-title">ACCOUNT</h1>
+        </div>
+      </div>
+      <div class="auth-tabs" role="tablist">
+        <button type="button" class="auth-tab active" data-tab="login" role="tab" aria-selected="true">ACCEDI</button>
+        <button type="button" class="auth-tab" data-tab="register" role="tab" aria-selected="false">CREA ACCOUNT</button>
+      </div>
+      <form class="auth-form" id="auth-login" novalidate autocomplete="on">
+        <div class="auth-field"><label for="al-user">Nome utente</label>
+          <input id="al-user" name="username" type="text" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="16" data-notr></div>
+        <div class="auth-field"><label for="al-pass">Password</label>
+          <div class="auth-pass"><input id="al-pass" name="password" type="password" autocomplete="current-password" maxlength="64"><button type="button" class="auth-eye" data-eye="al-pass"></button></div></div>
+        <label class="auth-check"><input id="al-remember" type="checkbox" checked><span>Resta connesso</span></label>
+        <p class="auth-msg" id="al-msg" role="alert"></p>
+        <button type="submit" class="pis-btn pis-primary auth-submit" id="al-submit">ACCEDI</button>
+        <p class="auth-switch">Non hai un account? <button type="button" class="auth-link" data-tab="register">Creane uno</button></p>
+      </form>
+      <form class="auth-form hidden" id="auth-register" novalidate autocomplete="on">
+        <div class="auth-field"><label for="ar-user">Nome utente</label>
+          <input id="ar-user" name="username" type="text" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="16" data-notr>
+          <p class="auth-status" id="ar-user-st" aria-live="polite"></p></div>
+        <div class="auth-field"><label for="ar-pass">Password</label>
+          <div class="auth-pass"><input id="ar-pass" name="new-password" type="password" autocomplete="new-password" maxlength="64"><button type="button" class="auth-eye" data-eye="ar-pass"></button></div></div>
+        <ul class="auth-checks" id="ar-checks"></ul>
+        <div class="auth-strength"><div class="auth-meter" id="ar-meter" data-level="-1"><i></i><i></i><i></i><i></i></div><span>Robustezza:</span> <b id="ar-strength">—</b></div>
+        <div class="auth-field"><label for="ar-confirm">Conferma Password</label>
+          <div class="auth-pass"><input id="ar-confirm" name="confirm-password" type="password" autocomplete="new-password" maxlength="64"><button type="button" class="auth-eye" data-eye="ar-confirm"></button></div>
+          <p class="auth-status" id="ar-confirm-st" aria-live="polite"></p></div>
+        <label class="auth-check"><input id="ar-remember" type="checkbox" checked><span>Resta connesso</span></label>
+        <p class="auth-msg" id="ar-msg" role="alert"></p>
+        <button type="submit" class="pis-btn pis-primary auth-submit" id="ar-submit" disabled>CREA ACCOUNT</button>
+        <p class="auth-switch">Hai già un account? <button type="button" class="auth-link" data-tab="login">Accedi</button></p>
+      </form>
+      <div class="auth-welcome hidden" id="auth-welcome" aria-live="polite">
+        <div class="auth-welcome-ico">✓</div>
+        <div class="auth-welcome-t" id="auth-welcome-t">Bentornato!</div>
+        <div class="auth-welcome-n" id="auth-welcome-n" data-notr></div>
+      </div>
+      <p class="auth-note">Account e salvataggi restano su questo dispositivo. La password non viene mai salvata: solo una sua impronta cifrata (PBKDF2).</p>
+    </div>
+  </section>
+
   <!-- Caricamento iniziale -->
   <div id="loading">
     <div class="loading-inner">
@@ -135,10 +184,14 @@
         </button>
       </div>
     </div>
-    <!-- Selettore lingua (in alto a destra) -->
+    <!-- In alto a destra: account attivo, cambio account e selettore lingua -->
+    <div class="menu-topbar">
+      <div class="acct-chip" id="acct-chip" title="Account attivo"><span class="acct-ico" aria-hidden="true">👤</span><span class="acct-name" id="acct-name" data-notr></span></div>
+      <button id="btn-logout" class="acct-logout" type="button" aria-label="Cambia account / Esci"><span class="acct-logout-ico" aria-hidden="true">⇄</span><span class="acct-logout-txt">Cambia account / Esci</span></button>
+      <button id="btn-lang" class="btn-lang" type="button" aria-label="Lingua / Language"><span class="lang-flag" id="lang-flag"></span><span class="lang-name" id="lang-name">ITALIANO</span></button>
+    </div>
     <!-- Installazione come app (PWA): visibile solo quando il browser la permette -->
     <button id="btn-install" class="btn-install hidden" type="button">⬇ INSTALLA APP</button>
-    <button id="btn-lang" class="btn-lang" type="button" aria-label="Lingua / Language"><span class="lang-flag" id="lang-flag"></span><span class="lang-name" id="lang-name">ITALIANO</span></button>
     <div class="menu-footer">
       <span>Premi <kbd>INVIO</kbd> per giocare</span>
       <span class="menu-version">v0.1 · Three.js + Cannon-es</span>
@@ -150,6 +203,7 @@
     <div class="ms-box">
       <div class="ms-head"><div class="ms-title">Impostazioni</div><button class="btn-ghost small" data-close type="button">Chiudi</button></div>
       <div id="menu-settings-form"></div>
+      <div id="menu-account" class="ms-account"></div>
     </div>
   </section>
 

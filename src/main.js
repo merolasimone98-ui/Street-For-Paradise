@@ -14,7 +14,8 @@ import { SaveSystem } from './save.js';
 import { getCity } from './birthdata.js';
 import { multiplayer } from './multiplayer.js';
 import { mpPanel } from './mpui.js';
-import { initPwa } from './pwa.js';
+import { initPwa, installScreenClosed } from './pwa.js';
+import { authScreen, logout } from './auth.js';
 
 window.__SFP_BOOTED = true;
 // Lingua (IT/EN): traduzione automatica di tutta l'interfaccia, prima di mostrare qualsiasi schermata
@@ -56,7 +57,7 @@ renderer.shadowMap.type = MOBILE ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 
 const space = new SpaceScene(renderer);
 
-/** Stati: 'loading' | 'menu' | 'intro' | 'transition' | 'game' */
+/** Stati: 'loading' | 'auth' | 'menu' | 'intro' | 'transition' | 'game' */
 const app = { state: 'loading', intro: null, game: null };
 
 // Aggancio di debug (solo aprendo la pagina con #debug nell'URL)
@@ -66,7 +67,24 @@ const menu = new Menu({
   onNewGame: (sex) => startNewGame(sex),
   onContinue: (save) => continueGame(save),
   onMultiplayer: () => openMultiplayerFromMenu(),
+  onLogout: () => switchAccount(),
 });
+
+/**
+ * «Cambia account / Esci» (o account appena eliminato): si esce dalla stanza multiplayer, il menu sparisce e torna
+ * la schermata di accesso; il menu si riapre con il salvataggio del nuovo account.
+ */
+async function switchAccount() {
+  if (app.state !== 'menu') return;
+  app.state = 'auth';
+  mpPanel.close(true);
+  if (multiplayer.role || multiplayer.peer) multiplayer.leave('left');
+  await menu.hide();
+  logout();
+  await authScreen.open('login');
+  app.state = 'menu';
+  menu.show();
+}
 
 /** Pannello «Multiplayer · Stanza amici» dal menu principale (per entrare serve un personaggio salvato). */
 function openMultiplayerFromMenu() {
@@ -311,7 +329,12 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
   renderer.compile(space.scene, space.camera);
   $('loading').classList.add('done');
   setTimeout(() => { $('loading').style.display = 'none'; }, 900);
+  // Prima l'eventuale schermata «Installa app», poi l'account (subito superato con una sessione «Resta connesso»)
+  app.state = 'auth';
+  fadeTo(0, 1.4);
+  await installScreenClosed();
+  const res = await authScreen.require();
+  if (res && res.resumed) setTimeout(() => toast(`Bentornato, ${res.user}!`, 2600), 700);
   app.state = 'menu';
   menu.show();
-  await fadeTo(0, 1.4);
 })();

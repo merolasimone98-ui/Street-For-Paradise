@@ -6,15 +6,17 @@ import { audio, bindUiSounds } from './audio.js';
 import { $, confirmDialog, isModalOpen } from './ui.js';
 import { LANGUAGES, getLanguage, getLocale } from './i18n.js';
 import { onInstallChange, promptInstall } from './pwa.js';
+import { currentUser, renderAccountSettings } from './auth.js';
 
 export class Menu {
   /**
-   * @param {{ onNewGame: (sex: 'm'|'f') => void, onContinue: (save: object) => void, onMultiplayer?: () => void }} handlers
+   * @param {{ onNewGame: (sex: 'm'|'f') => void, onContinue: (save: object) => void, onMultiplayer?: () => void, onLogout?: () => void }} handlers
    */
-  constructor({ onNewGame, onContinue, onMultiplayer = null }) {
+  constructor({ onNewGame, onContinue, onMultiplayer = null, onLogout = null }) {
     this.onNewGame = onNewGame;
     this.onContinue = onContinue;
     this.onMultiplayer = onMultiplayer;
+    this.onLogout = onLogout;
 
     this.root = $('menu');
     this.btnPlay = $('btn-play');
@@ -29,6 +31,10 @@ export class Menu {
     this.shopPanel = $('menu-shop');
     this.btnShop = $('btn-shop');
     this.btnLang = $('btn-lang');
+    this.btnLogout = $('btn-logout');
+    this.acctChip = $('acct-chip');
+    this.acctName = $('acct-name');
+    this.accountBox = $('menu-account');
     this.btnMultiplayer = $('btn-multiplayer');
     this.mpPanel = $('mp-panel');
     this.gender = $('gender-screen');
@@ -57,6 +63,8 @@ export class Menu {
       setSetting('lang', next);
       audio.click();
     });
+    // Account: «Cambia account / Esci» torna alla schermata di accesso (main.js)
+    this.btnLogout.addEventListener('click', () => { if (this.active && !this.busy && this.onLogout) { audio.click(); this.onLogout(); } });
     // «INSTALLA APP»: compare solo quando il browser permette di installare il gioco (beforeinstallprompt)
     this.btnInstall = $('btn-install');
     if (this.btnInstall) {
@@ -75,6 +83,14 @@ export class Menu {
     });
     this._onKey = (e) => this.onKey(e);
     window.addEventListener('keydown', this._onKey);
+  }
+
+  /** Nome dell'account attivo in alto a destra. */
+  updateAccount() {
+    const user = currentUser();
+    this.acctName.textContent = user || '';
+    this.acctChip.classList.toggle('hidden', !user);
+    this.btnLogout.classList.toggle('hidden', !user);
   }
 
   updateLangButton() {
@@ -161,11 +177,16 @@ export class Menu {
   openSettings() {
     this.settingsPanel.querySelector('#menu-settings-form').innerHTML = settingsFormHtml(loadSettings(), { full: true });
     this.unbindSettings = bindSettingsForm(this.settingsPanel.querySelector('#menu-settings-form'));
+    // Account: cambio password ed eliminazione (dopo l'eliminazione si torna alla schermata di accesso)
+    this.unbindAccount = renderAccountSettings(this.accountBox, {
+      onDeleted: () => { this.closeSettings(); if (this.onLogout) this.onLogout(); },
+    });
     this.settingsPanel.classList.remove('hidden');
   }
 
   closeSettings() {
     if (this.unbindSettings) { this.unbindSettings(); this.unbindSettings = null; }
+    if (this.unbindAccount) { this.unbindAccount(); this.unbindAccount = null; }
     this.settingsPanel.classList.add('hidden');
   }
 
@@ -220,6 +241,7 @@ export class Menu {
     this.busy = false;
     this.active = true;
     this.toggleOptions(false);
+    this.updateAccount();
     this.refresh();
     this.root.classList.remove('hidden');
     this.root.querySelectorAll('.menu-kicker, .t-line, .title-rule, .menu-buttons, .menu-footer').forEach((el) => {

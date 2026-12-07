@@ -4,6 +4,7 @@
 // L'host fa da ripetitore: riceve stato, chat e clacson di ogni ospite e li inoltra agli altri.
 // Parte 3D (avatar, veicoli, targhette, fumetti) in remoteplayers.js; pannello e chat in mpui.js.
 
+import { currentUser } from './auth.js';
 export const MP_MAX_PLAYERS = 8;
 export const MP_SEND_HZ = 15;
 export const MP_CHAT_MAX = 120;
@@ -197,10 +198,14 @@ function openPeer(Peer, id) {
 function loadSavedName() {
   try {
     const d = JSON.parse(localStorage.getItem(NAME_KEY) || 'null');
-    if (!d || typeof d.name !== 'string') return { name: '', char: '' };
-    return { name: cleanText(d.name, MP_NAME_MAX), char: typeof d.char === 'string' ? d.char.slice(0, 80) : '' };
+    if (!d || typeof d.name !== 'string') return { name: '', char: '', acct: '' };
+    return {
+      name: cleanText(d.name, MP_NAME_MAX),
+      char: typeof d.char === 'string' ? d.char.slice(0, 80) : '',
+      acct: typeof d.acct === 'string' ? d.acct.slice(0, 16).toLowerCase() : '',
+    };
   } catch (e) {
-    return { name: '', char: '' };
+    return { name: '', char: '', acct: '' };
   }
 }
 
@@ -232,6 +237,7 @@ class MultiplayerService {
     const saved = loadSavedName();
     this.name = saved.name;
     this.nameChar = saved.char; // personaggio per cui è stato scelto il nickname
+    this.nameAcct = saved.acct; // account con cui è stato scelto (minuscolo)
     this.handlers = {};
     this.peer = null;
     this.hostConn = null;
@@ -288,9 +294,17 @@ class MultiplayerService {
     return false;
   }
 
-  /** Nickname da proporre: quello scelto per questo personaggio, altrimenti il nome del personaggio. */
+  /**
+   * Nickname da proporre: con un account connesso il suo nome utente, salvo un nickname scelto con lo stesso account
+   * (e lo stesso personaggio); senza account quello scelto per questo personaggio, altrimenti il nome del personaggio.
+   */
   defaultName(character) {
     const key = characterKey(character);
+    const acct = currentUser();
+    if (acct) {
+      if (this.name && this.nameAcct === acct.toLowerCase() && (!character || this.nameChar === key)) return this.name;
+      return cleanName(acct);
+    }
     if (this.name && (!character || this.nameChar === key)) return this.name;
     return character ? cleanText(character.name, MP_NAME_MAX) : this.name;
   }
@@ -298,7 +312,9 @@ class MultiplayerService {
   setName(name, character = null) {
     this.name = cleanName(name);
     if (character) this.nameChar = characterKey(character);
-    try { localStorage.setItem(NAME_KEY, JSON.stringify({ name: this.name, char: this.nameChar || '' })); } catch (e) { /* storage pieno o bloccato */ }
+    const acct = currentUser();
+    this.nameAcct = acct ? acct.toLowerCase() : '';
+    try { localStorage.setItem(NAME_KEY, JSON.stringify({ name: this.name, char: this.nameChar || '', acct: this.nameAcct })); } catch (e) { /* storage pieno o bloccato */ }
   }
 
   /* ---------- Profilo (nome, aspetto, Livello Aura) ---------- */

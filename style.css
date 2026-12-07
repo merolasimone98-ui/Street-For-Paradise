@@ -1384,7 +1384,7 @@ html:is([lang="de"], [lang="ru"]) .inv-tile .t-name { font-size: 0.92em; }
    MULTIPLAYER: pannello «Stanza amici» e chat rapida
    ========================================================= */
 #mp-panel { position: fixed; inset: 0; z-index: 56; display: grid; place-items: center; padding: 16px; background: rgba(0,0,0,0.55); backdrop-filter: blur(6px); animation: fadein 0.25s ease; }
-.mp-box { width: min(640px, 100%); display: grid; gap: 14px; }
+.mp-box { width: min(760px, 100%); display: grid; gap: 14px; }
 .mp-box .ms-head { margin-bottom: 0; }
 .mp-intro { margin: 0; line-height: 1.5; }
 .mp-status { display: flex; align-items: center; gap: 10px; padding: 9px 12px; background: rgba(255,255,255,0.04); border: 1px solid var(--panel-border); font-size: 13px; letter-spacing: 0.03em; }
@@ -1431,6 +1431,58 @@ html:is([lang="de"], [lang="ru"]) .inv-tile .t-name { font-size: 0.92em; }
 @media (max-width: 620px) {
   .mp-grid { grid-template-columns: 1fr; }
   .mp-code { font-size: 28px; }
+}
+/* Stanza pubblica / privata e paese dell'host */
+.mp-vis { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.mp-vis-btn { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 6px; border: 1px solid var(--panel-border); background: rgba(255,255,255,0.03); color: var(--muted); font-family: var(--display); font-size: 12.5px; letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer; transition: border-color 0.2s, background 0.2s, color 0.2s; }
+.mp-vis-btn b { font-size: 15px; letter-spacing: 0; font-weight: 400; }
+.mp-vis-btn:hover:not(:disabled) { color: var(--paper); border-color: rgba(241,237,228,0.4); }
+.mp-vis-btn.active { color: var(--accent); border-color: rgba(240,180,60,0.7); background: rgba(240,180,60,0.12); }
+.mp-vis-btn:disabled { cursor: default; opacity: 0.6; }
+.mp-vis-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mp-vis-note { margin: -2px 0 0; font-size: 12px; }
+.mp-country { display: flex; align-items: center; gap: 8px; }
+.mp-country select, .mp-filters select, .mp-filters input[type="search"] { min-width: 0; padding: 7px 9px; background: rgba(0,0,0,0.45); border: 1px solid var(--panel-border); color: var(--paper); font: inherit; font-size: 13px; }
+.mp-country select { flex: 1; }
+.mp-country select:focus, .mp-filters select:focus, .mp-filters input:focus { outline: none; border-color: var(--accent); }
+.mp-flag { flex: none; display: inline-flex; width: 24px; height: 16px; border-radius: 2px; overflow: hidden; box-shadow: 0 0 0 1px rgba(255,255,255,0.25); }
+.mp-flag svg { width: 100%; height: 100%; display: block; }
+.mp-vis-badge { font-size: 12px; color: var(--good); }
+.mp-vis-badge[data-vis="private"] { color: #c4b5fd; }
+/* Stanze pubbliche disponibili */
+.mp-lobby { display: grid; gap: 8px; }
+.mp-lobby-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.mp-filters { display: grid; grid-template-columns: auto auto 1fr auto; gap: 6px; align-items: center; }
+.mp-f-free { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.mp-f-free input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
+#mp-lobbies { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 220px; overflow-y: auto; }
+#mp-lobbies li { display: grid; grid-template-columns: minmax(96px, 0.9fr) minmax(110px, 1.1fr) minmax(120px, 1.3fr) 64px auto; align-items: center; gap: 10px; padding: 8px 10px; background: rgba(255,255,255,0.04); border: 1px solid rgba(241,237,228,0.08); font-size: 13px; }
+#mp-lobbies li.mp-empty { display: block; text-align: center; color: var(--muted); font-size: 12.5px; background: none; border-style: dashed; }
+.mp-l-country { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.mp-l-country span, .mp-l-host, .mp-l-city { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mp-l-host { color: var(--muted); }
+.mp-l-host b { color: var(--paper); font-weight: 600; }
+.mp-l-city { color: var(--muted); font-size: 12.5px; }
+.mp-l-ping { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; font-size: 12.5px; white-space: nowrap; }
+.mp-l-ping i { width: 9px; height: 9px; border-radius: 50%; background: rgba(241,237,228,0.35); }
+.mp-l-ping.good i { background: #22c55e; box-shadow: 0 0 6px rgba(34,197,94,0.7); }
+.mp-l-ping.mid i { background: #eab308; box-shadow: 0 0 6px rgba(234,179,8,0.7); }
+.mp-l-ping.bad i { background: #ef4444; box-shadow: 0 0 6px rgba(239,68,68,0.7); }
+.mp-l-ping.good { color: #86efac; }
+.mp-l-ping.mid { color: #fde047; }
+.mp-l-ping.bad { color: #fca5a5; }
+#mp-lobbies li em.me { grid-column: 4 / -1; justify-self: end; font-style: normal; font-family: var(--display); font-size: 10.5px; letter-spacing: 0.14em; text-transform: uppercase; padding: 2px 7px; border: 1px solid rgba(143,210,122,0.6); color: var(--good); }
+#mp-lobbies li button { justify-self: end; }
+@media (max-width: 760px) {
+  .mp-filters { grid-template-columns: 1fr 1fr; }
+  #mp-lobbies li { grid-template-columns: 1fr auto auto; row-gap: 4px; }
+  .mp-l-country { grid-column: 1; }
+  .mp-l-host { grid-column: 1; grid-row: 2; }
+  .mp-l-city { grid-column: 2 / -1; grid-row: 2; justify-self: end; }
+}
+@media (max-width: 480px) {
+  .mp-filters input[type="search"], .mp-f-free { grid-column: 1 / -1; }
+  .mp-vis-btn { font-size: 11.5px; }
 }
 
 /* Chat rapida: sopra la barra Felicità, in basso a sinistra */

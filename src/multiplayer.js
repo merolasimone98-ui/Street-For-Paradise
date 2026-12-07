@@ -5,14 +5,18 @@
 // Parte 3D (avatar, veicoli, targhette, fumetti) in remoteplayers.js; pannello e chat in mpui.js.
 
 import { currentUser } from './auth.js';
+import { lobby } from './lobby.js';
 export const MP_MAX_PLAYERS = 8;
 export const MP_SEND_HZ = 15;
 export const MP_CHAT_MAX = 120;
 export const MP_NAME_MAX = 16;
 
 const PROTO = 1;
+export const MP_PROTO = PROTO;
 // Prefisso degli id PeerJS: il codice SFP-4821 diventa «street-for-paradise-room-4821» sul server di segnalazione
-const PEER_PREFIX = 'street-for-paradise-room-';
+export const PEER_PREFIX = 'street-for-paradise-room-';
+const PROBE_MAX = 24; // connessioni di ping dalla lista delle stanze pubbliche accettate insieme
+const PROBE_LIFE_MS = 180000;
 const PEERJS_URLS = [
   'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js',
   'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js',
@@ -164,7 +168,7 @@ export function loadPeerJS() {
 }
 
 /** Apre un peer sul server di segnalazione: { peer } oppure { error: tipo }. */
-function openPeer(Peer, id) {
+export function openPeer(Peer, id) {
   return new Promise((resolve) => {
     let peer;
     try {
@@ -355,9 +359,16 @@ class MultiplayerService {
   }
 
   /* ---------- Crea stanza (host) ---------- */
-  async host(name, character = null) {
+  /**
+   * opts.visibility: 'public' (nella lista delle stanze pubbliche e con il codice) | 'private' (solo con il codice);
+   * opts.country: paese dell'host (COUNTRIES di lobby.js); opts.city: città in gioco se l'host è ancora nel menu.
+   */
+  async host(name, character = null, opts = {}) {
     if (this.role || this.busy) return false;
     this.setName(name, character);
+    this.visibility = opts.visibility === 'private' ? 'private' : 'public';
+    this.country = typeof opts.country === 'string' ? opts.country : 'xx';
+    this.hostCity = cleanText(opts.city, 40);
     const session = ++this.session;
     this.setStatus('loading', 'Caricamento del servizio multiplayer…');
     const Peer = await loadPeerJS();
@@ -380,9 +391,14 @@ class MultiplayerService {
         this.nextGuest = 1;
         this.bindHostPeer(res.peer, session);
         this.startTimer();
-        this.setStatus('hosting', `Stanza ${this.code} aperta: condividi il codice con gli amici.`);
+        this.probes = 0;
+        this.setStatus('hosting', this.visibility === 'public'
+          ? `Stanza pubblica ${this.code} aperta: è nella lista delle stanze e si entra anche con il codice.`
+          : `Stanza privata ${this.code} aperta: si entra solo con il codice, condividilo con gli amici.`);
         this.addSystem(this.name, 'ha aperto la stanza');
         if (this.game) this.publishWorld();
+        // Solo le stanze pubbliche finiscono nella lista: quelle private non vengono mai annunciate
+        if (this.visibility === 'public') lobby.publish(() => this.lobbyRoom());
         this.emit('roster');
         return true;
       }
@@ -390,6 +406,20 @@ class MultiplayerService {
       if (res.error !== 'unavailable-id') return this.fail(errorText(res.error, formatRoomCode(num)));
     }
     return this.fail('Impossibile creare la stanza: riprova.');
+  }
+
+  /** Dati della stanza per la lista pubblica (null se non è una stanza pubblica aperta da questa pagina). */
+  lobbyRoom() {
+    if (this.role !== 'host' || !this.code || this.visibility !== 'public') return null;
+    return {
+      code: this.code,
+      host: cleanText(currentUser() || this.name, MP_NAME_MAX),
+      country: this.country || 'xx',
+      city: (this.world && this.world.cityName) || this.hostCity || '',
+      players: this.playerCount,
+      max: MP_MAX_PLAYERS,
+      v: PROTO,
+    };
   }
 
   bindHostPeer(peer, session) {
@@ -413,14 +443,26 @@ class MultiplayerService {
     conn.on('data', (msg) => this.onHostData(conn, msg));
     conn.on('close', () => this.dropGuest(conn, 'left'));
     conn.on('error', () => this.dropGuest(conn, 'lost'));
-    // Senza saluto entro 10 s la connessione si chiude
-    setTimeout(() => { if (!conn.sfpId && !conn.sfpDropped) { conn.sfpDropped = true; try { conn.close(); } catch (e) { /* già chiusa */ } } }, 10000);
+    // Senza saluto entro 10 s la connessione si chiude (non quelle di ping della lista delle stanze)
+    setTimeout(() => { if (!conn.sfpId && !conn.sfpDropped && !conn.sfpProbe) { conn.sfpDropped = true; try { conn.close(); } catch (e) { /* già chiusa */ } } }, 10000);
   }
 
   onHostData(conn, msg) {
     if (!msg || typeof msg !== 'object' || this.role !== 'host' || conn.sfpDropped) return;
     const id = conn.sfpId;
     if (!id) {
+      // Ping dalla lista delle stanze: risposta immediata con i dati aggiornati (mai i dati di una stanza privata)
+      if (msg.t === 'ping') {
+        if (!conn.sfpProbe) {
+          if (this.probes >= PROBE_MAX) { conn.sfpDropped = true; closeSoon(conn); return; }
+          conn.sfpProbe = true;
+          this.probes++;
+          conn.on('close', () => { this.probes = Math.max(0, this.probes - 1); });
+          setTimeout(() => { if (!conn.sfpId) { conn.sfpDropped = true; try { conn.close(); } catch (e) { /* già chiusa */ } } }, PROBE_LIFE_MS);
+        }
+        send(conn, { t: 'pong', ts: Number(msg.ts) || 0, room: this.lobbyRoom() });
+        return;
+      }
       if (msg.t !== 'hello') return;
       if (msg.v !== PROTO) { send(conn, { t: 'reject', reason: 'version' }); conn.sfpDropped = true; closeSoon(conn); return; }
       if (this.peers.size + 1 >= MP_MAX_PLAYERS) { send(conn, { t: 'reject', reason: 'full' }); conn.sfpDropped = true; closeSoon(conn); return; }
@@ -437,6 +479,7 @@ class MultiplayerService {
       });
       this.broadcast({ t: 'join', p: this.profileOf(rec) }, gid);
       this.addSystem(rec.name, 'è entrato nella stanza');
+      lobby.touch();
       this.emit('roster');
       return;
     }
@@ -490,6 +533,7 @@ class MultiplayerService {
     this.peers.delete(id);
     this.broadcast({ t: 'leave', id, why });
     this.addSystem(rec.name, why === 'lost' ? 'ha perso la connessione' : 'ha lasciato la stanza');
+    lobby.touch();
     this.emit('horn', { id, on: false });
     this.emit('roster');
   }
@@ -750,6 +794,7 @@ class MultiplayerService {
     this.broadcast({ t: 'world', world: this.world, spawn: this.spawnPoint() });
     this.broadcast({ t: 'clock', h: +g.hour.toFixed(4) });
     this.lastClock = now();
+    lobby.touch(); // la lista pubblica mostra la città in cui si trova l'host
   }
 
   spawnPoint() {
@@ -798,6 +843,7 @@ class MultiplayerService {
   }
 
   teardown() {
+    if (this.role === 'host') lobby.unpublish();
     clearInterval(this.timer);
     this.timer = null;
     const peer = this.peer;

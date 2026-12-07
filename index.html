@@ -246,10 +246,18 @@
         <div class="mp-card" id="mp-host-card">
           <div class="mp-card-title">Crea una stanza</div>
           <p class="muted">Ricevi un codice da condividere con gli amici (fino a 8 giocatori).</p>
+          <div class="mp-vis" role="radiogroup" aria-label="Tipo di stanza">
+            <button class="mp-vis-btn" data-vis="public" role="radio" aria-checked="true" type="button"><b>🌍</b><span>Stanza Pubblica</span></button>
+            <button class="mp-vis-btn" data-vis="private" role="radio" aria-checked="false" type="button"><b>🔒</b><span>Stanza Privata</span></button>
+          </div>
+          <p class="muted mp-vis-note" id="mp-vis-note"></p>
+          <label class="mp-field"><span>Paese / Regione</span>
+            <div class="mp-country"><i class="mp-flag" id="mp-country-flag"></i><select id="mp-country"></select></div></label>
           <button class="btn-solid" data-mp="host" type="button">Crea Stanza</button>
           <div class="mp-code-box hidden" id="mp-code-box">
             <div class="mp-code-label">Codice stanza</div>
             <div class="mp-code" id="mp-code" data-notr>SFP-0000</div>
+            <div class="mp-vis-badge" id="mp-vis-badge"></div>
             <button class="btn-ghost small" data-mp="copy" type="button">Copia Codice</button>
           </div>
         </div>
@@ -258,6 +266,24 @@
           <label class="mp-field"><span>Inserisci Codice Stanza</span><input id="mp-join-code" type="text" maxlength="9" autocomplete="off" spellcheck="false" placeholder="SFP-1234"></label>
           <button class="btn-solid" data-mp="join" type="button">Unisciti</button>
         </div>
+      </div>
+      <!-- Stanze pubbliche (src/lobby.js): lista con bandiera, host, città, posti, ping e filtri -->
+      <div class="mp-lobby" id="mp-lobby">
+        <div class="mp-lobby-head">
+          <div class="mp-card-title">Stanze Pubbliche Disponibili <span class="mp-count" id="mp-lobby-count" data-notr></span></div>
+          <button class="btn-ghost small" data-mp="refresh" type="button">⟳ Aggiorna Lista</button>
+        </div>
+        <div class="mp-filters">
+          <select id="mp-f-country" aria-label="Filtro paese"></select>
+          <select id="mp-f-ping" aria-label="Ping massimo">
+            <option value="0">Ping: Qualsiasi</option>
+            <option value="60">Ping &lt; 60 ms</option>
+            <option value="120">Ping &lt; 120 ms</option>
+          </select>
+          <input id="mp-f-search" type="search" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Cerca host o città" aria-label="Cerca host o città">
+          <label class="mp-f-free"><input id="mp-f-free" type="checkbox"><span>Solo stanze con posti liberi</span></label>
+        </div>
+        <ul id="mp-lobbies" aria-live="polite"></ul>
       </div>
       <div class="mp-players">
         <div class="mp-card-title">Giocatori Connessi <span class="mp-count" id="mp-count" data-notr></span></div>

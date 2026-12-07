@@ -28,7 +28,7 @@ Gli account vivono nel browser di questo dispositivo (non c'è un server): prote
 
 ## Smartphone, tablet e app (PWA)
 
-Aprendo https://merolasimone98-ui.github.io/Street-For-Paradise/ nel browser compare la schermata **INSTALLA APP**: «Installa app» avvia l'installazione (Chrome/Edge su Android e PC) e poi porta al gioco; su iPhone/iPad mostra i passi «Condividi → Aggiungi alla schermata Home»; «Vai al gioco nel browser» salta l'installazione per questa sessione. Aperto dall'icona installata il gioco parte subito, senza schermata.
+Aprendo https://merolasimone98-ui.github.io/Street-For-Paradise/ nel browser compare la schermata **INSTALLA APP**: «Installa app» avvia l'installazione quando il browser la offre (Chrome/Edge/Brave/Samsung Internet su Android e PC) e poi porta al gioco; se il browser non l'ha ancora offerta mostra subito i passaggi esatti per il browser in uso (su iPhone/iPad «Condividi → Aggiungi alla schermata Home» già all'apertura); «Vai al gioco nel browser» salta l'installazione per questa sessione. Aperto dall'icona installata il gioco parte subito, senza schermata.
 
 Il gioco si installa come app (manifest + Service Worker): dal menu principale premi **⬇ INSTALLA APP** quando il browser lo permette (Chrome/Edge/Android), oppure su iPhone/iPad «Condividi → Aggiungi alla schermata Home». Il Service Worker carica sempre prima i file nuovi dalla rete, così gli aggiornamenti su GitHub Pages arrivano subito; la copia in cache serve solo senza connessione.
 

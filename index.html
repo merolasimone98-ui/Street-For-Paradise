@@ -39,13 +39,10 @@
       <div class="pis-kicker">Street for Paradise</div>
       <h1 class="pis-title" id="pis-title">INSTALLA APP</h1>
       <p class="pis-text">Gioca a schermo intero e aprilo dall'icona come un'app: gli aggiornamenti arrivano da soli.</p>
-      <div class="pis-ios hidden" id="pis-ios">
-        <b>Su iPhone e iPad</b>
-        <ol>
-          <li>Tocca Condividi (il quadrato con la freccia in su) nella barra di Safari</li>
-          <li>Scegli «Aggiungi alla schermata Home»</li>
-          <li>Apri il gioco dalla nuova icona</li>
-        </ol>
+      <!-- Passaggi per installare dal menu del browser (riempiti da src/pwa.js secondo il browser in uso) -->
+      <div class="pis-ios hidden" id="pis-ios" role="status" aria-live="polite">
+        <b id="pis-steps-title">Come installare</b>
+        <ol id="pis-steps"></ol>
       </div>
       <p class="pis-hint hidden" id="pis-hint"></p>
       <div class="pis-actions">

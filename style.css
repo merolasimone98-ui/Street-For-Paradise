@@ -1612,7 +1612,7 @@ body.touch-play:has(#phone-dock:not(.hidden)) #mp-chat { left: auto; right: 12px
 #pwa-install-screen { position: fixed; inset: 0; z-index: 300; display: grid; place-items: center; padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
   background: radial-gradient(ellipse at 50% 36%, rgba(255, 196, 92, 0.22), transparent 58%), linear-gradient(180deg, #0f172a 0%, #1b1430 62%, #0b1020 100%);
   overflow-y: auto; animation: fadein 0.35s ease; }
-#pwa-install-screen.hidden { display: none; }
+#pwa-install-screen.hidden { display: none !important; }
 #pwa-install-screen.leaving { opacity: 0; transition: opacity 0.35s ease; pointer-events: none; }
 .pis-card { width: min(440px, 100%); display: grid; justify-items: center; gap: 10px; text-align: center; padding: 28px 24px 24px; background: rgba(10, 12, 20, 0.66); border: 1px solid rgba(255, 214, 120, 0.22); border-radius: 18px; box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
 .pis-icon { width: 104px; height: 104px; border-radius: 24px; box-shadow: 0 10px 34px rgba(255, 190, 90, 0.28), 0 0 0 1px rgba(255, 255, 255, 0.12); }
@@ -1622,6 +1622,8 @@ body.touch-play:has(#phone-dock:not(.hidden)) #mp-chat { left: auto; right: 12px
 .pis-ios { width: 100%; text-align: left; padding: 12px 14px; border-radius: 12px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.1); font-size: 13.5px; line-height: 1.45; }
 .pis-ios b { display: block; margin-bottom: 4px; font-family: var(--display); font-weight: 500; letter-spacing: 0.08em; color: var(--accent); }
 .pis-ios ol { margin: 0; padding-left: 20px; display: grid; gap: 3px; }
+.pis-ios.pis-pulse { animation: pis-pulse 0.7s ease; }
+@keyframes pis-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(240, 180, 60, 0); } 35% { box-shadow: 0 0 0 3px rgba(240, 180, 60, 0.75); } }
 .pis-ios.hidden, .pis-hint.hidden, .pis-btn.hidden { display: none; }
 .pis-hint { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--muted); max-width: 360px; }
 .pis-actions { width: 100%; display: grid; gap: 10px; margin-top: 6px; }

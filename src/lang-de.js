@@ -1147,4 +1147,16 @@ export const DE = {
   "STOPPIE": "STOPPIE",
   // Smartphone in orizzontale
   "Ruota il telefono in orizzontale": "Drehe das Handy ins Querformat",
+  // Schermata Installa app
+  "Installa app": "App installieren",
+  "Gioca a schermo intero e aprilo dall'icona come un'app: gli aggiornamenti arrivano da soli.": "Spiele im Vollbild und öffne es über das Symbol wie eine App: Updates kommen von selbst.",
+  "Su iPhone e iPad": "Auf iPhone und iPad",
+  "Tocca Condividi (il quadrato con la freccia in su) nella barra di Safari": "Tippe in der Safari-Leiste auf Teilen (das Quadrat mit dem Pfeil nach oben)",
+  "Scegli «Aggiungi alla schermata Home»": "Wähle «Zum Home-Bildschirm»",
+  "Apri il gioco dalla nuova icona": "Öffne das Spiel über das neue Symbol",
+  "Vai al gioco nel browser": "Im Browser spielen",
+  "Vai al gioco": "Zum Spiel",
+  "Preparazione dell'installazione…": "Installation wird vorbereitet…",
+  "Se il pulsante non si attiva, installa dal menu del browser (⋮ → «Installa app» o «Aggiungi a schermata Home»), oppure gioca nel browser.": "Wenn die Schaltfläche nicht aktiv wird, installiere über das Browsermenü (⋮ → «App installieren» oder «Zum Startbildschirm hinzufügen») oder spiele im Browser.",
+  "Installazione annullata: puoi sempre installare più tardi dal menu principale, oppure giocare nel browser.": "Installation abgebrochen: Du kannst später über das Hauptmenü installieren oder im Browser spielen.",
 };

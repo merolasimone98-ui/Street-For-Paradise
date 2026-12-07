@@ -32,6 +32,41 @@
 <body>
   <canvas id="game-canvas"></canvas>
 
+  <!-- Schermata «Installa app» (PWA): compare all'apertura nel browser, mai nell'app installata (src/pwa.js) -->
+  <section id="pwa-install-screen" class="hidden" role="dialog" aria-modal="true" aria-labelledby="pis-title">
+    <div class="pis-card">
+      <img class="pis-icon" src="icon-192.png" alt="" width="104" height="104">
+      <div class="pis-kicker">Street for Paradise</div>
+      <h1 class="pis-title" id="pis-title">INSTALLA APP</h1>
+      <p class="pis-text">Gioca a schermo intero e aprilo dall'icona come un'app: gli aggiornamenti arrivano da soli.</p>
+      <div class="pis-ios hidden" id="pis-ios">
+        <b>Su iPhone e iPad</b>
+        <ol>
+          <li>Tocca Condividi (il quadrato con la freccia in su) nella barra di Safari</li>
+          <li>Scegli «Aggiungi alla schermata Home»</li>
+          <li>Apri il gioco dalla nuova icona</li>
+        </ol>
+      </div>
+      <p class="pis-hint hidden" id="pis-hint"></p>
+      <div class="pis-actions">
+        <button id="pis-install" class="pis-btn pis-primary" type="button">Installa app</button>
+        <button id="pis-browser" class="pis-btn pis-ghost" type="button">Vai al gioco nel browser</button>
+      </div>
+    </div>
+  </section>
+  <script>
+    // Subito, prima dei moduli: nell'app installata (standalone/fullscreen), dopo «Vai al gioco nel browser» in questa
+    // sessione o se l'app risulta già installata su questo dispositivo la schermata non compare; da file locale nemmeno.
+    (function () {
+      var mq = function (q) { try { return window.matchMedia(q).matches; } catch (e) { return false; } };
+      var installed = mq('(display-mode: standalone)') || mq('(display-mode: fullscreen)') || mq('(display-mode: minimal-ui)') || window.navigator.standalone === true;
+      var skip = false;
+      try { skip = sessionStorage.getItem('sfp_pwa_skip') === '1' || localStorage.getItem('sfp_pwa_installed') === '1'; } catch (e) { /* storage non disponibile */ }
+      document.documentElement.classList.toggle('pwa-installed', installed);
+      if (!installed && !skip && /^https?:$/.test(location.protocol)) document.getElementById('pwa-install-screen').classList.remove('hidden');
+    })();
+  </script>
+
   <!-- Caricamento iniziale -->
   <div id="loading">
     <div class="loading-inner">

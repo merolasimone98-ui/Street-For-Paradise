@@ -1200,4 +1200,16 @@ export const RU = {
   "STOPPIE": "СТОППИ",
   // Smartphone in orizzontale
   "Ruota il telefono in orizzontale": "Поверните телефон горизонтально",
+  // Schermata Installa app
+  "Installa app": "Установить приложение",
+  "Gioca a schermo intero e aprilo dall'icona come un'app: gli aggiornamenti arrivano da soli.": "Играйте во весь экран и открывайте игру с иконки, как приложение: обновления приходят сами.",
+  "Su iPhone e iPad": "На iPhone и iPad",
+  "Tocca Condividi (il quadrato con la freccia in su) nella barra di Safari": "Нажмите «Поделиться» (квадрат со стрелкой вверх) на панели Safari",
+  "Scegli «Aggiungi alla schermata Home»": "Выберите «На экран „Домой“»",
+  "Apri il gioco dalla nuova icona": "Откройте игру с новой иконки",
+  "Vai al gioco nel browser": "Играть в браузере",
+  "Vai al gioco": "Перейти к игре",
+  "Preparazione dell'installazione…": "Подготовка установки…",
+  "Se il pulsante non si attiva, installa dal menu del browser (⋮ → «Installa app» o «Aggiungi a schermata Home»), oppure gioca nel browser.": "Если кнопка не активируется, установите игру через меню браузера (⋮ → «Установить приложение» или «Добавить на главный экран») или играйте в браузере.",
+  "Installazione annullata: puoi sempre installare più tardi dal menu principale, oppure giocare nel browser.": "Установка отменена: установить игру можно позже из главного меню или играть в браузере.",
 };

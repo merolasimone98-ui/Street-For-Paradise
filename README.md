@@ -15,6 +15,8 @@ Poi apri `http://localhost:8080`. I moduli ES6 non funzionano aprendo `index.htm
 
 ## Smartphone, tablet e app (PWA)
 
+Aprendo https://merolasimone98-ui.github.io/Street-For-Paradise/ nel browser compare la schermata **INSTALLA APP**: «Installa app» avvia l'installazione (Chrome/Edge su Android e PC) e poi porta al gioco; su iPhone/iPad mostra i passi «Condividi → Aggiungi alla schermata Home»; «Vai al gioco nel browser» salta l'installazione per questa sessione. Aperto dall'icona installata il gioco parte subito, senza schermata.
+
 Il gioco si installa come app (manifest + Service Worker): dal menu principale premi **⬇ INSTALLA APP** quando il browser lo permette (Chrome/Edge/Android), oppure su iPhone/iPad «Condividi → Aggiungi alla schermata Home». Il Service Worker carica sempre prima i file nuovi dalla rete, così gli aggiornamenti su GitHub Pages arrivano subito; la copia in cache serve solo senza connessione.
 
 Su schermi touch compaiono da soli i comandi a sfioramento (su PC restano nascosti). Il gioco è pensato per il telefono in **orizzontale** (in verticale compare l'avviso «Ruota il telefono»); su smartphone e tablet parte da solo in **modalità prestazioni** (ombre leggere, risoluzione al massimo 1,5×, un po' meno traffico e pedoni lontani); ombre e qualità grafica si possono cambiare nelle Impostazioni.

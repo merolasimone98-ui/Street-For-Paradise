@@ -2636,4 +2636,16 @@ export const EN = {
   "IMPENNA": "WHEELIE",
   // Smartphone in orizzontale
   "Ruota il telefono in orizzontale": "Rotate your phone to landscape",
+  // Schermata Installa app
+  "Installa app": "Install app",
+  "Gioca a schermo intero e aprilo dall'icona come un'app: gli aggiornamenti arrivano da soli.": "Play full screen and open it from its icon like an app: updates arrive on their own.",
+  "Su iPhone e iPad": "On iPhone and iPad",
+  "Tocca Condividi (il quadrato con la freccia in su) nella barra di Safari": "Tap Share (the square with the up arrow) in the Safari bar",
+  "Scegli «Aggiungi alla schermata Home»": "Choose «Add to Home Screen»",
+  "Apri il gioco dalla nuova icona": "Open the game from the new icon",
+  "Vai al gioco nel browser": "Play in the browser",
+  "Vai al gioco": "Go to the game",
+  "Preparazione dell'installazione…": "Preparing installation…",
+  "Se il pulsante non si attiva, installa dal menu del browser (⋮ → «Installa app» o «Aggiungi a schermata Home»), oppure gioca nel browser.": "If the button doesn't turn on, install from the browser menu (⋮ → «Install app» or «Add to Home screen»), or play in the browser.",
+  "Installazione annullata: puoi sempre installare più tardi dal menu principale, oppure giocare nel browser.": "Installation cancelled: you can install later from the main menu, or play in the browser.",
 };

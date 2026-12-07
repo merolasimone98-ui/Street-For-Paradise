@@ -3,7 +3,9 @@
 // quando manca la connessione. CDN e siti esterni (unpkg.com con Three.js, Cannon-es e PeerJS, fonts.googleapis.com,
 // fonts.gstatic.com, Wikipedia) passano direttamente alla rete: il Service Worker non li tocca.
 // Percorsi relativi alla cartella del Service Worker: funzionano anche su GitHub Pages (utente.github.io/progetto/).
-const CACHE = 'sfp-local-v2';
+const CACHE = 'sfp-local-v3';
+// CDN e servizi esterni: sempre e solo dalla rete (Three.js, Cannon-es e PeerJS da unpkg/jsdelivr, font di Google)
+const PASSTHROUGH = new Set(['unpkg.com', 'cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com']);
 // Guscio minimo copiato all'installazione, per aprire l'app anche senza rete dopo la prima visita
 const SHELL = ['./', './index.html', './style.css', './manifest.json', './icon-192.png', './icon-512.png'];
 
@@ -28,8 +30,8 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET' || req.headers.has('range')) return; // audio/video a pezzi: direttamente alla rete
   const url = new URL(req.url);
-  // Esterni (CDN, font, immagini dei Santi, PeerJS): direttamente alla rete
-  if (url.origin !== self.location.origin) return;
+  // CDN elencate e ogni altro sito esterno (immagini dei Santi, server PeerJS): direttamente alla rete
+  if (PASSTHROUGH.has(url.hostname) || url.origin !== self.location.origin) return;
   // Fuori dalla cartella del gioco (altri progetti sullo stesso dominio GitHub Pages): non si toccano
   if (!url.href.startsWith(self.registration.scope)) return;
   // Lo zip del progetto non si mette in cache

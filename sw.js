@@ -2,6 +2,8 @@
 // File locali: prima la rete (ogni aggiornamento su GitHub Pages arriva subito), copia in cache come riserva per
 // quando manca la connessione. CDN e siti esterni (unpkg.com con Three.js, Cannon-es e PeerJS, fonts.googleapis.com,
 // fonts.gstatic.com, Wikipedia) passano direttamente alla rete: il Service Worker non li tocca.
+// Il Service Worker gestisce solo le proprie cache «sfp-…»: non tocca mai localStorage (account «sfp_accounts_v1»,
+// sessione «sfp_active_session», salvataggi «sfp_save_*»), che resta intatto a ogni aggiornamento del sito.
 // Percorsi relativi alla cartella del Service Worker: funzionano anche su GitHub Pages (utente.github.io/progetto/).
 const CACHE = 'sfp-local-v3';
 // CDN e servizi esterni: sempre e solo dalla rete (Three.js, Cannon-es e PeerJS da unpkg/jsdelivr, font di Google)

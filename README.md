@@ -21,7 +21,7 @@ All'apertura (dopo l'eventuale schermata «Installa app») si entra con un accou
 - Password: 8-64 caratteri con maiuscola, minuscola, numero e simbolo; le password comuni e quelle che contengono il nome utente sono rifiutate. Checklist e barra di robustezza in tempo reale, pulsante 👁 per mostrarla.
 - La password non viene mai salvata: solo sale casuale e hash PBKDF2-SHA-256 (100.000 iterazioni, Web Crypto).
 - Dopo 5 password sbagliate di fila l'account si blocca per 60 secondi.
-- «Resta connesso» evita di rifare l'accesso; dal menu principale «Cambia account / Esci» (in alto a destra) e, nelle Impostazioni, cambio password ed eliminazione dell'account.
+- «Resta connesso» (già selezionato) ti tiene dentro anche chiudendo e riaprendo il gioco o l'app installata; dal menu principale «Cambia account / Esci» (in alto a destra) e, nelle Impostazioni, cambio password ed eliminazione dell'account.
 - Il salvataggio di una versione precedente (senza account) viene collegato al primo account che entra.
 
 Gli account vivono nel browser di questo dispositivo (non c'è un server): proteggono da un accesso casuale, ma chi controlla il dispositivo può sempre cancellare i dati del browser.
@@ -146,7 +146,7 @@ furgoncini dello street food, pedoni, senzatetto e veicoli parcheggiati. Nelle c
 Vedi `CLAUDE.md` per l'elenco completo dei moduli in `/src`.
 
 Il salvataggio è in `localStorage`, uno per account (chiave `sfp_save_<nome utente>`): automatico ogni 30 s, in pausa e alla chiusura della pagina.
-Gli account sono in `sfp_accounts_v1` (solo hash e sale), la sessione «Resta connesso» in `sfp_session_v1`.
+Gli account sono in `sfp_accounts_v1` (solo hash e sale), la sessione «Resta connesso» in `sfp_active_session` (resta anche chiudendo il browser o l'app: si entra subito nel menu finché non premi «Cambia account / Esci»). Gli aggiornamenti del sito e il Service Worker non toccano mai questi dati.
 Le impostazioni grafiche sono in `sfp_settings_v1`; il nickname del multiplayer in `sfp_mp_v1`.
 Da ospite di una stanza multiplayer il salvataggio resta ancorato al punto della tua città in cui eri prima di entrare.
 

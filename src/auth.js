@@ -4,11 +4,12 @@
 // browser non lo espone, per esempio aprendo il gioco da un indirizzo http della rete locale, lo stesso algoritmo in JS).
 // Ogni account ha il proprio salvataggio («sfp_save_<nome in minuscolo>», vedi saveKey e save.js).
 // Anti-forza bruta: 5 password errate di fila sullo stesso account = blocco di 60 s (salvato: non si aggira ricaricando).
-// «Resta connesso» tiene la sessione in localStorage, altrimenti vale fino alla chiusura della scheda (sessionStorage).
+// «Resta connesso» (selezionato di default) tiene la sessione «sfp_active_session» in localStorage: chiudendo e riaprendo
+// il gioco o l'app si entra subito nel menu. «Esci / Cambia account» la cancella. Senza la casella vale solo per la scheda.
 import { toast, confirmDialog } from './ui.js';
 
 const STORE_KEY = 'sfp_accounts_v1';
-const SESSION_KEY = 'sfp_session_v1';
+const SESSION_KEY = 'sfp_active_session';
 const LEGACY_SAVE = 'sfp_save_v1'; // salvataggio unico delle versioni senza account
 const LEGACY_BACKUP = 'sfp_save_v1_legacy';
 export const PBKDF2_ITERATIONS = 100000;
@@ -58,19 +59,56 @@ export function userExists(name) {
 /* =====================================================================
    Sessione
    ===================================================================== */
+// Sessione attiva: «sfp_active_session» = { username, token, created, last } in localStorage («Resta connesso», scelto
+// di default): resta dopo la chiusura del browser o dell'app PWA, così alla riapertura si entra senza password.
+// Senza «Resta connesso» la stessa sessione va solo in sessionStorage (finisce chiudendo la scheda).
+// Il token (16 byte casuali) è anche sull'account: «Esci / Cambia account» lo toglie e ogni copia della sessione decade.
+const OLD_SESSION_KEY = 'sfp_session_v1'; // sessione delle versioni precedenti (solo nome utente): convertita al volo
 let active = null; // nome dell'account connesso (come scritto alla registrazione)
 
-function readSession(storage) {
+function storages() {
+  const out = [];
+  try { out.push(localStorage); } catch (e) { /* storage non disponibile */ }
+  try { out.push(sessionStorage); } catch (e) { /* storage non disponibile */ }
+  return out;
+}
+
+function readJson(storage, key) {
   try {
-    const d = JSON.parse(storage.getItem(SESSION_KEY) || 'null');
-    return d && typeof d.user === 'string' ? d.user : null;
+    return JSON.parse(storage.getItem(key) || 'null');
   } catch (e) {
     return null;
   }
 }
 
-function writeSession(name, remember) {
-  const data = JSON.stringify({ user: keyOf(name), at: Date.now() });
+function newToken() {
+  const t = new Uint8Array(16);
+  crypto.getRandomValues(t);
+  return b64(t);
+}
+
+/** true se la sessione salvata appartiene a un account esistente e ha il suo token. */
+function sessionRecord(d) {
+  if (!d || typeof d.username !== 'string' || typeof d.token !== 'string') return null;
+  const { rec } = findUser(d.username);
+  if (!rec || typeof rec.token !== 'string' || rec.token.length !== d.token.length) return null;
+  let diff = 0;
+  for (let i = 0; i < d.token.length; i++) diff |= d.token.charCodeAt(i) ^ rec.token.charCodeAt(i);
+  return diff === 0 ? rec : null;
+}
+
+/** Scrive la sessione dell'account (in localStorage se «Resta connesso», altrimenti solo in sessionStorage). */
+function writeSession(rec, remember) {
+  const store = loadStore();
+  const target = store.users[keyOf(rec.name)];
+  if (!target) return;
+  if (typeof target.token !== 'string' || !target.token) {
+    target.token = newToken();
+    saveStore(store);
+  }
+  const now = Date.now();
+  const data = JSON.stringify({ username: keyOf(rec.name), token: target.token, created: now, last: now });
+  for (const st of storages()) { try { st.removeItem(OLD_SESSION_KEY); } catch (e) { /* storage non disponibile */ } }
   try { sessionStorage.setItem(SESSION_KEY, data); } catch (e) { /* storage non disponibile */ }
   try {
     if (remember) localStorage.setItem(SESSION_KEY, data);
@@ -79,21 +117,51 @@ function writeSession(name, remember) {
 }
 
 function clearSession() {
-  try { sessionStorage.removeItem(SESSION_KEY); } catch (e) { /* storage non disponibile */ }
-  try { localStorage.removeItem(SESSION_KEY); } catch (e) { /* storage non disponibile */ }
+  for (const st of storages()) {
+    try { st.removeItem(SESSION_KEY); st.removeItem(OLD_SESSION_KEY); } catch (e) { /* storage non disponibile */ }
+  }
 }
 
-/** Nome dell'account connesso (null se nessuno): la sessione vale solo se l'account esiste ancora. */
+/** Sessione delle versioni precedenti ({ user }): diventa una sessione con token nello stesso storage. */
+function migrateOldSession() {
+  let local = null;
+  try { local = localStorage; } catch (e) { local = null; }
+  for (const st of storages()) {
+    const d = readJson(st, OLD_SESSION_KEY);
+    if (!d) continue;
+    try { st.removeItem(OLD_SESSION_KEY); } catch (e) { /* storage non disponibile */ }
+    if (typeof d.user !== 'string' || readJson(st, SESSION_KEY)) continue;
+    const { rec } = findUser(d.user);
+    if (rec) writeSession(rec, st === local);
+  }
+}
+
+/**
+ * Nome dell'account connesso (null se nessuno). All'avvio guarda prima localStorage («Resta connesso»), poi
+ * sessionStorage: la sessione vale solo se l'account esiste ancora e ha lo stesso token.
+ */
 export function currentUser() {
-  if (active && userExists(active)) return active;
+  if (active) {
+    const { rec } = findUser(active);
+    if (rec && typeof rec.token === 'string') return active;
+  }
   active = null;
-  let key = null;
-  try { key = readSession(sessionStorage) || readSession(localStorage); } catch (e) { key = null; }
-  if (!key) return null;
-  const { rec } = findUser(key);
-  if (!rec) { clearSession(); return null; }
-  active = rec.name;
-  return active;
+  migrateOldSession();
+  for (const st of storages()) {
+    const d = readJson(st, SESSION_KEY);
+    if (!d) continue;
+    const rec = sessionRecord(d);
+    if (!rec) { try { st.removeItem(SESSION_KEY); } catch (e) { /* storage non disponibile */ } continue; }
+    active = rec.name;
+    try { st.setItem(SESSION_KEY, JSON.stringify({ ...d, last: Date.now() })); } catch (e) { /* storage pieno */ }
+    return active;
+  }
+  return null;
+}
+
+/** true se all'avvio c'è una sessione valida (si salta la schermata di accesso). */
+export function hasActiveSession() {
+  return !!currentUser();
 }
 
 /** Chiave del salvataggio della partita per l'account connesso (senza account: il vecchio salvataggio unico). */
@@ -101,10 +169,16 @@ export function saveKey(name = currentUser()) {
   return name ? `sfp_save_${keyOf(name)}` : LEGACY_SAVE;
 }
 
-/** Esci dall'account (i salvataggi restano). */
+/** «Esci / Cambia account»: la sessione si cancella (anche il token dell'account); i salvataggi restano. */
 export function logout() {
+  const name = active;
   active = null;
   clearSession();
+  if (name) {
+    const store = loadStore();
+    const rec = store.users[keyOf(name)];
+    if (rec && rec.token) { delete rec.token; saveStore(store); }
+  }
 }
 
 /**
@@ -128,8 +202,23 @@ function adoptLegacySave(name) {
 
 function enter(rec, remember) {
   active = rec.name;
-  writeSession(rec.name, remember);
+  writeSession(rec, remember);
+  keepStorage();
   return adoptLegacySave(rec.name);
+}
+
+/**
+ * Chiede al browser di non liberare da solo lo spazio del gioco (account, sessione e salvataggi) quando il disco
+ * è pieno. Chrome/Edge decidono in silenzio (sempre sì per l'app installata); se il browser non lo supporta, nulla.
+ */
+function keepStorage() {
+  try {
+    const sm = navigator.storage;
+    if (!sm || typeof sm.persist !== 'function') return;
+    Promise.resolve(typeof sm.persisted === 'function' ? sm.persisted() : false)
+      .then((on) => (on ? true : sm.persist()))
+      .catch(() => {});
+  } catch (e) { /* non supportato */ }
 }
 
 /* =====================================================================

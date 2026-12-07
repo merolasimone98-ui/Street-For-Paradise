@@ -1524,6 +1524,17 @@ body.touch-play { -webkit-tap-highlight-color: transparent; }
   #touch-ui .tc-steer { left: 146px; bottom: 12px; gap: 10px; }
   #touch-ui .tc-steer-btn { width: 72px; height: 72px; font-size: 26px; }
 }
+/* Multiplayer su smartphone: la chat non intercetta mai i tocchi finché il campo di testo è chiuso */
+#mp-chat:not(.typing), #mp-chat:not(.typing) *, #mp-chat-log, #mp-chat-log * { pointer-events: none; }
+#mp-chat.typing #mp-chat-form:not(.hidden) { pointer-events: auto; }
+/* Inventario e telefono aperti col touch: sopra i comandi touch (z-index 47), così oggetti e app si toccano */
+body.touch-panel #tab-menu, body.touch-panel #phone-dock { z-index: 48; }
+/* Chat in alto a sinistra sotto l'Aura: la tastiera del telefono non la copre */
+body.touch-play #mp-chat { top: 70px; bottom: auto; left: 12px; width: min(300px, 46vw); }
+body.touch-play #mp-chat-log { max-height: 96px; }
+body.touch-play #mp-chat.typing #mp-chat-log { max-height: 120px; }
+body.touch-play #mp-chat-input { font-size: 16px; } /* 16px: iPhone non ingrandisce la pagina sul campo */
+body.touch-play:has(#phone-dock:not(.hidden)) #mp-chat { left: auto; right: 12px; }
 /* Pulsante «INSTALLA APP» del menu principale (compare solo se il browser lo permette) */
 .btn-install { position: absolute; top: 70px; right: 26px; z-index: 3; padding: 8px 14px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.28); background: rgba(15,23,42,0.6); color: #e8edf5; font: 500 12px/1 'Oswald', sans-serif; letter-spacing: 0.14em; cursor: pointer; }
 .btn-install:hover { background: rgba(255,255,255,0.14); }

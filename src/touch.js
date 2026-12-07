@@ -4,6 +4,9 @@
 // durante il gioco (niente dialoghi, mappa o scene) e solo se l'ultimo comando usato è stato un tocco: su un PC con
 // schermo touch basta premere un tasto o muovere il mouse per nasconderla.
 
+import { isTypingTarget } from './input.js';
+import { multiplayer } from './multiplayer.js';
+
 /** Dispositivo con schermo touch (smartphone, tablet, PC con schermo touch). */
 export function isTouchDevice() {
   return typeof window !== 'undefined' && ('ontouchstart' in window || (navigator.maxTouchPoints || 0) > 0);
@@ -69,6 +72,10 @@ export class TouchControls {
     this._onPointer = (e) => {
       if (e.pointerType === 'touch' || e.pointerType === 'pen') {
         if (!this.active) this.setActive(true);
+        // Un campo di testo rimasto attivo (chat, codice stanza) non deve bloccare i comandi: toccando il gioco perde il fuoco
+        const t = e.target;
+        const onGame = t && t.closest && (t.closest('#touch-ui') || t.id === 'game-canvas');
+        if (onGame && isTypingTarget(document.activeElement)) document.activeElement.blur();
         // Avviso «Clicca per iniziare/riprendere»: con un tocco si gioca subito (senza Pointer Lock)
         const g = this.game;
         if (g.el && !g.el.ctp.classList.contains('hidden') && !g.disposed) g.requestLock();
@@ -94,6 +101,7 @@ export class TouchControls {
       <div class="tc-stick-hint"><span></span></div>
       <div class="tc-top">
         <button type="button" class="tc-btn tc-round" data-act="tab" aria-label="Inventario">🎒</button>
+        <button type="button" class="tc-btn tc-round hidden" data-act="chat" aria-label="Chat">💬</button>
         <button type="button" class="tc-btn tc-round" data-act="pause" aria-label="Pausa">⏸</button>
       </div>
       <div class="tc-right"></div>
@@ -110,6 +118,7 @@ export class TouchControls {
     this.right = root.querySelector('.tc-right');
     this.extra = root.querySelector('.tc-extra');
     this.steer = root.querySelector('.tc-steer');
+    this.chatBtn = root.querySelector('[data-act="chat"]');
 
     // Joystick: compare dove appoggi il pollice nella metà sinistra
     this.zoneL.addEventListener('pointerdown', (e) => {
@@ -154,6 +163,8 @@ export class TouchControls {
     root.addEventListener('pointerdown', (e) => {
       const b = e.target.closest('.tc-btn');
       if (!b || !this.touchLike(e)) return;
+      // Chat: si apre al «click» (gesto completo), così la tastiera del telefono compare anche su iPhone
+      if (b.dataset.act === 'chat') { b.classList.add('down'); return; }
       e.preventDefault();
       e.stopPropagation();
       try { b.setPointerCapture(e.pointerId); } catch (err) { /* già rilasciato */ }
@@ -170,6 +181,12 @@ export class TouchControls {
     root.addEventListener('pointerup', up);
     root.addEventListener('pointercancel', up);
     root.addEventListener('contextmenu', (e) => e.preventDefault());
+    root.addEventListener('click', (e) => {
+      const b = e.target.closest && e.target.closest('[data-act="chat"]');
+      if (!b) return;
+      b.classList.remove('down');
+      this.game.toggleChat();
+    });
   }
 
   touchLike(e) {
@@ -237,8 +254,8 @@ export class TouchControls {
   action(act) {
     const g = this.game;
     if (act === 'tab') {
-      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Tab', key: 'Tab', bubbles: true }));
-      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Tab', key: 'Tab', bubbles: true }));
+      // Direttamente al gioco (non un tasto TAB simulato, che campi di testo o finestre potrebbero intercettare)
+      g.toggleInventory();
     } else if (act === 'pause') {
       if (g.tabMenu && g.tabMenu.phoneOpen) g.tabMenu.closePhone();
       else if (g.tabMenu && g.tabMenu.isOpen) g.closeTabMenu();
@@ -298,7 +315,7 @@ export class TouchControls {
     if (on === this.visible || !this.root) return;
     this.visible = on;
     this.root.classList.toggle('hidden', !on);
-    if (!on) this.releaseAll();
+    if (!on) { this.releaseAll(); document.body.classList.remove('touch-panel'); }
   }
 
   /** Ogni fotogramma: mostra o nasconde l'interfaccia e sceglie i pulsanti giusti. */
@@ -318,13 +335,17 @@ export class TouchControls {
     // Inventario o telefono aperti: restano i pulsanti, le zone lasciano i tocchi alle finestre
     const panel = g.tabMenu && (g.tabMenu.isOpen || g.tabMenu.phoneOpen);
     this.root.classList.toggle('tc-panel', !!panel);
+    document.body.classList.toggle('touch-panel', !!panel);
+    // 💬 solo con una stanza multiplayer attiva
+    const inRoom = !!multiplayer.inRoom;
+    if (this.chatBtn.classList.contains('hidden') === inRoom) this.chatBtn.classList.toggle('hidden', !inRoom);
   }
 
   dispose() {
     this.disposed = true;
     if (!this.supported) return;
     this.releaseAll();
-    document.body.classList.remove('touch-play', 'touch-drive');
+    document.body.classList.remove('touch-play', 'touch-drive', 'touch-panel');
     window.removeEventListener('keydown', this._onKey, true);
     window.removeEventListener('pointerdown', this._onPointer, true);
     window.removeEventListener('mousemove', this._onMouseMove, true);

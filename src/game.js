@@ -398,6 +398,33 @@ export class Game {
     return true;
   }
 
+  /**
+   * Zaino/inventario (come il tasto TAB, chiamato direttamente dal pulsante 🎒 dei comandi touch): chiude il
+   * telefono o l'inventario se sono aperti, altrimenti apre l'inventario. Funziona a piedi, alla guida e con una
+   * stanza multiplayer attiva: la chat rapida aperta si chiude e un campo di testo rimasto attivo perde il fuoco.
+   * @returns {boolean} true se l'inventario ora è aperto
+   */
+  toggleInventory() {
+    if (this.disposed || this.paradise) return false;
+    const typing = document.activeElement;
+    if (isTypingTarget(typing) && !(this.dialogs && this.dialogs.isOpen)) typing.blur();
+    if (mpChat.isOpen) mpChat.close();
+    if (this.tabMenu.phoneOpen) { this.tabMenu.closePhone(); return false; }
+    if (this.tabMenu.isOpen) { this.closeTabMenu(); return false; }
+    if (this.blockingUis() > 0 || this.transitioning || this.drinking || this.convo.isOpen) return false;
+    this.openTabMenu();
+    return this.tabMenu.isOpen;
+  }
+
+  /** Chat rapida della stanza multiplayer (pulsante 💬 dei comandi touch): apre o chiude il campo di testo. */
+  toggleChat() {
+    if (this.disposed || !multiplayer.inRoom) return false;
+    if (mpChat.isOpen) { mpChat.close(); return false; }
+    if (this.blockingUis() > 0 || this.transitioning || this.convo.isOpen || this.paradise) return false;
+    if (this.tabMenu.isOpen) this.closeTabMenu();
+    return mpChat.open();
+  }
+
   /** Pannello «Multiplayer · Stanza amici» dal menu di pausa. */
   openMultiplayer() {
     if (this.disposed || mpPanel.isOpen) return;

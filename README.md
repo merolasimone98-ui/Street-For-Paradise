@@ -26,6 +26,7 @@ Su schermi touch compaiono da soli i comandi a sfioramento (su PC restano nascos
 | Trascina a destra | Camera |
 | SALTA · E · F | Salto · Interagisci · Sali/scendi dal veicolo |
 | 🎒 · ⏸ | Inventario/Telefono (TAB) · Mappa e pausa (ESC) |
+| 💬 | Chat con gli amici (solo in una stanza multiplayer) |
 | GAS · FRENO | Accelera · frena/retromarcia |
 | 📯 · 💡 | Clacson · abbaglianti |
 | IMPENNA · STOPPIE | Solo su moto, motorini e bici |

@@ -85,6 +85,54 @@ const DISHES = {
   boerewors: { name: 'Boerewors roll', icon: '🌭', price: 5, heal: 16, happy: 3, color: '8a3a1e', desc: 'Salsiccia a spirale nel panino con salsa.' },
   vetkoek: { name: 'Vetkoek', icon: '🥯', price: 3, heal: 10, happy: 3, color: 'c88a3e', desc: 'Pane fritto ripieno di carne macinata.' },
   rooibos: { name: 'Rooibos freddo', icon: '🧃', price: 2, heal: 2, stamina: 20, happy: 1, color: 'b3541e', desc: 'Tè rosso sudafricano con limone.' },
+  // Italia
+  focaccia: { name: 'Focaccia', icon: '🫓', price: 3, heal: 12, happy: 3, color: 'e0b45a', desc: 'Alta e soffice, con olio extravergine e sale grosso.' },
+  piadina: { name: 'Piadina crudo e squacquerone', icon: '🫓', price: 6, heal: 18, happy: 3, color: 'e8cf9a', desc: 'Calda, piegata a metà, con rucola.' },
+  lampredotto: { name: 'Panino col lampredotto', icon: '🥪', price: 5, heal: 20, happy: 3, color: '8a5a3a', desc: 'Trippa bollita nel brodo, salsa verde e un po\' di piccante.' },
+  suppli: { name: 'Supplì al telefono', icon: '🍙', price: 2, heal: 9, happy: 3, color: 'd08a3a', desc: 'Riso al sugo con un cuore di mozzarella filante.' },
+  maritozzo: { name: 'Maritozzo con la panna', icon: '🥯', price: 3, heal: 7, happy: 5, color: 'f2e6cf', desc: 'Brioche morbida aperta e riempita di panna montata.' },
+  arancina: { name: 'Arancina al ragù', icon: '🍙', price: 3, heal: 14, happy: 3, color: 'e0a43a', desc: 'Palla di riso fritta con ragù e piselli.' },
+  panelle: { name: 'Pane e panelle', icon: '🥪', price: 3, heal: 14, happy: 3, color: 'e8c86a', desc: 'Frittelle di ceci e crocchè nel pane al sesamo.' },
+  cannolo: { name: 'Cannolo siciliano', icon: '🥐', price: 4, heal: 8, happy: 6, color: 'e8d8b0', desc: 'Cialda croccante e ricotta di pecora con canditi.' },
+  panzerotto: { name: 'Panzerotto fritto', icon: '🥟', price: 3, heal: 14, happy: 4, color: 'e0a44a', desc: 'Mozzarella e pomodoro in una mezzaluna di pasta fritta.' },
+  arrosticini: { name: 'Arrosticini (10)', icon: '🍢', price: 8, heal: 22, happy: 4, color: '8a4a26', desc: 'Spiedini di pecora cotti sulla fornacella.' },
+  porchetta: { name: 'Panino con la porchetta', icon: '🥪', price: 6, heal: 22, happy: 3, color: 'c98a5a', desc: 'Maiale arrosto con finocchietto e la crosticina.' },
+  tramezzino: { name: 'Tramezzino', icon: '🥪', price: 3, heal: 10, happy: 2, color: 'f0e8d0', desc: 'Pan carré morbido con tonno, uova o prosciutto.' },
+  scartosso: { name: 'Scartosso de pesse', icon: '🍤', price: 8, heal: 18, happy: 4, color: 'e0b45a', desc: 'Cono di frittura di calamari, gamberi e pesciolini.' },
+  bicerin: { name: 'Bicerin', icon: '☕', price: 4, heal: 4, stamina: 25, happy: 3, color: '5a3a24', desc: 'Caffè, cioccolato fondente e crema di latte a strati.' },
+  strudel: { name: 'Strudel di mele', icon: '🥧', price: 4, heal: 9, happy: 5, color: 'd4a25a', desc: 'Pasta sottile ripiena di mele, uvetta e pinoli.' },
+  panino_speck: { name: 'Panino con lo speck', icon: '🥪', price: 5, heal: 16, happy: 2, color: 'a8584a', desc: 'Pane di segale, speck affumicato e formaggio di malga.' },
+  seadas: { name: 'Seadas al miele', icon: '🥟', price: 5, heal: 10, happy: 5, color: 'e8c47a', desc: 'Fagottino fritto di formaggio con miele amaro.' },
+  granita: { name: 'Granita al limone', icon: '🍧', price: 3, heal: 3, stamina: 25, happy: 3, color: 'f3e36b', desc: 'Fresca e granulosa, con la brioche col tuppo.' },
+  // Europa
+  churros: { name: 'Churros con cioccolata', icon: '🥖', price: 5, heal: 10, happy: 5, color: 'b5733a', desc: 'Bastoncini fritti da intingere nella cioccolata densa.' },
+  bocadillo: { name: 'Bocadillo de calamares', icon: '🥖', price: 6, heal: 18, happy: 3, color: 'e0c48a', desc: 'Panino croccante con anelli di calamaro fritti.' },
+  pastel_nata: { name: 'Pastel de nata', icon: '🥧', price: 2, heal: 6, happy: 5, color: 'e8b45a', desc: 'Sfoglia croccante con crema all\'uovo bruciacchiata e cannella.' },
+  bifana: { name: 'Bifana', icon: '🥪', price: 4, heal: 16, happy: 3, color: 'c98a5a', desc: 'Panino con lonza di maiale marinata nel vino e aglio.' },
+  gyros: { name: 'Gyros pita', icon: '🥙', price: 4, heal: 20, happy: 4, color: 'c99a5a', desc: 'Carne allo spiedo, tzatziki, pomodoro e patatine nella pita.' },
+  souvlaki: { name: 'Souvlaki (2 spiedini)', icon: '🍢', price: 5, heal: 18, happy: 3, color: '8a4a26', desc: 'Spiedini di maiale alla griglia con limone e origano.' },
+  loukoumades: { name: 'Loukoumades', icon: '🍩', price: 3, heal: 6, happy: 5, color: 'd8a24a', desc: 'Frittelline dolci con miele e cannella.' },
+  byrek: { name: 'Burek', icon: '🥧', price: 3, heal: 16, happy: 3, color: 'e0b45a', desc: 'Pasta fillo croccante ripiena di carne, formaggio o spinaci.' },
+  cevapi: { name: 'Ćevapi', icon: '🌭', price: 6, heal: 22, happy: 4, color: '8a4a26', desc: 'Salsicciotti di carne alla brace nel pane lepinja con cipolla.' },
+  ayran: { name: 'Ayran', icon: '🥛', price: 2, heal: 2, stamina: 20, happy: 1, color: 'f2f0e6', desc: 'Yogurt allungato con acqua e un pizzico di sale.' },
+  langos: { name: 'Lángos', icon: '🫓', price: 4, heal: 16, happy: 4, color: 'e8c47a', desc: 'Pane fritto con panna acida, formaggio e aglio.' },
+  kurtoskalacs: { name: 'Kürtőskalács (trdelník)', icon: '🥐', price: 5, heal: 8, happy: 5, color: 'c88a3e', desc: 'Dolce a camino cotto allo spiedo e ricoperto di zucchero.' },
+  gulyas: { name: 'Gulyás', icon: '🍲', price: 6, heal: 24, happy: 3, color: 'a8452a', desc: 'Zuppa di manzo alla paprika con patate.' },
+  bratwurst: { name: 'Bratwurst con senape', icon: '🌭', price: 5, heal: 16, happy: 3, color: 'b8653a', desc: 'Salsiccia alla griglia nel panino con senape dolce.' },
+  pierogi: { name: 'Pierogi (6)', icon: '🥟', price: 5, heal: 18, happy: 3, color: 'f0e2c0', desc: 'Ravioli ripieni di patate e formaggio con cipolla dorata.' },
+  draniki: { name: 'Draniki', icon: '🥔', price: 4, heal: 16, happy: 3, color: 'd8a24a', desc: 'Frittelle di patate con panna acida.' },
+  gaufre: { name: 'Gaufre di Liegi', icon: '🧇', price: 4, heal: 8, happy: 5, color: 'd4a25a', desc: 'Cialda calda e caramellata con zucchero perlato.' },
+  frites_mayo: { name: 'Frites con maionese', icon: '🍟', price: 4, heal: 12, happy: 4, color: 'f0c34a', desc: 'Patatine fritte due volte, nel cono con la maionese.' },
+  stroopwafel: { name: 'Stroopwafel', icon: '🍪', price: 2, heal: 5, happy: 4, color: 'b5733a', desc: 'Due cialde sottili unite da sciroppo caramellato.' },
+  haring: { name: 'Haring (aringa)', icon: '🐟', price: 4, heal: 12, happy: 2, color: 'c9c3b0', desc: 'Aringa cruda con cipolla e cetriolini, da mangiare per la coda.' },
+  polse: { name: 'Hot dog nordico', icon: '🌭', price: 4, heal: 12, happy: 3, color: 'c0502e', desc: 'Salsiccia con cipolla croccante, remoulade e senape.' },
+  kanelbulle: { name: 'Girella alla cannella', icon: '🥐', price: 3, heal: 6, happy: 5, color: 'b5733a', desc: 'Pasta dolce arrotolata con burro, cannella e cardamomo.' },
+  karjalanpiirakka: { name: 'Karjalanpiirakka', icon: '🥟', price: 3, heal: 10, happy: 3, color: 'e0c48a', desc: 'Sfoglia di segale ripiena di riso, con burro all\'uovo.' },
+  skyr: { name: 'Skyr con mirtilli', icon: '🥣', price: 4, heal: 8, stamina: 15, happy: 3, color: 'f2f0f6', desc: 'Latticino denso e cremoso con frutti di bosco.' },
+  mici: { name: 'Mici con senape', icon: '🌭', price: 5, heal: 18, happy: 4, color: '8a4a26', desc: 'Rotolini di carne speziata alla griglia.' },
+  pastizzi: { name: 'Pastizzi', icon: '🥐', price: 1, heal: 8, happy: 3, color: 'e0b45a', desc: 'Sfogliatine a rombo con ricotta o piselli.' },
+  barbagiuan: { name: 'Barbagiuan', icon: '🥟', price: 4, heal: 10, happy: 3, color: 'd8a24a', desc: 'Ravioli fritti con bietole e ricotta, la specialità monegasca.' },
+  raclette: { name: 'Raclette', icon: '🧀', price: 8, heal: 18, happy: 4, color: 'f0d070', desc: 'Formaggio fuso raschiato sulle patate con cetriolini.' },
 };
 
 // Ogni piatto è anche un oggetto dell'inventario (asporto): id sf_<piatto>
@@ -112,6 +160,68 @@ export const STREET_FOOD = {
   seoul: { name: 'Pojangmacha', sign: 'TTEOKBOKKI · HOTTEOK', body: 0xd8302a, stripe: '#2a4fa0', dishes: ['tteokbokki', 'hotteok', 'kimbap', 'corndog'] },
   sydney: { name: 'Pie Cart', sign: 'MEAT PIES · SNAGS', body: 0x1f6fb3, stripe: '#f2c200', dishes: ['meatpie', 'snag', 'fishchips', 'lamington'] },
   johannesburg: { name: 'Kota Kitchen', sign: 'BUNNY CHOW · BOEREWORS', body: 0x2a7a3a, stripe: '#f2c200', dishes: ['bunnychow', 'boerewors', 'vetkoek', 'rooibos'] },
+  // Capoluoghi di regione italiani
+  torino: { name: 'Piola su Ruote', sign: 'BICERIN · PORCHETTA', body: 0x7a1e2e, stripe: '#c9a646', dishes: ['tramezzino', 'porchetta', 'bicerin', 'fries'] },
+  aosta: { name: 'Baita Ambulante', sign: 'SPECK · RACLETTE', body: 0x6b3a24, stripe: '#2a5a2a', dishes: ['panino_speck', 'raclette', 'strudel', 'bicerin'] },
+  milano: { name: 'Panzerotti Milano', sign: 'PANZEROTTI · TRAMEZZINI', body: 0x1f1f24, stripe: '#c8202a', dishes: ['panzerotto', 'tramezzino', 'fries', 'soda'] },
+  trento: { name: 'Malga Mobile', sign: 'SPECK · STRUDEL', body: 0x2a5a2a, stripe: '#c8202a', dishes: ['panino_speck', 'strudel', 'bratwurst', 'schorle'] },
+  venezia: { name: 'Bacaro Ambulante', sign: 'SCARTOSSO · TRAMEZZINI', body: 0x7a1e2e, stripe: '#e8c25a', dishes: ['scartosso', 'tramezzino', 'limonata'] },
+  trieste: { name: 'Buffet Triestino', sign: 'PORCHETTA · STRUDEL', body: 0x1f3f7a, stripe: '#c8202a', dishes: ['porchetta', 'strudel', 'scartosso', 'cafe_creme'] },
+  genova: { name: 'Sciamadda Ambulante', sign: 'FOCACCIA · FRITTURA', body: 0xc8202a, stripe: '#f2f2f2', dishes: ['focaccia', 'scartosso', 'limonata'] },
+  bologna: { name: 'Piadineria Felsinea', sign: 'PIADINE · PORCHETTA', body: 0xa21c26, stripe: '#1b2a5b', dishes: ['piadina', 'porchetta', 'limonata'] },
+  firenze: { name: 'Trippaio Fiorentino', sign: 'LAMPREDOTTO', body: 0x5b2a86, stripe: '#f2f2f2', dishes: ['lampredotto', 'porchetta', 'limonata'] },
+  ancona: { name: 'Chiosco del Passetto', sign: 'PIADINE · FRITTURA', body: 0x1f6fb3, stripe: '#f2f2f2', dishes: ['piadina', 'scartosso', 'limonata'] },
+  perugia: { name: 'Porchetteria Umbra', sign: 'PORCHETTA · PIADINE', body: 0x7a3a1e, stripe: '#c8202a', dishes: ['porchetta', 'piadina', 'limonata'] },
+  roma: { name: 'Supplì & Co.', sign: 'SUPPLÌ · MARITOZZI', body: 0x8e1f2f, stripe: '#f0bc42', dishes: ['suppli', 'maritozzo', 'porchetta', 'granita'] },
+  laquila: { name: 'Arrosticini d\'Abruzzo', sign: 'ARROSTICINI', body: 0x2a5a2a, stripe: '#f2f2f2', dishes: ['arrosticini', 'porchetta', 'limonata'] },
+  campobasso: { name: 'Brace Molisana', sign: 'ARROSTICINI · PORCHETTA', body: 0x1f3f8f, stripe: '#c8102e', dishes: ['arrosticini', 'porchetta', 'limonata'] },
+  bari: { name: 'Panzerotti Baresi', sign: 'PANZEROTTI · FOCACCIA', body: 0xc8102e, stripe: '#f2f2f2', dishes: ['panzerotto', 'focaccia', 'granita'] },
+  potenza: { name: 'Sapori Lucani', sign: 'PANZEROTTI · PORCHETTA', body: 0x1f3f8f, stripe: '#c8102e', dishes: ['panzerotto', 'porchetta', 'limonata'] },
+  catanzaro: { name: 'Friggitoria Calabra', sign: 'ARANCINE · PANZEROTTI', body: 0xf2c200, stripe: '#c8102e', dishes: ['arancina', 'panzerotto', 'granita'] },
+  palermo: { name: 'Friggitoria Palermitana', sign: 'ARANCINE · PANELLE', body: 0xf4a7c0, stripe: '#1d1d1f', dishes: ['arancina', 'panelle', 'cannolo', 'granita'] },
+  cagliari: { name: 'Chiosco del Poetto', sign: 'SEADAS · FRITTURA', body: 0xa81c3a, stripe: '#0b2a5b', dishes: ['seadas', 'scartosso', 'limonata'] },
+  // Capitali europee
+  tirana: { name: 'Byrektore', sign: 'BYREK · QOFTE', body: 0xc8102e, stripe: '#1d1d1f', dishes: ['byrek', 'cevapi', 'ayran'] },
+  andorra: { name: 'Bocateria Pirinenca', sign: 'BOCADILLOS · CHURROS', body: 0x1f3f8f, stripe: '#ffd200', dishes: ['bocadillo', 'churros', 'cafe_creme'] },
+  vienna: { name: 'Würstelstand', sign: 'WÜRSTEL · STRUDEL', body: 0xc8102e, stripe: '#f2f2f2', dishes: ['bratwurst', 'strudel', 'langos', 'cafe_creme'] },
+  minsk: { name: 'Draniki Bar', sign: 'DRANIKI · PIROZHKI', body: 0xc8102e, stripe: '#0a7a3a', dishes: ['draniki', 'pirozhki', 'kvas'] },
+  bruxelles: { name: 'Friterie Bruxelloise', sign: 'FRITES · GAUFRES', body: 0xf2c200, stripe: '#1d1d1f', dishes: ['frites_mayo', 'gaufre', 'cafe_creme'] },
+  sarajevo: { name: 'Ćevabdžinica', sign: 'ĆEVAPI · BUREK', body: 0x1f3f8f, stripe: '#f2c200', dishes: ['cevapi', 'byrek', 'ayran'] },
+  sofia: { name: 'Banitsa Express', sign: 'BANITSA · KEBAPCHE', body: 0x0a7a3a, stripe: '#c8102e', dishes: ['byrek', 'cevapi', 'ayran'] },
+  zagabria: { name: 'Burek na Kotačima', sign: 'BUREK · ĆEVAPI', body: 0xc8102e, stripe: '#f2f2f2', dishes: ['byrek', 'cevapi', 'strudel'] },
+  nicosia: { name: 'Souvlaki Cart', sign: 'SOUVLAKI · GYROS', body: 0xf2f2f2, stripe: '#1f4fa3', dishes: ['souvlaki', 'gyros', 'loukoumades'] },
+  praga: { name: 'Pouliční Kuchyně', sign: 'TRDELNÍK · KLOBÁSY', body: 0x8a1e2e, stripe: '#f2c200', dishes: ['kurtoskalacs', 'bratwurst', 'gulyas'] },
+  copenaghen: { name: 'Pølsevogn', sign: 'PØLSER', body: 0xc8102e, stripe: '#f2f2f2', dishes: ['polse', 'kanelbulle', 'soda'] },
+  tallinn: { name: 'Pirukabaar', sign: 'PIRUKAD · KVASS', body: 0x1f4fa3, stripe: '#1d1d1f', dishes: ['pirozhki', 'kanelbulle', 'kvas'] },
+  helsinki: { name: 'Grilli Kioski', sign: 'PIIRAKKA · MAKKARA', body: 0xf2f2f2, stripe: '#1f4fa3', dishes: ['karjalanpiirakka', 'polse', 'kanelbulle'] },
+  atene: { name: 'Souvlatzidiko', sign: 'GYROS · SOUVLAKI', body: 0x1f6fb3, stripe: '#f2f2f2', dishes: ['gyros', 'souvlaki', 'loukoumades'] },
+  budapest: { name: 'Lángos Büfé', sign: 'LÁNGOS · KÜRTŐS', body: 0x0a7a3a, stripe: '#c8102e', dishes: ['langos', 'kurtoskalacs', 'gulyas'] },
+  reykjavik: { name: 'Pylsuvagn', sign: 'PYLSUR · SKYR', body: 0x1f4fa3, stripe: '#c8102e', dishes: ['polse', 'skyr', 'kanelbulle'] },
+  dublino: { name: 'The Chipper', sign: 'FISH & CHIPS', body: 0x0a7a3a, stripe: '#f26a21', dishes: ['fishchips', 'sausage_roll', 'jacket', 'tea'] },
+  riga: { name: 'Pīrāgu Busiņa', sign: 'PĪRĀGI · KVASS', body: 0x8a1e2e, stripe: '#f2f2f2', dishes: ['pirozhki', 'draniki', 'kvas'] },
+  vaduz: { name: 'Grill-Stübli', sign: 'BRATWURST · RACLETTE', body: 0x1f3f8f, stripe: '#c8102e', dishes: ['bratwurst', 'raclette', 'schorle'] },
+  vilnius: { name: 'Kibinų Namai', sign: 'KIBINAI · BLYNAI', body: 0xf2c200, stripe: '#0a7a3a', dishes: ['draniki', 'pirozhki', 'kvas'] },
+  lussemburgo: { name: 'Fritür Lëtzebuerg', sign: 'GRILLWUERSCHT · GAUFRES', body: 0x5bb0e3, stripe: '#c8102e', dishes: ['bratwurst', 'gaufre', 'cafe_creme'] },
+  lavalletta: { name: 'Pastizzeria', sign: 'PASTIZZI', body: 0xc8102e, stripe: '#f2f2f2', dishes: ['pastizzi', 'scartosso', 'limonata'] },
+  chisinau: { name: 'Plăcintărie', sign: 'MICI · PLĂCINTE', body: 0x1f3f8f, stripe: '#f2c200', dishes: ['mici', 'pirozhki', 'kvas'] },
+  monaco: { name: 'Kiosque Monégasque', sign: 'BARBAGIUAN · CRÊPES', body: 0xc8102e, stripe: '#f2f2f2', dishes: ['barbagiuan', 'crepe_nutella', 'cafe_creme'] },
+  podgorica: { name: 'Roštilj Kiosk', sign: 'ĆEVAPI · BUREK', body: 0xc8102e, stripe: '#d9b24a', dishes: ['cevapi', 'byrek', 'ayran'] },
+  amsterdam: { name: 'Haringhuis', sign: 'HARING · FRIETEN', body: 0xf26a21, stripe: '#1f3f8f', dishes: ['haring', 'frites_mayo', 'stroopwafel'] },
+  skopje: { name: 'Burekdžilnica', sign: 'BUREK · KEBAPI', body: 0xc8102e, stripe: '#f2c200', dishes: ['byrek', 'cevapi', 'ayran'] },
+  oslo: { name: 'Pølsebu', sign: 'PØLSE I LOMPE', body: 0xc8102e, stripe: '#1f3f8f', dishes: ['polse', 'kanelbulle', 'soda'] },
+  varsavia: { name: 'Pierogarnia', sign: 'PIEROGI · KIEŁBASA', body: 0xc8102e, stripe: '#f2f2f2', dishes: ['pierogi', 'bratwurst', 'kvas'] },
+  lisbona: { name: 'Bifanaria', sign: 'BIFANAS · PASTÉIS', body: 0xf2c200, stripe: '#1f6fb3', dishes: ['bifana', 'pastel_nata', 'cafe_creme'] },
+  bucarest: { name: 'Mici la Grătar', sign: 'MICI · COVRIGI', body: 0x1f3f8f, stripe: '#f2c200', dishes: ['mici', 'pretzel', 'soda'] },
+  sanmarino: { name: 'Piadineria del Titano', sign: 'PIADINE', body: 0x6cace4, stripe: '#f2f2f2', dishes: ['piadina', 'porchetta', 'limonata'] },
+  belgrado: { name: 'Roštiljnica', sign: 'PLJESKAVICA · BUREK', body: 0xc8102e, stripe: '#1f3f8f', dishes: ['cevapi', 'byrek', 'ayran'] },
+  bratislava: { name: 'Lángoš Stánok', sign: 'LÁNGOŠ · TRDELNÍK', body: 0x1f3f8f, stripe: '#c8102e', dishes: ['langos', 'kurtoskalacs', 'bratwurst'] },
+  lubiana: { name: 'Klobasarna', sign: 'KRANJSKA · BUREK', body: 0x0a7a3a, stripe: '#f2f2f2', dishes: ['bratwurst', 'byrek', 'strudel'] },
+  madrid: { name: 'Bocatería Madrileña', sign: 'BOCADILLOS · CHURROS', body: 0xc8102e, stripe: '#f2c200', dishes: ['bocadillo', 'churros', 'horchata'] },
+  stoccolma: { name: 'Korvkiosk', sign: 'KORV · KANELBULLAR', body: 0x1f4fa3, stripe: '#f2c200', dishes: ['polse', 'kanelbulle', 'soda'] },
+  berna: { name: 'Grillstand', sign: 'BRATWURST · RACLETTE', body: 0xc8102e, stripe: '#f2f2f2', dishes: ['raclette', 'bratwurst', 'schorle'] },
+  kiev: { name: 'Varenychna', sign: 'VARENYKY · DERUNY', body: 0x1f4fa3, stripe: '#ffd200', dishes: ['pierogi', 'draniki', 'kvas'] },
+  pristina: { name: 'Byrektore', sign: 'BYREK · QEBAPA', body: 0x1f4fa3, stripe: '#f2c200', dishes: ['byrek', 'cevapi', 'ayran'] },
+  vaticano: { name: 'Ristoro dei Pellegrini', sign: 'SUPPLÌ · MARITOZZI', body: 0xf2c200, stripe: '#f2f2f2', dishes: ['suppli', 'maritozzo', 'granita'] },
 };
 const DEFAULT_MENU = { name: 'Street Food', sign: 'HOT DOGS · BURGERS', body: 0xc8202a, stripe: '#c8202a', dishes: ['hotdog', 'burger', 'fries', 'soda'] };
 
@@ -380,7 +490,7 @@ export function buildFoodTruck(world, { x, z, facing = 0, cityId, place = '' }) 
     bg.fillText(label, 18, y);
     bg.textAlign = 'right';
     bg.fillStyle = '#ffd27a';
-    bg.fillText(formatMoney(d.price), 240, y);
+    bg.fillText(formatMoney(ITEMS[`sf_${id}`]?.price ?? d.price), 240, y);
     bg.fillStyle = '#f6efd8';
   });
   const boardTex = new THREE.CanvasTexture(boardC);
@@ -498,7 +608,8 @@ export function buildFoodTruck(world, { x, z, facing = 0, cityId, place = '' }) 
 /** Piatto del menù con le sue caratteristiche. */
 export function dishInfo(id) {
   const d = DISHES[id];
-  return d ? { id, itemId: `sf_${id}`, ...d } : null;
+  // Il prezzo è quello dell'oggetto sf_<piatto>, già adeguato al prestigio della città (applyCityPrices in items.js)
+  return d ? { id, itemId: `sf_${id}`, ...d, price: ITEMS[`sf_${id}`]?.price ?? d.price } : null;
 }
 
 /** Finestra di ordinazione al furgoncino: "Mangia qui" o "Da asporto", pagamento in contanti o con carta. */

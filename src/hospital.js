@@ -69,6 +69,7 @@ export class HospitalCare {
     if (!door) return;
     g.transitioning = true;
     if (g.driving) g.exitVehicle();
+    if (g.passenger && g.passenger.active) g.passenger.leave('silent');
     if (g.convo.isOpen) g.convo.close();
     g.player.aiming = false;
     g.police.clear(true);

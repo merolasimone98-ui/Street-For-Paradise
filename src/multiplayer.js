@@ -4,14 +4,18 @@
 // L'host fa da ripetitore: riceve stato, chat e clacson di ogni ospite e li inoltra agli altri.
 // Parte 3D (avatar, veicoli, targhette, fumetti) in remoteplayers.js; pannello e chat in mpui.js.
 
-import { currentUser } from './auth.js';
+import { currentUser, accountTag } from './auth.js';
 import { lobby, COUNTRIES, countryOf } from './lobby.js';
 export const MP_MAX_PLAYERS = 8;
 export const MP_SEND_HZ = 15;
 export const MP_CHAT_MAX = 120;
 export const MP_NAME_MAX = 16;
+// Case degli amici nati nella città della stanza: una per ospite (l'host ha la sua casa di famiglia)
+export const MP_HOME_SLOTS = MP_MAX_PLAYERS - 1;
+// Posti dei passeggeri: 1 = accanto al guidatore (o dietro al pilota in sella), 2-3 = sedili posteriori
+export const MP_SEATS_MAX = 3;
 
-const PROTO = 1;
+const PROTO = 2;
 export const MP_PROTO = PROTO;
 // Prefisso degli id PeerJS: il codice SFP-4821 diventa «street-for-paradise-room-4821» sul server di segnalazione
 export const PEER_PREFIX = 'street-for-paradise-room-';
@@ -57,6 +61,18 @@ const finiteHour = (h) => (Number.isFinite(h) ? ((h % 24) + 24) % 24 : null);
 /** Giorno di calendario dell'host (orari condivisi come i treni): intero da 1 a 100.000, altrimenti null. */
 const finiteDay = (d) => (Number.isInteger(d) && d >= 1 && d <= 100000 ? d : null);
 const safeId = (v, max = 32) => (typeof v === 'string' && v.length <= max && /^[A-Za-z0-9_]+$/.test(v) ? v : null);
+const FAMILY_IDS = new Set(['rich', 'middle', 'worker', 'poor']);
+/** Casa assegnata dall'host a un ospite (0 … MP_HOME_SLOTS − 1), altrimenti null. */
+const homeSlot = (v) => (Number.isInteger(v) && v >= 0 && v < MP_HOME_SLOTS ? v : null);
+
+/** Dati del personaggio per gli amici: nome completo, città natale e famiglia (per la sua casa nella stanza). */
+function cleanChar(d) {
+  return {
+    cn: cleanText(d && d.cn, 40),
+    hc: (d && safeId(d.hc)) || '',
+    fam: d && FAMILY_IDS.has(d.fam) ? d.fam : '',
+  };
+}
 
 const OUTFIT_SLOTS = ['shirt', 'pants', 'shoes', 'cap', 'bracelet', 'ring', 'glasses'];
 
@@ -240,7 +256,10 @@ class MultiplayerService {
     this.clockHour = null; // ora di gioco dell'host
     this.clockDay = null; // giorno di calendario dell'host (stessi treni in stazione per tutta la stanza)
     this.game = null; // partita in corso (null nei menu)
-    this.profile = { look: null, lvl: 0 };
+    this.profile = { look: null, lvl: 0, cn: '', hc: '', fam: '' };
+    this.selfSlot = null; // casa assegnata dall'host a questo ospite (stessa città natale della stanza)
+    this.clockFestive = null; // domenica o festa nel calendario dell'host (chiese con gli stessi fedeli per tutti)
+    this.selfAcc = ''; // impronta dell'account dell'host (stesso account due volte nella stanza = stesso salvataggio)
     const saved = loadSavedName();
     this.name = saved.name;
     this.nameChar = saved.char; // personaggio per cui è stato scelto il nickname
@@ -326,29 +345,34 @@ class MultiplayerService {
 
   /* ---------- Profilo (nome, aspetto, Livello Aura) ---------- */
   selfProfile() {
-    return { id: this.selfId, name: this.name, look: this.profile.look, lvl: this.profile.lvl, host: this.role === 'host' };
+    const p = this.profile;
+    return { id: this.selfId, name: this.name, look: p.look, lvl: p.lvl, host: this.role === 'host', cn: p.cn, hc: p.hc, fam: p.fam, slot: this.role === 'host' ? null : this.selfSlot };
   }
 
   profileOf(rec) {
-    return { id: rec.id, name: rec.name, look: rec.look, lvl: rec.lvl, host: !!rec.host };
+    return { id: rec.id, name: rec.name, look: rec.look, lvl: rec.lvl, host: !!rec.host, cn: rec.cn, hc: rec.hc, fam: rec.fam, slot: rec.slot };
   }
 
   makeRecord(id, data = {}) {
     return {
       id, name: cleanName(data.name), look: sanitizeLook(data.look), lvl: clampInt(data.lvl, 0, 100), host: !!data.host || id === 'h',
+      ...cleanChar(data), slot: homeSlot(data.slot),
       buffer: [], off: null, last: null, lastSeen: now(), conn: null,
     };
   }
 
-  applyProfile(rec, msg) {
+  /** fromHost: la casa assegnata arriva solo dall'host (un ospite non può sceglierla da sé). */
+  applyProfile(rec, msg, fromHost = false) {
     if (msg.name !== undefined) rec.name = cleanName(msg.name);
     if (msg.look !== undefined) rec.look = sanitizeLook(msg.look);
     if (msg.lvl !== undefined) rec.lvl = clampInt(msg.lvl, 0, 100);
+    if (msg.cn !== undefined || msg.hc !== undefined || msg.fam !== undefined) Object.assign(rec, cleanChar({ cn: rec.cn, hc: rec.hc, fam: rec.fam, ...msg }));
+    if (fromHost && msg.slot !== undefined) rec.slot = homeSlot(msg.slot);
   }
 
-  /** Aspetto e livello del proprio personaggio (inviati solo se cambiano). */
-  setProfile({ look, lvl }) {
-    const next = { look: sanitizeLook(look), lvl: clampInt(lvl, 0, 100) };
+  /** Aspetto, livello e dati del proprio personaggio (inviati solo se cambiano). */
+  setProfile({ look, lvl, cn = '', hc = '', fam = '' }) {
+    const next = { look: sanitizeLook(look), lvl: clampInt(lvl, 0, 100), ...cleanChar({ cn, hc, fam }) };
     if (JSON.stringify(next) === JSON.stringify(this.profile)) return;
     this.profile = next;
     this.sendProfile();
@@ -356,9 +380,41 @@ class MultiplayerService {
 
   sendProfile() {
     if (!this.inRoom) return;
-    const msg = { t: 'prof', id: this.selfId, name: this.name, look: this.profile.look, lvl: this.profile.lvl };
+    const p = this.profile;
+    const msg = { t: 'prof', id: this.selfId, name: this.name, look: p.look, lvl: p.lvl, cn: p.cn, hc: p.hc, fam: p.fam };
     if (this.role === 'host') this.broadcast(msg);
     else send(this.hostConn, msg);
+  }
+
+  /**
+   * Host: nickname unico nella stanza (senza distinguere maiuscole e minuscole): un doppione riceve « 2», « 3»…
+   * exceptId = giocatore a cui si assegna il nome (il suo nome attuale non conta come doppione).
+   */
+  uniqueName(name, exceptId) {
+    const base = cleanName(name);
+    const taken = new Set();
+    if (exceptId !== this.selfId) taken.add(String(this.name || '').toLowerCase());
+    for (const r of this.peers.values()) if (r.id !== exceptId) taken.add(String(r.name || '').toLowerCase());
+    if (!taken.has(base.toLowerCase())) return base;
+    for (let n = 2; n < 100; n++) {
+      const suffix = ` ${n}`;
+      const cand = `${base.slice(0, MP_NAME_MAX - suffix.length).trim()}${suffix}`;
+      if (!taken.has(cand.toLowerCase())) return cand;
+    }
+    return base;
+  }
+
+  /** Host: prima casa libera per un nuovo ospite (ognuna resta sua finché è nella stanza). */
+  freeHomeSlot() {
+    const used = new Set([...this.peers.values()].map((r) => r.slot).filter((s) => s != null));
+    for (let s = 0; s < MP_HOME_SLOTS; s++) if (!used.has(s)) return s;
+    return null;
+  }
+
+  /** Orologio dell'host per gli ospiti: ora, giorno e domenica/festa (chiese uguali per tutti). */
+  clockMsg() {
+    const g = this.game;
+    return { t: 'clock', h: +g.hour.toFixed(4), d: g.day, fe: g.festiveToday() ? 1 : 0 };
   }
 
   /* ---------- Crea stanza (host) ---------- */
@@ -369,6 +425,7 @@ class MultiplayerService {
   async host(name, character = null, opts = {}) {
     if (this.role || this.busy) return false;
     this.setName(name, character);
+    this.selfAcc = accountTag();
     this.visibility = opts.visibility === 'private' ? 'private' : 'public';
     this.country = typeof opts.country === 'string' ? opts.country : 'xx';
     this.hostCity = cleanText(opts.city, 40);
@@ -488,16 +545,28 @@ class MultiplayerService {
       if (msg.t !== 'hello') return;
       if (msg.v !== PROTO) { send(conn, { t: 'reject', reason: 'version' }); conn.sfpDropped = true; closeSoon(conn); return; }
       if (this.peers.size + 1 >= MP_MAX_PLAYERS) { send(conn, { t: 'reject', reason: 'full' }); conn.sfpDropped = true; closeSoon(conn); return; }
+      // Stesso account già nella stanza (due schede dello stesso dispositivo): userebbero lo stesso salvataggio
+      const acc = typeof msg.acc === 'string' && /^[a-z0-9]{1,16}$/.test(msg.acc) ? msg.acc : '';
+      if (acc && (acc === this.selfAcc || [...this.peers.values()].some((r) => r.acc === acc))) {
+        send(conn, { t: 'reject', reason: 'account' });
+        conn.sfpDropped = true;
+        closeSoon(conn);
+        return;
+      }
       const gid = `g${this.nextGuest++}`;
       conn.sfpId = gid;
-      const rec = this.makeRecord(gid, msg);
+      const rec = this.makeRecord(gid, { ...msg, slot: null });
       rec.host = false;
       rec.conn = conn;
+      rec.acc = acc;
+      rec.name = this.uniqueName(rec.name, gid); // due amici con lo stesso nome: il secondo diventa «Nome 2»
+      rec.slot = this.freeHomeSlot();
       this.peers.set(gid, rec);
       send(conn, {
-        t: 'welcome', id: gid, code: this.code,
+        t: 'welcome', id: gid, code: this.code, name: rec.name, slot: rec.slot,
         players: [this.selfProfile(), ...[...this.peers.values()].filter((r) => r.id !== gid).map((r) => this.profileOf(r))],
         world: this.world, spawn: this.spawnPoint(), clock: this.game ? +this.game.hour.toFixed(4) : null, day: this.game ? this.game.day : null,
+        fe: this.game && this.game.festiveToday() ? 1 : 0,
       });
       this.broadcast({ t: 'join', p: this.profileOf(rec) }, gid);
       this.addSystem(rec.name, 'è entrato nella stanza');
@@ -524,11 +593,18 @@ class MultiplayerService {
         this.broadcast({ t: 'horn', id, on: !!msg.on, k: msg.k }, id);
         this.emit('horn', { id, on: !!msg.on, k: msg.k });
         break;
-      case 'prof':
+      case 'prof': {
+        const asked = msg.name !== undefined ? cleanName(msg.name) : null;
         this.applyProfile(rec, msg);
+        if (asked !== null) {
+          rec.name = this.uniqueName(asked, id);
+          // Nome cambiato perché già usato: l'ospite riceve quello assegnato
+          if (rec.name !== asked) send(rec.conn, { t: 'prof', id, name: rec.name, slot: rec.slot });
+        }
         this.broadcast({ t: 'prof', ...this.profileOf(rec) }, id);
         this.emit('roster');
         break;
+      }
       case 'pk': {
         const pk = parkedMsg(msg);
         if (!pk) break;
@@ -628,7 +704,8 @@ class MultiplayerService {
       const conn = peer.connect(PEER_PREFIX + num, { reliable: true, serialization: 'json' });
       this.hostConn = conn;
       conn.on('open', () => {
-        if (session === this.session) send(conn, { t: 'hello', v: PROTO, name: this.name, look: this.profile.look, lvl: this.profile.lvl });
+        const p = this.profile;
+        if (session === this.session) send(conn, { t: 'hello', v: PROTO, name: this.name, look: p.look, lvl: p.lvl, cn: p.cn, hc: p.hc, fam: p.fam, acc: accountTag() });
       });
       conn.on('data', (msg) => {
         if (session !== this.session) return;
@@ -647,6 +724,10 @@ class MultiplayerService {
     switch (msg.t) {
       case 'welcome': {
         this.selfId = safeId(msg.id, 8) || 'g0';
+        // Nickname già usato da un amico: per questa stanza vale quello assegnato dall'host (non si salva)
+        if (msg.name !== undefined) this.name = cleanName(msg.name);
+        this.selfSlot = homeSlot(msg.slot);
+        this.clockFestive = msg.fe === 1 ? true : msg.fe === 0 ? false : null;
         this.peers.clear();
         for (const p of Array.isArray(msg.players) ? msg.players.slice(0, MP_MAX_PLAYERS) : []) {
           const pid = p && safeId(p.id, 8);
@@ -669,7 +750,9 @@ class MultiplayerService {
       case 'reject':
         this.fail(msg.reason === 'full'
           ? `La stanza è piena (massimo ${MP_MAX_PLAYERS} giocatori).`
-          : 'Versione del gioco diversa da quella dell\'host: aggiorna la pagina e riprova.');
+          : msg.reason === 'account'
+            ? 'Questo account è già nella stanza: per giocare in due sullo stesso dispositivo entra con un altro account (ognuno ha il suo salvataggio).'
+            : 'Versione del gioco diversa da quella dell\'host: aggiorna la pagina e riprova.');
         return false;
       case 'join': {
         const p = msg.p;
@@ -706,8 +789,15 @@ class MultiplayerService {
         if (this.peers.has(msg.id)) this.emit('horn', { id: msg.id, on: !!msg.on, k: msg.k });
         break;
       case 'prof': {
+        // Il proprio profilo corretto dall'host (nickname già usato da un amico)
+        if (msg.id === this.selfId) {
+          if (msg.name !== undefined) this.name = cleanName(msg.name);
+          if (msg.slot !== undefined) this.selfSlot = homeSlot(msg.slot);
+          this.emit('roster');
+          break;
+        }
         const rec = this.peers.get(msg.id);
-        if (rec) { this.applyProfile(rec, msg); this.emit('roster'); }
+        if (rec) { this.applyProfile(rec, msg, true); this.emit('roster'); }
         break;
       }
       case 'pk': {
@@ -724,6 +814,7 @@ class MultiplayerService {
       case 'clock':
         this.clockHour = finiteHour(msg.h);
         if (finiteDay(msg.d) != null) this.clockDay = finiteDay(msg.d);
+        if (msg.fe === 0 || msg.fe === 1) this.clockFestive = msg.fe === 1;
         if (this.clockHour != null) this.emit('clock', this.clockHour);
         break;
       case 'close':
@@ -831,7 +922,7 @@ class MultiplayerService {
     if (!g || this.role !== 'host') return;
     this.world = sanitizeWorld(g.mpWorldInfo());
     this.broadcast({ t: 'world', world: this.world, spawn: this.spawnPoint() });
-    this.broadcast({ t: 'clock', h: +g.hour.toFixed(4), d: g.day });
+    this.broadcast(this.clockMsg());
     this.lastClock = now();
     lobby.touch(); // la lista pubblica mostra la città in cui si trova l'host
   }
@@ -853,7 +944,7 @@ class MultiplayerService {
       for (const rec of [...this.peers.values()]) if (rec.conn && t - rec.lastSeen > TIMEOUT_MS) this.dropGuest(rec.conn, 'lost');
       if (this.game && t - this.lastClock > CLOCK_EVERY_MS) {
         this.lastClock = t;
-        this.broadcast({ t: 'clock', h: +this.game.hour.toFixed(4), d: this.game.day });
+        this.broadcast(this.clockMsg());
       }
     } else if (this.role === 'guest' && this.status === 'joined') {
       send(this.hostConn, { t: 'ka' });
@@ -898,6 +989,10 @@ class MultiplayerService {
     this.spawn = null;
     this.clockHour = null;
     this.clockDay = null;
+    this.clockFestive = null;
+    this.selfSlot = null;
+    this.selfAcc = '';
+    this.name = loadSavedName().name || this.name; // il nickname assegnato dall'host valeva solo per quella stanza
     this.joinFromMenu = false;
     this.peers.clear();
     // Chiusura un attimo dopo: i messaggi di saluto ('close' / 'bye') fanno in tempo a partire

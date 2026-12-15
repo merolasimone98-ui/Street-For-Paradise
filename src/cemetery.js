@@ -1,8 +1,12 @@
 // Cimitero a est della città: muro di cinta con cancello, viale di cipressi, file di tombe, cappella e la tomba di
 // famiglia di mamma e papà. Davanti alla tomba si posano i fiori comprati dal fiorista e si recitano tre «L'eterno
-// riposo» (+5 Aura, una volta a settimana: vedi game.visitParentsGrave). Costruito dopo la città, senza usare l'RNG.
+// riposo» (+5 Aura, una volta a settimana: vedi game.visitParentsGrave). Lungo il viale, il «Viale degli Illustri»
+// con le tombe dei personaggi famosi sepolti in città (famousgraves.js, [E] legge la scheda: game.readFamousGrave).
+// Costruito dopo la città, senza usare l'RNG.
 import * as THREE from 'three';
 import { CEMETERY, URBAN_HALF, ROAD } from './world.js';
+import { gravesFor, isSaintGrave } from './famousgraves.js';
+import { tr } from './i18n.js';
 
 const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...o });
 
@@ -248,6 +252,133 @@ export function buildCemetery(world, { signTexture, makeCanvas, asphaltTextures,
   kneel.position.set(tx, 0.12, tz + 1.6);
   root.add(kneel);
 
+  // Viale degli Illustri: tombe dei personaggi famosi realmente sepolti in città (famousgraves.js), tra i cipressi
+  // del viale e la prima fila di lapidi. Le lapidi guardano il viale: [E] da lì legge la scheda (game.readFamousGrave).
+  const famous = [];
+  const graves = gravesFor(world.city.id);
+  if (graves.length) {
+    const fz = C.roadZ + 6.7;
+    const slots = [C.x - 4.5, C.x + 4.5, C.x - 13.5]; // tra un cipresso e l'altro, fuori dal vialetto centrale
+    const fMarble = std(0xf1ede4, { roughness: 0.32, metalness: 0.04 });
+    const fGranite = std(0x3c3f45, { roughness: 0.38, metalness: 0.06 });
+    const fBronze = std(0x8a6a3a, { metalness: 0.78, roughness: 0.34 });
+    const fGold = std(0xd4a640, { metalness: 0.85, roughness: 0.28 });
+    const flameMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffa040, emissiveIntensity: 1.7 });
+    // Targa in granito con lettere dorate: nome (su due righe se serve) e anni
+    const plate = (gr, w, h) => {
+      const cw = 512, ch = Math.round((512 * h) / w);
+      const cv3 = makeCanvas(cw, ch);
+      const q = cv3.getContext('2d');
+      const grad = q.createLinearGradient(0, 0, cw, ch);
+      grad.addColorStop(0, '#2a2c31'); grad.addColorStop(1, '#3d4047');
+      q.fillStyle = grad; q.fillRect(0, 0, cw, ch);
+      q.strokeStyle = '#c9a24a'; q.lineWidth = 5; q.strokeRect(14, 14, cw - 28, ch - 28);
+      q.fillStyle = '#e8c76a'; q.textAlign = 'center'; q.textBaseline = 'middle';
+      const name = String(tr(gr.name)).toUpperCase();
+      const words = name.split(' ');
+      let lines = [name];
+      if (name.length > 16 && words.length > 1) {
+        let best = 1, diff = Infinity;
+        for (let k = 1; k < words.length; k++) {
+          const d = Math.abs(words.slice(0, k).join(' ').length - words.slice(k).join(' ').length);
+          if (d < diff) { diff = d; best = k; }
+        }
+        lines = [words.slice(0, best).join(' '), words.slice(best).join(' ')];
+      }
+      let size = Math.round(ch * 0.2);
+      q.font = `600 ${size}px Georgia, serif`;
+      const widest = () => Math.max(...lines.map((l) => q.measureText(l).width));
+      while (widest() > cw - 70 && size > 18) { size -= 2; q.font = `600 ${size}px Georgia, serif`; }
+      const top = ch * (lines.length > 1 ? 0.34 : 0.42);
+      lines.forEach((l, k) => q.fillText(l, cw / 2, top + k * size * 1.15));
+      q.font = `italic ${Math.round(ch * 0.12)}px Georgia, serif`;
+      q.fillText(gr.years, cw / 2, ch * 0.78);
+      const t = new THREE.CanvasTexture(cv3);
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = 4;
+      return new THREE.MeshStandardMaterial({ map: t, roughness: 0.3, metalness: 0.1 });
+    };
+    // Parti della tomba nel riferimento locale (fronte verso +z), poi il gruppo si gira verso il viale
+    const part = (grp, geo, mat, x, y, z, ry = 0) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.rotation.y = ry;
+      m.castShadow = m.receiveShadow = true;
+      grp.add(m);
+      return m;
+    };
+    const candle = (grp, x, z, y0) => {
+      part(grp, new THREE.CylinderGeometry(0.05, 0.08, 0.36, 10), fGold, x, y0 + 0.18, z);
+      part(grp, new THREE.CylinderGeometry(0.035, 0.035, 0.16, 8), fMarble, x, y0 + 0.44, z);
+      const f = part(grp, new THREE.ConeGeometry(0.025, 0.08, 8), flameMat, x, y0 + 0.56, z);
+      f.castShadow = false;
+    };
+    const STYLES = ['stele', 'sarcofago', 'obelisco'];
+    graves.forEach((gr, i) => {
+      const x = slots[i];
+      const grp = new THREE.Group();
+      grp.position.set(x, 0, fz);
+      grp.rotation.y = Math.PI;
+      root.add(grp);
+      part(grp, new THREE.BoxGeometry(2.6, 0.3, 2.6), fGranite, 0, 0.15, 0);
+      part(grp, new THREE.BoxGeometry(2.4, 0.06, 2.4), fMarble, 0, 0.33, 0);
+      const style = isSaintGrave(gr) ? 'altare' : STYLES[i % STYLES.length];
+      if (style === 'stele') {
+        part(grp, new THREE.BoxGeometry(1.9, 0.22, 1.7), fGranite, 0, 0.47, 0.35);
+        part(grp, new THREE.BoxGeometry(2.0, 2.5, 0.32), fMarble, 0, 1.61, -0.95);
+        part(grp, new THREE.BoxGeometry(2.22, 0.16, 0.46), fMarble, 0, 2.94, -0.95);
+        part(grp, new THREE.BoxGeometry(1.2, 0.3, 0.3), fMarble, 0, 3.17, -0.95);
+        part(grp, new THREE.PlaneGeometry(1.55, 1.1), plate(gr, 1.55, 1.1), 0, 1.5, -0.785);
+        part(grp, new THREE.TorusGeometry(0.27, 0.05, 8, 24), fBronze, 0, 2.45, -0.77);
+        part(grp, new THREE.CylinderGeometry(0.22, 0.22, 0.04, 20), fBronze, 0, 2.45, -0.78).rotation.x = Math.PI / 2;
+        for (const sx of [-1.07, 1.07]) part(grp, new THREE.CylinderGeometry(0.12, 0.09, 0.32, 12), fBronze, sx, 0.52, 1.05);
+      } else if (style === 'sarcofago') {
+        part(grp, new THREE.BoxGeometry(2.05, 0.18, 1.25), fGranite, 0, 0.45, 0);
+        part(grp, new THREE.BoxGeometry(1.9, 0.82, 1.05), fMarble, 0, 0.95, 0);
+        part(grp, new THREE.BoxGeometry(2.08, 0.12, 1.22), fMarble, 0, 1.42, 0);
+        // Coperchio a capanna: prisma triangolare lungo x con lo spigolo in alto, schiacciato
+        const lidGeo = new THREE.CylinderGeometry(0.62, 0.62, 2.02, 3, 1);
+        lidGeo.rotateZ(Math.PI / 2);
+        lidGeo.rotateX(-Math.PI / 2);
+        lidGeo.scale(1, 0.35, 1);
+        part(grp, lidGeo, fMarble, 0, 1.59, 0);
+        for (const sx of [-0.98, 0.98]) for (const sz of [-0.55, 0.55]) part(grp, new THREE.BoxGeometry(0.16, 0.22, 0.16), fMarble, sx, 1.58, sz);
+        part(grp, new THREE.PlaneGeometry(1.4, 0.6), plate(gr, 1.4, 0.6), 0, 0.95, 0.53);
+        for (const sx of [-1.12, 1.12]) candle(grp, sx, 0.95, 0.36);
+      } else if (style === 'obelisco') {
+        part(grp, new THREE.BoxGeometry(1.2, 0.25, 1.2), fGranite, 0, 0.485, -0.55);
+        part(grp, new THREE.BoxGeometry(1.0, 0.95, 1.0), fMarble, 0, 1.085, -0.55);
+        part(grp, new THREE.BoxGeometry(1.12, 0.12, 1.12), fMarble, 0, 1.62, -0.55);
+        part(grp, new THREE.CylinderGeometry(0.24, 0.38, 2.9, 4, 1), fMarble, 0, 3.13, -0.55, Math.PI / 4);
+        part(grp, new THREE.ConeGeometry(0.24, 0.36, 4), fGold, 0, 4.76, -0.55, Math.PI / 4);
+        part(grp, new THREE.PlaneGeometry(0.88, 0.72), plate(gr, 0.88, 0.72), 0, 1.06, -0.045);
+        part(grp, new THREE.BoxGeometry(1.5, 0.16, 0.9), fGranite, 0, 0.44, 0.72);
+        part(grp, new THREE.TorusGeometry(0.2, 0.04, 8, 20), fBronze, 0, 2.2, -0.55 + 0.3);
+      } else {
+        // Santi e papi: altare in marmo con croce dorata e due candele accese
+        part(grp, new THREE.BoxGeometry(2.0, 0.16, 1.3), fGranite, 0, 0.44, -0.3);
+        part(grp, new THREE.BoxGeometry(1.8, 0.95, 1.0), fMarble, 0, 0.995, -0.3);
+        part(grp, new THREE.BoxGeometry(2.05, 0.1, 1.18), fMarble, 0, 1.52, -0.3);
+        part(grp, new THREE.PlaneGeometry(1.45, 0.62), plate(gr, 1.45, 0.62), 0, 0.98, 0.205);
+        part(grp, new THREE.BoxGeometry(0.1, 1.0, 0.1), fGold, 0, 2.07, -0.55);
+        part(grp, new THREE.BoxGeometry(0.56, 0.1, 0.1), fGold, 0, 2.27, -0.55);
+        for (const sx of [-0.7, 0.7]) candle(grp, sx, -0.45, 1.57);
+      }
+      world.addStaticBox(x, 0.9, fz, 1.3, 0.9, 1.3);
+      famous.push({ grave: gr, px: x, pz: fz - 2.05, facing: 0 });
+    });
+    // Cartello del viale
+    const sx0 = slots[0] - 3.2;
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.7, 0.1), std(0x2a2a2c, { metalness: 0.6, roughness: 0.4 }));
+    post.position.set(sx0, 0.85, fz - 0.6);
+    root.add(post);
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 0.58), new THREE.MeshBasicMaterial({ map: signTexture('VIALE DEGLI ILLUSTRI', '#f2ead8', 'rgba(40,36,30,0.96)'), toneMapped: false, side: THREE.DoubleSide }));
+    sign.position.set(sx0, 1.85, fz - 0.6);
+    sign.rotation.y = Math.PI;
+    root.add(sign);
+    world.addStaticBox(sx0, 0.85, fz - 0.6, 0.12, 0.85, 0.12);
+  }
+
   world.mapData.zones = world.mapData.zones || [];
   world.mapData.zones.push({ x0, z0, x1, z1, color: '#55704a' }, { x0: roadX0, z0: C.roadZ - 7, x1: x0, z1: C.roadZ + 7, color: '#23262b' });
   world.mapData.landmarks = world.mapData.landmarks || [];
@@ -256,6 +387,8 @@ export function buildCemetery(world, { signTexture, makeCanvas, asphaltTextures,
   let flowerKind = null;
   return {
     tomb: { px: tx, pz: tz + 1.9, facing: Math.PI },
+    /** Tombe del Viale degli Illustri: { grave, px, pz, facing } (punto davanti alla lapide). */
+    famous,
     /** Mostra i fiori posati (tipo dell'inventario) o li toglie (null). */
     setFlowers(kind) {
       if (kind === flowerKind) return;

@@ -67,22 +67,41 @@ export class DrunkEffect {
   }
 
   /** Disegna la scena: normale se amount è ~0, altrimenti con l'effetto. */
-  render(scene, camera, amount, time, trip = 0) {
+  /**
+   * pre: passaggio preliminare facoltativo (finestre-portale del Grand Hotel, portal.js) disegnato dopo la pulizia
+   * del fotogramma e prima della scena, nello stesso bersaglio (schermo o render target dell'effetto).
+   */
+  render(scene, camera, amount, time, trip = 0, pre = null) {
     // trip 0..1.6: le sostanze più pesanti superano 1 (vortice, zoom e colori più forti; i mix restano limitati a 1)
     this.material.uniforms.trip.value = Math.min(1.6, trip);
     amount = Math.max(amount, Math.min(1, trip * 0.8));
     if (amount < 0.01) {
-      this.renderer.render(scene, camera);
+      this.draw(scene, camera, pre);
       return;
     }
     this.renderer.getDrawingBufferSize(this.size);
     if (this.target.width !== this.size.x || this.target.height !== this.size.y) this.target.setSize(this.size.x, this.size.y);
     this.renderer.setRenderTarget(this.target);
-    this.renderer.render(scene, camera);
+    this.draw(scene, camera, pre);
     this.renderer.setRenderTarget(null);
     this.material.uniforms.amount.value = Math.min(1, amount);
     this.material.uniforms.time.value = time;
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** La scena, con l'eventuale passaggio preliminare sotto di essa (stessa pulizia, niente doppio clear). */
+  draw(scene, camera, pre) {
+    const r = this.renderer;
+    if (!pre) { r.render(scene, camera); return; }
+    r.clear();
+    pre();
+    const auto = r.autoClear;
+    r.autoClear = false;
+    try {
+      r.render(scene, camera);
+    } finally {
+      r.autoClear = auto;
+    }
   }
 
   dispose() {

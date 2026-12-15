@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { Batch, canvasTex } from './railway.js';
-import { makePerson, HumanAnimator, randomLook } from './characters.js';
+import { makePerson, HumanAnimator, randomLook, makeHeldItem } from './characters.js';
 import { disposeObject3D } from './ui.js';
 import { tr } from './i18n.js';
 import { audio } from './audio.js';
@@ -460,6 +460,8 @@ function hotelMaterials(T) {
     mirror: std(0xe4ebef, { metalness: 0.9, roughness: 0.1, emissive: 0x6a7276, emissiveIntensity: 0.45, envMapIntensity: 1.6 }),
     clock: std(0xffffff, { map: T.clock, roughness: 0.5 }),
     view: new THREE.MeshBasicMaterial({ map: T.view, toneMapped: false }),
+    // Vetro delle finestre-portale (si vede solo quando la finestra mostra la strada vera)
+    pane: new THREE.MeshStandardMaterial({ color: 0xbcd3e0, transparent: true, opacity: 0.08, roughness: 0.03, metalness: 0.2, depthWrite: false }),
     plaque: std(0xffffff, { map: T.plaques, metalness: 0.6, roughness: 0.35 }),
     art: T.art.map((t) => std(0xffffff, { map: t, roughness: 0.85 })),
     fire: new THREE.MeshBasicMaterial({ map: T.fire, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, side: THREE.DoubleSide }),
@@ -526,6 +528,7 @@ export function buildHotel(I, ctx = {}) {
   const K = {
     floorG, shellG, M, cabs: [], landing: [], doors: [], lights: [], liftTex: [], callLamps: [], svc: null,
     hour: ctx.hour ?? 12,
+    portals: [], // finestre della hall sulla strada (portal.js: dalla hall si vede la città vera)
   };
   const H = {
     I, O, rng, T, M, P, K, shellG, floorG, B,
@@ -605,10 +608,26 @@ export function buildHotel(I, ctx = {}) {
       H.add(key, M.leafDark, new THREE.IcosahedronGeometry(0.3 * s, 1), x + 0.12 * s, y + 1.25 * s, z - 0.05 * s);
       P.box('p' + key, x - 0.25 * s, x + 0.25 * s, y, y + 0.95 * s, z - 0.25 * s, z + 0.25 * s);
     },
-    /** Finestra con vista sulla città: telaio, montante, traverso, davanzale, tende e bastone (ry = normale verso l'interno). */
-    window(key, x, y, z, w, h, ry, t = 0) {
+    /**
+     * Finestra con vista sulla città: telaio, montante, traverso, davanzale, tende e bastone (ry = normale verso
+     * l'interno). portal = finestra della hall sulla strada: vista dipinta finché non la si guarda, poi portal.js
+     * ci mostra la città vera davanti all'hotel (e gli amici che sono fuori).
+     */
+    window(key, x, y, z, w, h, ry, t = 0, portal = false) {
       const nx = Math.sin(ry), nz = Math.cos(ry), tx = Math.cos(ry), tz = -Math.sin(ry);
-      H.vplane(key, M.view, w, h, x + nx * 0.004, y, z + nz * 0.004, ry, viewGeo(w, h, t));
+      if (portal) {
+        const view = new THREE.Mesh(viewGeo(w, h, t), M.view);
+        view.position.set(x + nx * 0.004, y, z + nz * 0.004);
+        view.rotation.y = ry;
+        view.renderOrder = -10; // con il portale attivo scrive solo la profondità, prima del muro dietro
+        parentOf(key).add(view);
+        const glass = new THREE.Mesh(new THREE.PlaneGeometry(w, h), M.pane);
+        glass.position.set(x + nx * 0.014, y, z + nz * 0.014);
+        glass.rotation.y = ry;
+        glass.visible = false;
+        parentOf(key).add(glass);
+        K.portals.push({ mesh: view, glass, shown: false });
+      } else H.vplane(key, M.view, w, h, x + nx * 0.004, y, z + nz * 0.004, ry, viewGeo(w, h, t));
       const fr = 0.07, at = (a, b, c) => [x + tx * a + nx * c, y + b, z + tz * a + nz * c];
       const bar = (bw, bh, a, b, d = 0.08, mat = M.panel) => { const [px, py, pz] = at(a, b, d / 2); H.add(key, mat, new THREE.BoxGeometry(bw, bh, d), px, py, pz, 0, ry, 0); };
       bar(w + 2 * fr, fr, 0, h / 2 + fr / 2);
@@ -1255,7 +1274,7 @@ function buildLobby(H) {
   H.solid(0, -3.15, -2.85, 0, 0.55, 13.35, 13.65);
 
   // Finestre con vista sulla città, zoccolatura e applique
-  for (const x of [-5, 5, 10.5, 14.5]) H.window(0, x, 2.05, 14, 1.6, 2.1, Math.PI, 0.1 + x * 0.037);
+  for (const x of [-5, 5, 10.5, 14.5]) H.window(0, x, 2.05, 14, 1.6, 2.1, Math.PI, 0.1 + x * 0.037, true);
   for (const z of [-0.5, 12.6]) H.window(0, 17, 2.05, z, 1.6, 2.1, -Math.PI / 2, 0.4 + z * 0.03);
   H.window(0, 9.0, 2.05, -14, 1.6, 2.1, 0, 0.72);
   wainscot(H, 0, true, -14, -9, -6, 0, 1);
@@ -1898,14 +1917,26 @@ export function buildSuite(I, K, room) {
     its.push(o);
     return o;
   };
+  // Valigia sul portavaligie dell'ingresso (sdraiata, ruote verso il muro): visibile quando la lasci in camera
+  const bag = new THREE.Group();
+  const bagMesh = makeHeldItem('suitcase');
+  bagMesh.rotation.z = Math.PI / 2;
+  bagMesh.position.set(-0.31, 0, -0.02);
+  bagMesh.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  bag.add(bagMesh);
+  bag.position.set(X(8.15), Y(0.605), Z(3.25));
+  bag.rotation.y = Math.PI / 2;
+  bag.visible = false;
+  g.add(bag);
   const suite = {
-    room: r, group: g, body, cams, its, mats, tvMat: SM.tv, tvOn: true,
+    room: r, group: g, body, cams, its, mats, bag, tvMat: SM.tv, tvOn: true,
     // Luci della suite (coordinate locali): salotto e camera da letto
     lights: [[X(4.0), y0 + Hc - 0.55, Z(5.6), 8], [X(4.4), y0 + Hc - 0.55, Z(9.9), 8]],
   };
   it(3.5, 9.7, `dormire (camera ${r.number})`, 'sleep', { lie: new THREE.Vector3(O.x + X(2.1), O.y + y0 + 0.76, O.z + Z(bvC)), facing: Math.PI / 2 }, 1.5);
   it(5.4, 0.75, () => (K.svc ? K.svc.innerLabel(r) : null), 'hotel', { kind: 'inner', room: r.number }, 1.0);
   it(3.0, 5.4, () => (suite.tvOn ? 'spegnere la TV' : 'accendere la TV'), 'hotel', { kind: 'tv', room: r.number }, 1.2);
+  it(7.45, 3.25, () => (K.svc ? K.svc.bagLabel(r) : null), 'hotel', { kind: 'bag', room: r.number }, 1.0);
   return suite;
 }
 
@@ -1917,6 +1948,7 @@ export function removeSuite(I, suite) {
   if (kb >= 0) I.bodies.splice(kb, 1);
   for (const m of suite.cams) { const k = I.collidables.indexOf(m); if (k >= 0) I.collidables.splice(k, 1); }
   for (const o of suite.its) { const k = I.interactables.indexOf(o); if (k >= 0) I.interactables.splice(k, 1); }
+  if (suite.bag) { suite.group.remove(suite.bag); disposeObject3D(suite.bag); }
   if (suite.group.parent) suite.group.parent.remove(suite.group);
   suite.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
   for (const m of suite.mats) { if (m.map) m.map.dispose(); m.dispose(); }
@@ -1978,9 +2010,31 @@ export class HotelService {
     this.booked = room;
     if (room) {
       this.suite = buildSuite(this.I, this.K, room);
+      this.syncBag();
       if (compile && this.game.renderer) this.game.renderer.compile(this.game.scene, this.game.camera);
     }
     this.lightKey = '';
+  }
+
+  /** Sei dentro la camera che hai prenotato (la suite costruita). */
+  inOwnSuite() {
+    const h = this.game.state.hotel;
+    return !!(this.suite && h && h.room === this.suite.room.number && this.insideRoom(this.suite.room));
+  }
+
+  /** Portavaligie della suite: lasci la valigia o la riprendi (solo nella tua camera). */
+  bagLabel(r) {
+    const st = this.game.state, h = st.hotel;
+    if (!r || !this.suite || this.suite.room !== r || !h || h.room !== r.number) return null;
+    if (h.bag) return 'riprendere la valigia dal portavaligie';
+    return st.has('valigia') ? 'lasciare la valigia sul portavaligie' : null;
+  }
+
+  /** Valigia sul portavaligie quando l'hai lasciata in camera (state.hotel.bag). */
+  syncBag() {
+    if (!this.suite || !this.suite.bag) return;
+    const h = this.game.state.hotel;
+    this.suite.bag.visible = !!(h && h.bag && h.room === this.suite.room.number);
   }
 
   /* ---------- Ascensori ---------- */
@@ -2004,6 +2058,8 @@ export class HotelService {
       const r = hotelRoom(d.room);
       const door = r && this.doorOf(r);
       if (door) this.roomDoor(door, d.kind === 'inner');
+    } else if (d.kind === 'bag') {
+      if (this.bagLabel(hotelRoom(d.room))) this.game.toggleLuggage('hotel');
     } else if (d.kind === 'tv' && this.suite) {
       this.suite.tvOn = !this.suite.tvOn;
       this.suite.tvMat.color.setHex(this.suite.tvOn ? 0xffffff : 0x050505);
@@ -2224,7 +2280,12 @@ export class HotelService {
     const g = this.game, st = g.state, r = d.room;
     if (d.want > 0) { d.want = 0; audio.door(); return; }
     if (!inside) {
-      if (this.booked !== r) { this.knock(); return; }
+      if (this.booked !== r) {
+        const h = st.hotel;
+        if (h && h.room === r.number && st.has('chiave_hotel')) { audio.error(); g.toast('Il soggiorno è finito: la chiave non apre più la camera. Riconsegnala alla reception.'); return; }
+        this.knock();
+        return;
+      }
       if (!st.has('chiave_hotel')) { audio.error(); g.toast(`Ti serve la chiave della camera ${r.number}: chiedila alla reception.`); return; }
       if (st.equipped !== 'chiave_hotel') { audio.error(); g.toast('Impugna la chiave della camera dall\'inventario (TAB) per aprire la porta.'); return; }
       audio.keyTurn();

@@ -102,6 +102,14 @@ export class HomeGarage {
     if (!d || g.interior || g.transitioning || !v || v.inGarage) return false;
     if (v.owner !== 'player' && v.owner !== 'stolen') return false;
     const p = v.body.position;
+    // Un veicolo rubato non entra nel tuo garage: non è tuo e non si può tenere
+    if (v.owner === 'stolen') {
+      if (Math.abs(p.x - d.x) < 2.6 && (p.z - d.z) * d.nz > 0 && (p.z - d.z) * d.nz < 6 && this.fullWarnT <= 0) {
+        this.fullWarnT = 5;
+        g.toast('Questo veicolo è rubato: non puoi metterlo nel tuo garage né tenerlo come tuo.', 3200);
+      }
+      return false;
+    }
     // I veicoli a noleggio si restituiscono alla stazione: niente box di casa
     if (v.rental) {
       if (Math.abs(p.x - d.x) < 2.6 && (p.z - d.z) * d.nz > 0 && (p.z - d.z) * d.nz < 6 && this.fullWarnT <= 0) {

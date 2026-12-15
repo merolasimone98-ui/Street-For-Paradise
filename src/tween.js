@@ -62,6 +62,17 @@ export class TweenManager {
     }
   }
 
+  /** Porta subito alla fine i tween di un gruppo: ultimo fotogramma applicato e promise risolte (salto dei filmati). */
+  finishGroup(group) {
+    const done = this.items.filter((tw) => tw.group === group && !tw.dead);
+    this.items = this.items.filter((tw) => tw.group !== group);
+    for (const tw of done) {
+      tw.dead = true;
+      if (tw.update) tw.update(tw.ease(1), 1);
+      tw.resolve();
+    }
+  }
+
   /** Interrompe tutti i tween di un gruppo (le promise restano pendenti). */
   cancelGroup(group) {
     for (const tw of this.items) if (tw.group === group) tw.dead = true;

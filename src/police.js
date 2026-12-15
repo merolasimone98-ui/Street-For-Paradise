@@ -6,7 +6,8 @@ import * as CANNON from 'cannon-es';
 import { Vehicle } from './vehicle.js';
 import { Npc } from './npcs.js';
 import { GROUPS } from './playerstate.js';
-import { HALF, CELL, RINGS, GRID, BLOCK, URBAN_HALF, SIDEWALK_H } from './world.js';
+import { HALF, CELL, RINGS, GRID, BLOCK, URBAN_HALF, SIDEWALK_H, ROUNDABOUT_SPOTS } from './world.js';
+import { ringAim, isRingCenter } from './roundabouts.js';
 import { audio } from './audio.js';
 
 const MAX_STARS = 3;
@@ -79,15 +80,20 @@ export class PoliceManager {
    * Segnala un crimine: le stelle salgono (mai scendono) e parte la chiamata alla centrale.
    * @param {number} stars 1-3
    */
-  report(stars, reason) {
+  /**
+   * Segnalazione alla polizia. pos = luogo del reato (di norma dove sei); by = 'witness' (un testimone ha chiamato
+   * il 112, witness.js), 'police' (ti ha visto un agente) o null (chiamata dal locale, dal posto di blocco…).
+   */
+  report(stars, reason, { pos = null, by = null } = {}) {
     const s = Math.min(MAX_STARS, stars);
     const was = this.stars;
     this.stars = Math.max(this.stars, s);
     this.unseen = 0;
-    this.lastKnown = this.game.mapPosition();
+    this.lastKnown = pos ? { x: pos.x, y: pos.y || 0, z: pos.z } : this.game.mapPosition();
     if (this.stars > was) {
-      if (!was) this.spawnTimer = 2; // il tempo della chiamata al 112
-      this.game.toast(`🚨 ${reason} — qualcuno ha chiamato la polizia! ${'★'.repeat(this.stars)}`, 3600);
+      if (!was) this.spawnTimer = by === 'police' ? 0.5 : 2; // il tempo della chiamata al 112
+      const who = by === 'police' ? 'la polizia ti ha visto!' : by === 'witness' ? 'un testimone ha chiamato la polizia!' : 'qualcuno ha chiamato la polizia!';
+      this.game.toast(`🚨 ${reason} — ${who} ${'★'.repeat(this.stars)}`, 3600);
       audio.siren(6);
     }
     // I passanti vicini al crimine scappano spaventati
@@ -271,7 +277,9 @@ export class PoliceManager {
     if (direct) return target;
     const nx = snapRoad(p.x), nz = snapRoad(p.z);
     const tx = snapRoad(target.x), tz = snapRoad(target.z);
-    if (car.wp && Math.hypot(car.wp.x - p.x, car.wp.z - p.z) > 6) return car.wp;
+    // Al centro di una rotatoria non si arriva (c'è l'isola): il punto è raggiunto all'ingresso dell'anello
+    const reach = car.wp && isRingCenter(ROUNDABOUT_SPOTS, car.wp.x, car.wp.z) ? 9.5 : 6;
+    if (car.wp && Math.hypot(car.wp.x - p.x, car.wp.z - p.z) > reach) return car.wp;
     if (nx === tx && nz === tz) {
       car.wp = null;
       return target;
@@ -284,7 +292,10 @@ export class PoliceManager {
 
   drive(car, dt, target, direct) {
     const p = car.body.position;
-    const wp = this.waypoint(car, target, direct);
+    let wp = this.waypoint(car, target, direct);
+    // Rotatorie: si gira attorno all'isola in senso antiorario, mai attraverso il monumento
+    const ring = ringAim(ROUNDABOUT_SPOTS, p.x, p.z, car.heading, wp, direct);
+    if (ring) wp = ring;
     const dx = wp.x - p.x, dz = wp.z - p.z;
     const dist = Math.hypot(dx, dz);
     const err = wrapAngle(Math.atan2(dx, dz) - car.heading);
@@ -296,9 +307,9 @@ export class PoliceManager {
       ctl.steer = -ctl.steer;
     } else {
       const sharp = Math.abs(err) > 1.1;
-      const slowZone = direct && dist < 9;
-      ctl.throttle = !slowZone && (!sharp || car.speed < 5);
-      ctl.brake = (sharp && car.speed > 9) || (slowZone && car.speed > 1.5) || (!direct && dist < 16 && Math.abs(err) > 0.5 && car.speed > 12);
+      const slowZone = direct && !ring && dist < 9;
+      ctl.throttle = !slowZone && (!sharp || car.speed < 5) && !(ring && car.speed > 8);
+      ctl.brake = (sharp && car.speed > 9) || (slowZone && car.speed > 1.5) || (!direct && dist < 16 && Math.abs(err) > 0.5 && car.speed > 12) || (!!ring && car.speed > 10);
       if (ctl.throttle && Math.abs(car.speed) < 1) {
         car.stuckT += dt;
         if (car.stuckT > 1.6) { car.stuckT = 0; car.reverseT = 1.3; }

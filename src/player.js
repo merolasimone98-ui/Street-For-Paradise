@@ -1,7 +1,7 @@
 // Giocatore (corpo fisico Cannon + modello umano animato) e camera in terza persona.
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
-import { makePerson, makeHeldItem, makeHelmet, HumanAnimator } from './characters.js';
+import { makePerson, makeHeldItem, makeHelmet, HumanAnimator, holdNodeFor } from './characters.js';
 import { CLOTHES, ITEMS, HELMETS, RACE_HELMET } from './items.js';
 import { GROUPS } from './playerstate.js';
 import { disposeObject3D } from './ui.js';
@@ -72,6 +72,9 @@ export class Player {
     this.luggage = false; // bagaglio a mano nella mano sinistra
     this.luggageMesh = null;
     this.rideSteer = 0; // sterzo dell'auto guidata (posa 'drive'): le mani seguono il volante
+    this.rideStyle = null; // 'stand' (monopattino) | 'quad' | null
+    this.kickPhase = null; // monopattino a spinta: fase della spinta con il piede (null = non spinge)
+    this.signal = 0; // bici e monopattino: −1 braccio sinistro teso, 1 destro (svolta)
     this.poseState = null; // stato dell'animatore imposto da una scena (es. 'stow' sul treno)
     this.phoneFront = false; // prima persona al volante: il telefono si tiene davanti al petto
     this.prevVy = 0;
@@ -105,6 +108,7 @@ export class Player {
     }
     const held = this.heldKind;
     this.heldKind = null;
+    this.heldMesh = null; // era nel vecchio modello (già liberato)
     this.setHeld(held);
     const bag = this.luggage;
     this.luggage = false;
@@ -129,10 +133,19 @@ export class Player {
   /** Oggetto in mano: 'phone' ha la precedenza sull'oggetto equipaggiato. */
   setHeld(kind) {
     if (this.heldKind === kind) return;
-    const hold = this.mesh.userData.holdR;
-    for (const c of hold.children.slice()) { hold.remove(c); disposeObject3D(c); }
+    // Solo l'oggetto impugnato (la valigia nell'altra mano resta dov'è): la pistola va nella mano del lato −X
+    if (this.heldMesh) {
+      if (this.heldMesh.parent) this.heldMesh.parent.remove(this.heldMesh);
+      disposeObject3D(this.heldMesh);
+      this.heldMesh = null;
+    }
+    const holdR = this.mesh.userData.holdR;
+    for (const c of holdR.children.slice()) { holdR.remove(c); disposeObject3D(c); }
     this.heldKind = kind;
-    if (kind) hold.add(makeHeldItem(kind));
+    if (kind) {
+      this.heldMesh = makeHeldItem(kind);
+      holdNodeFor(this.mesh, kind).add(this.heldMesh);
+    }
   }
 
   updateHeld(equippedId) {
@@ -243,10 +256,11 @@ export class Player {
 
   animate(dt) {
     this.mesh.visible = this.pose !== 'hidden';
-    if (this.luggageMesh) this.luggageMesh.visible = this.pose === 'auto' || this.pose === 'stand';
+    if (this.luggageMesh) this.luggageMesh.visible = (this.pose === 'auto' || this.pose === 'stand') && this.heldKind !== 'pistol';
     this.syncMesh();
     let state = 'auto';
-    if (this.pose === 'sit') state = 'sit';
+    // Seduto: al computer dell'aula del quiz (workState 'type') mani su tastiera e mouse con la cinematica inversa
+    if (this.pose === 'sit') state = this.workState === 'type' ? 'type' : 'sit';
     else if (this.pose === 'lie') state = this.workState === 'under' ? 'under' : 'lie';
     else if (this.pose === 'ride') state = 'ride';
     else if (this.pose === 'drive') state = 'drive';
@@ -258,12 +272,23 @@ export class Player {
     // Con il telefono le gambe continuano a camminare, il braccio destro lo tiene davanti al viso.
     // animInput: lo stesso stato viene inviato agli amici in multiplayer (remoteplayers.js)
     this.animInput = {
-      speed: this.pose === 'auto' && !this.workState ? this.speed : 0, grounded: this.grounded || this.pose !== 'auto',
+      // poseSpeed: passi in una posa guidata (es. 'stand' mentre ti accomodi alla postazione del PC)
+      speed: this.pose === 'auto' && !this.workState ? this.speed : this.pose === 'stand' ? this.poseSpeed || 0 : 0,
+      grounded: this.grounded || this.pose !== 'auto',
       state, drinkT: this.drinkT || 0, lean: this.rideLean || 0,
       pedal: this.pose === 'ride' && this.pedalPhase != null ? this.pedalPhase : null,
+      // In sella: posa del mezzo ('stand' monopattino, 'quad'), spinta con il piede e braccio teso per svoltare
+      rideStyle: this.pose === 'ride' ? this.rideStyle || null : null,
+      kick: this.pose === 'ride' && this.kickPhase != null ? this.kickPhase : null,
+      signal: this.pose === 'ride' ? this.signal || 0 : 0,
       phone: this.phone && (this.pose === 'ride' || this.pose === 'drive') ? (this.phoneFront ? 'front' : true) : false,
       steer: this.pose === 'drive' ? this.rideSteer : 0,
-      luggage: !!this.luggageMesh && this.pose === 'auto',
+      luggage: !!this.luggageMesh && this.pose === 'auto' && this.heldKind !== 'pistol',
+      // Al volante: bersagli della cinematica inversa (Vehicle.driverPose); mira: inclinazione della camera
+      drive: this.pose === 'drive' ? this.drivePose || null : null,
+      aimPitch: this.aimPitch || 0,
+      grip: this.heldKind === 'pistol' ? 'pistol' : null,
+      desk: this.pose === 'sit' && this.workState === 'type' ? this.deskPose || null : null,
     };
     this.animator.update(dt, this.animInput);
   }
@@ -301,6 +326,8 @@ export class CameraRig {
     this.firstPerson = false;
     this.allowFirstPerson = true;
     this.fpBlend = 0;
+    /** { center, range }: la visuale non si gira oltre ±range attorno a center (null = libera). */
+    this.yawLimit = null;
     this.raycaster = new THREE.Raycaster();
     this._target = new THREE.Vector3();
     this._dir = new THREE.Vector3();
@@ -311,6 +338,15 @@ export class CameraRig {
    */
   update(dt, mouse, focus, eyeHeight = 1.62) {
     this.yaw -= mouse.dx * this.sensitivity;
+    // Visuale limitata attorno a una direzione (seduti al PC: si guarda lo schermo e un po' ai lati)
+    if (this.yawLimit) {
+      let d = (this.yaw - this.yawLimit.center) % (Math.PI * 2);
+      if (d > Math.PI) d -= Math.PI * 2;
+      if (d < -Math.PI) d += Math.PI * 2;
+      const r = this.yawLimit.range;
+      if (d > r) this.yaw -= d - r;
+      else if (d < -r) this.yaw -= d + r;
+    }
     this.pitch += mouse.dy * this.sensitivity * (this.invertY ? -1 : 1);
 
     // Rotellina: avanti fino in fondo = prima persona, indietro = torna in terza persona

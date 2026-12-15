@@ -479,7 +479,19 @@ class AudioEngine {
     out.gain.value = 0.0001;
     out.connect(this.sfxBus);
     const e = { kind, out, nodes: [], last: 0 };
-    if (kind === 'bike') {
+    if (kind === 'electric') {
+      // Motore elettrico (bici e monopattino elettrici): sibilo che sale con la velocità + rotolamento delle gomme
+      const whine = c.createOscillator(); whine.type = 'triangle'; whine.frequency.value = 180;
+      const wg = c.createGain(); wg.gain.value = 0.0001;
+      whine.connect(wg).connect(out);
+      const src = c.createBufferSource(); src.buffer = this.noiseBuf; src.loop = true;
+      const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 900; f.Q.value = 0.6;
+      const tg = c.createGain(); tg.gain.value = 0.0001;
+      src.connect(f).connect(tg).connect(out);
+      whine.start(); src.start();
+      e.nodes.push(whine, src);
+      Object.assign(e, { whine, wg, tire: f, tg });
+    } else if (kind === 'bike') {
       // Bici: rotolamento delle gomme + ticchettio della ruota libera
       const src = c.createBufferSource(); src.buffer = this.noiseBuf; src.loop = true;
       const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 900; f.Q.value = 0.6;
@@ -534,6 +546,14 @@ class AudioEngine {
     if (!e) return;
     const t = this.t;
     const ratio = Math.min(1, Math.abs(speed) / Math.max(1, maxSpeed));
+    if (e.kind === 'electric') {
+      e.out.gain.setTargetAtTime(0.9 * level, t, 0.1);
+      e.whine.frequency.setTargetAtTime(170 + ratio * 920, t, 0.08);
+      e.wg.gain.setTargetAtTime((throttle ? 0.035 : 0.012) * (0.25 + ratio), t, 0.08);
+      e.tire.frequency.setTargetAtTime(500 + ratio * 1500, t, 0.1);
+      e.tg.gain.setTargetAtTime(Math.min(0.1, ratio * 0.16), t, 0.1);
+      return;
+    }
     if (e.kind === 'bike') {
       e.out.gain.setTargetAtTime(Math.min(0.12, ratio * 0.2) * level, t, 0.1);
       e.tire.frequency.setTargetAtTime(500 + ratio * 1600, t, 0.1);
@@ -579,11 +599,17 @@ class AudioEngine {
     e.out.gain.setTargetAtTime(0.0001, t, 0.15);
     for (const n of e.nodes) { try { n.stop(t + 0.8); } catch (err) { /* già fermo */ } }
     this.engines.delete(id);
-    if (e.kind !== 'bike' && !silent) this.burst({ dur: 0.4, gain: 0.05, type: 'lowpass', freq: 400, brown: true });
+    if (e.kind !== 'bike' && e.kind !== 'electric' && !silent) this.burst({ dur: 0.4, gain: 0.05, type: 'lowpass', freq: 400, brown: true });
   }
 
   engineIgnition(kind) {
     if (kind === 'bike') { this.tone({ type: 'triangle', freq: 3800, dur: 0.05, gain: 0.04 }); return; }
+    if (kind === 'electric') {
+      // Accensione del display: due bip
+      this.tone({ type: 'sine', freq: 880, dur: 0.07, gain: 0.05 });
+      this.tone({ type: 'sine', freq: 1320, start: 0.1, dur: 0.09, gain: 0.05 });
+      return;
+    }
     for (let i = 0; i < 5; i++) this.burst({ start: i * 0.09, dur: 0.07, gain: 0.08, type: 'lowpass', freq: 600, brown: true });
     this.tone({ type: 'sawtooth', freq: 40, freqEnd: 90, start: 0.4, dur: 0.5, gain: 0.08 });
   }
@@ -629,6 +655,66 @@ class AudioEngine {
     else this.tone({ type: 'square', freq: 1240, dur: 0.34, gain: 0.07 });
   }
 
+  /* ---------- Aula computer (quiz di Tecnologia Musicale) ---------- */
+  /** Pulsante d'accensione del PC: clic del tasto, scatto del relè dell'alimentatore e ventole che prendono giri. */
+  pcPower() {
+    this.burst({ dur: 0.025, gain: 0.1, type: 'bandpass', freq: 2600, q: 3 });
+    this.tone({ type: 'square', freq: 95, start: 0.12, dur: 0.035, gain: 0.05 });
+    this.burst({ start: 0.12, dur: 0.02, gain: 0.08, type: 'highpass', freq: 3800 });
+    this.burst({ start: 0.18, dur: 1.6, gain: 0.05, type: 'bandpass', freq: 300, freqEnd: 900, q: 1.2, attack: 0.5 });
+    this.tone({ type: 'sine', freq: 60, freqEnd: 118, start: 0.18, dur: 1.4, gain: 0.03, attack: 0.4 });
+  }
+  /** Bip del BIOS: autotest superato. */
+  pcBeep() {
+    this.tone({ type: 'square', freq: 1000, dur: 0.16, gain: 0.035, attack: 0.002 });
+  }
+  /** Melodia d'avvio del sistema operativo (arpeggio con riverbero). */
+  osChime() {
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((f, i) => this.tone({ type: 'sine', freq: f, start: i * 0.13, dur: 0.9 - i * 0.1, gain: 0.07, attack: 0.02, reverb: 0.45 }));
+    this.tone({ type: 'triangle', freq: 261.63, dur: 1.5, gain: 0.05, attack: 0.05, reverb: 0.4 });
+    this.tone({ type: 'sine', freq: 1567.98, start: 0.52, dur: 1.1, gain: 0.025, attack: 0.03, reverb: 0.5 });
+  }
+  /** Spegnimento del PC: arpeggio discendente e ventole che rallentano. */
+  osShutdown() {
+    const notes = [783.99, 659.25, 523.25, 392];
+    notes.forEach((f, i) => this.tone({ type: 'sine', freq: f, start: i * 0.12, dur: 0.6, gain: 0.05, attack: 0.02, reverb: 0.35 }));
+    this.burst({ start: 0.3, dur: 1.4, gain: 0.04, type: 'bandpass', freq: 800, freqEnd: 220, q: 1.2 });
+  }
+  /** Tasto della tastiera del computer (pan −1..1). */
+  keyClick(gain = 0.05, pan = 0) {
+    if (!this.ready) return;
+    this.burst({ dur: 0.018, gain, type: 'bandpass', freq: rand(2800, 4200), q: 2.2 });
+    this.tone({ type: 'triangle', freq: rand(380, 520), dur: 0.025, gain: gain * 0.5, pan });
+  }
+  /** Clic del mouse. */
+  mouseClick() {
+    this.burst({ dur: 0.012, gain: 0.06, type: 'highpass', freq: 4200 });
+    this.tone({ type: 'square', freq: 2200, dur: 0.008, gain: 0.015 });
+  }
+  /** Sedia da ufficio che scorre sulle rotelle (dur secondi). */
+  chairRoll(dur = 0.6, gain = 0.06) {
+    this.burst({ dur, gain, type: 'bandpass', freq: 260, freqEnd: 200, q: 1.4, attack: 0.08, brown: true });
+    this.burst({ dur: dur * 0.9, gain: gain * 0.35, type: 'bandpass', freq: 1400, freqEnd: 1100, q: 3, attack: 0.06 });
+  }
+  /** Ronzio dei computer accesi nell'aula (level 0..1). */
+  setPcHum(level) {
+    this.setLoopLevel('pcHum', level, () => {
+      const c = this.ctx;
+      const src = c.createBufferSource();
+      src.buffer = this.brownBuf;
+      src.loop = true;
+      const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 420; f.Q.value = 0.9;
+      const hum = c.createOscillator(); hum.type = 'sine'; hum.frequency.value = 118;
+      const humG = c.createGain(); humG.gain.value = 0.25;
+      const g = c.createGain();
+      src.connect(f).connect(g);
+      hum.connect(humG).connect(g);
+      src.start(); hum.start();
+      return { nodes: [src, hum], gain: g, max: 0.05 };
+    });
+  }
+
   stopAllLoops() {
     for (const id of [...this.engines.keys()]) this.engineStop(id);
     this.chainsaw(false);
@@ -637,7 +723,7 @@ class AudioEngine {
     this.radioStop();
     this.heartMonitor(false);
     if (this.fountainGain) this.fountainGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.1);
-    for (const name of ['crowd', 'city', 'wind', 'train', 'trainCabin', 'planeCabin', 'kerb', 'squeal']) this.setLoopLevel(name, 0, () => null);
+    for (const name of ['crowd', 'city', 'wind', 'train', 'trainCabin', 'planeCabin', 'kerb', 'squeal', 'pcHum']) this.setLoopLevel(name, 0, () => null);
   }
 
   /* ---------- Musica ---------- */
@@ -1690,6 +1776,53 @@ class AudioEngine {
     this.burst({ dur: 0.035, gain: 0.16, type: 'highpass', freq: 3000 });
     this.tone({ type: 'square', freq: 180, freqEnd: 90, dur: 0.06, gain: 0.06 });
     this.burst({ start: 0.12, dur: 0.03, gain: 0.08, type: 'bandpass', freq: 2200, q: 2 });
+  }
+
+  /** Relè delle frecce: «tic» quando si accendono, «tac» più cupo quando si spengono. */
+  indicatorTick(on) {
+    if (!this.ready) return;
+    this.burst({ dur: 0.012, gain: on ? 0.09 : 0.06, type: 'bandpass', freq: on ? 2600 : 1700, q: 3 });
+    this.tone({ type: 'square', freq: on ? 1250 : 880, dur: 0.012, gain: 0.025 });
+  }
+
+  /** Birillo di plastica urtato all'esame di guida: colpo sordo e rotolamento. */
+  coneHit() {
+    if (!this.ready) return;
+    this.burst({ dur: 0.08, gain: 0.22, type: 'lowpass', freq: 900, q: 1.1 });
+    this.tone({ type: 'triangle', freq: 320, freqEnd: 180, dur: 0.12, gain: 0.08 });
+    for (let i = 1; i < 4; i++) this.burst({ start: 0.12 + i * 0.09, dur: 0.04, gain: 0.07 / i, type: 'bandpass', freq: 700, q: 2 });
+  }
+
+  /** Verricello del carro attrezzi (livello 0..1): motore elettrico e cavo d'acciaio che scorre. */
+  winch(level) {
+    this.setLoopLevel('winch', level, () => {
+      const c = this.ctx;
+      const g = c.createGain();
+      const mot = c.createOscillator(); mot.type = 'sawtooth'; mot.frequency.value = 92;
+      const mf = c.createBiquadFilter(); mf.type = 'lowpass'; mf.frequency.value = 420;
+      const mg = c.createGain(); mg.gain.value = 0.45;
+      mot.connect(mf).connect(mg).connect(g);
+      const cable = c.createBufferSource(); cable.buffer = this.noiseBuf; cable.loop = true;
+      const cf = c.createBiquadFilter(); cf.type = 'bandpass'; cf.frequency.value = 1800; cf.Q.value = 2.2;
+      const cg = c.createGain(); cg.gain.value = 0.25;
+      cable.connect(cf).connect(cg).connect(g);
+      mot.start(); cable.start();
+      return { nodes: [mot, cable], gain: g, max: 0.14 };
+    });
+  }
+
+  /** Lampeggiante arancione del carro attrezzi o del posto di blocco: nessun suono, solo il bip di retromarcia. */
+  reverseBeep() {
+    if (!this.ready) return;
+    this.tone({ type: 'square', freq: 1050, dur: 0.18, gain: 0.035 });
+  }
+
+  /** Timbro sui documenti (reception dei concessionari, Motorizzazione): fruscio di carta e colpo secco sul banco. */
+  stamp() {
+    if (!this.ready) return;
+    this.burst({ dur: 0.18, gain: 0.06, type: 'bandpass', freq: 3200, q: 0.8, attack: 0.04 });
+    this.burst({ start: 0.24, dur: 0.05, gain: 0.3, type: 'lowpass', freq: 520, q: 1 });
+    this.tone({ type: 'sine', freq: 140, freqEnd: 70, start: 0.24, dur: 0.1, gain: 0.16 });
   }
 
   /** «Ding» dell'ascensore all'arrivo al piano. */

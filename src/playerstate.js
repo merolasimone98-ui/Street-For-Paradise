@@ -1,5 +1,6 @@
 // Stato persistente del giocatore: salute, stamina, aura, portafoglio, banca, inventario, vestiti, veicoli.
 import { DEFAULT_OUTFIT, CLOTHES, itemInfo } from './items.js';
+import { legacyLicenses } from './licenses.js';
 
 /** Gruppi di collisione Cannon-es condivisi da tutti i moduli. */
 export const GROUPS = { WORLD: 1, PLAYER: 2, NPC: 4, VEHICLE: 8 };
@@ -75,6 +76,9 @@ export class PlayerState {
     const sp = s.sports || {};
     this.sports = { medals: { gold: 0, silver: 0, bronze: 0, ...(sp.medals || {}) }, played: { ...(sp.played || {}) }, races: sp.races || 0 };
     this.arts = { ...(s.arts || {}) };
+    // Quiz di Tecnologia Musicale (Laboratorio Musicale): giorno dell'ultimo quiz, compito da correggere (risposte
+    // salvate mentre lo fai), ultimo risultato, quiz fatti/superati, voto migliore e nome scritto sul compito
+    this.school = { day: -1, pending: null, last: null, count: 0, passed: 0, best: 0, name: '', ...(s.school || {}) };
     // Inferno a 0 Aura: salvataggi ricevuti e indice del prossimo brano del Vangelo detto da Gesù
     this.inferno = { jesus: 0, rescues: 0, ...(s.inferno || {}) };
     // Cimitero: settimana dell'ultima preghiera con i fiori sulla tomba dei genitori e fiori posati
@@ -106,8 +110,29 @@ export class PlayerState {
       played: { ...(rc.played || {}) }, trophies: { gold: 0, silver: 0, bronze: 0, ...(rc.trophies || {}) },
       best: { f1: null, motogp: null, ...(rc.best || {}) }, races: rc.races || 0, wins: rc.wins || 0,
     };
+    // Patenti (licenses.js): categorie conseguite { cat: { day, auto } } (auto = codice 78, solo cambio automatico),
+    // esami prenotati { cat: { day, gearbox, paid, retake } }, teoria superata { cat: giorno }, bocciature { cat: giorno }.
+    // I salvataggi precedenti ricevono la patente dei veicoli che possedevano già.
+    const lc = s.licenses || {};
+    this.licenses = {
+      held: { ...(s.licenses ? lc.held || {} : legacyLicenses(this.vehicles)) }, bookings: { ...(lc.bookings || {}) },
+      theory: { ...(lc.theory || {}) }, failed: { ...(lc.failed || {}) },
+      exams: lc.exams || 0, passed: lc.passed || 0, checks: lc.checks || 0, seized: lc.seized || 0,
+    };
+    // Bici iniziale nel garage di casa (consegnata una volta sola, anche ai salvataggi precedenti)
+    this.starterBike = !!s.starterBike;
     // Il telefono è un oggetto dell'inventario: si apre solo cliccandolo nel menu TAB
     if (!this.has('telefono')) this.inventory.unshift({ id: 'telefono', qty: 1 });
+    // Documenti sempre in tasca: carta d'identità e (dopo il primo esame superato) patente di guida
+    if (!this.has('carta_identita')) this.inventory.push({ id: 'carta_identita', qty: 1 });
+    this.syncLicenseCard();
+  }
+
+  /** La patente nell'inventario c'è solo se hai almeno una categoria. */
+  syncLicenseCard() {
+    const any = Object.keys(this.licenses.held).length > 0;
+    if (any && !this.has('patente')) this.inventory.push({ id: 'patente', qty: 1 });
+    if (!any && this.has('patente')) this.inventory = this.inventory.filter((i) => i.id !== 'patente');
   }
 
   /** Varia la Felicità (0-100) e ne tiene un breve registro. */
@@ -147,9 +172,10 @@ export class PlayerState {
       jobs: this.jobs, happiness: Math.round(this.happiness * 10) / 10, happyLog: this.happyLog,
       hospitalBill: this.hospitalBill, high: Math.round(this.high), helmet: this.helmet, highDrug: this.highDrug,
       churchOfferings: this.churchOfferings, impound: this.impound,
-      sports: { ...this.sports, played: pruneKeys(this.sports.played) }, arts: this.arts, inferno: this.inferno, cemetery: this.cemetery,
+      sports: { ...this.sports, played: pruneKeys(this.sports.played) }, arts: this.arts, school: this.school, inferno: this.inferno, cemetery: this.cemetery,
       blessing: this.blessing, location: this.location, ticket: this.ticket, hotel: this.hotel,
       racing: { ...this.racing, played: pruneKeys(this.racing.played) },
+      licenses: this.licenses, starterBike: this.starterBike,
     };
   }
 
@@ -212,7 +238,7 @@ export class PlayerState {
       const info = itemInfo(it.id);
       (groups[info.cat] ||= []).push({ ...info, qty: it.qty });
     }
-    groups.vestiti = this.wardrobe.map((id) => ({ ...itemInfo(id), qty: 1, worn: Object.values(this.outfit).includes(id) }));
+    // I vestiti (this.wardrobe) stanno nell'armadio di casa, non nell'inventario
     return groups;
   }
 

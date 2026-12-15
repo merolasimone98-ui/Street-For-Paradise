@@ -67,6 +67,8 @@
   <!-- Accesso / Registrazione (src/auth.js): subito dopo «Installa app», prima del menu principale -->
   <section id="auth-screen" class="hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title">
     <div class="auth-card">
+      <!-- Solo da «Cambia account / Esci»: torna al menu con l'account di prima, senza rifare l'accesso -->
+      <button type="button" class="auth-back hidden" id="auth-back"><span aria-hidden="true">←</span> Indietro</button>
       <div class="auth-brand">
         <img class="auth-icon" src="icon-192.png" alt="" width="58" height="58">
         <div>
@@ -378,7 +380,7 @@
 
   <!-- INDICATORE SKIP [V] -->
   <div id="skip" class="hidden" aria-live="polite">
-    <span class="skip-label">Tieni premuto <kbd>V</kbd> per saltare</span>
+    <span class="skip-label"><span class="kb-only">Tieni premuto <kbd>V</kbd> per saltare</span><span class="touch-only">Tieni premuto lo schermo per saltare</span></span>
     <svg class="skip-ring" viewBox="0 0 40 40" aria-hidden="true">
       <circle class="skip-track" cx="20" cy="20" r="16"></circle>
       <circle class="skip-fill" id="skip-fill" cx="20" cy="20" r="16"></circle>
@@ -409,6 +411,8 @@
         <div class="hs"><span>CAR</span><div class="hs-bar"><i id="hud-car"></i></div></div>
         <div class="hs"><span>RIF</span><div class="hs-bar"><i id="hud-rif"></i></div></div>
       </div>
+      <!-- Suggerimenti dei comandi: compaiono solo quando servono (hints.js) -->
+      <div class="hud-hint hidden" id="hud-hint" aria-live="polite"></div>
     </div>
     <div class="hud-top-right">
       <div class="hud-wanted hidden" id="hud-wanted" aria-label="Livello di ricerca"><span>★</span><span>★</span><span>★</span></div>
@@ -416,6 +420,8 @@
       <div class="hud-meta"><span id="hud-age">18 anni</span> · <span id="hud-day">Giorno 1</span> · <span id="hud-clock">09:00</span></div>
       <div class="hud-date" id="hud-date">—</div>
       <div class="hud-save" id="hud-save">Salvataggio…</div>
+      <!-- Testimoni di un reato: chi ti ha visto sta chiamando la polizia -->
+      <div class="hud-witness hidden" id="hud-witness" aria-live="polite"><i aria-hidden="true">👁</i><span id="hud-witness-t"></span><b class="hw-bar"><u id="hud-witness-bar"></u></b></div>
     </div>
     <!-- Felicità (sopra la minimappa) -->
     <div class="hud-happy" id="hud-happy">
@@ -423,13 +429,18 @@
       <div class="hud-happy-track"><i id="hud-happy-bar"></i></div>
     </div>
     <div class="hud-minimap" id="minimap-wrap"><canvas id="minimap" width="180" height="180"></canvas></div>
-    <div class="hud-help">WASD muovi · SHIFT corri · SPAZIO salta · E interagisci · F veicolo · SHIFT impenna · CTRL+S stoppie · H clacson · T abbaglianti · R radio · tasto destro mira · TAB inventario · ESC menu</div>
+    <!-- Navigatore GPS (meta scelta sulla mappa): prossima svolta, distanza e strada che manca -->
+    <div class="hud-gps hidden" id="hud-gps" aria-live="polite">
+      <i class="gps-arrow" id="gps-arrow" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2.5 20 11.5h-5.2V21.5H9.2V11.5H4z"/></svg></i>
+      <div class="gps-main"><b id="gps-dist">—</b><span id="gps-text">—</span></div>
+      <small class="gps-dest" id="gps-dest">—</small>
+    </div>
 
     <!-- Salute e stamina (in basso a destra) -->
     <div class="hud-vitals">
       <div class="hud-speed hidden" id="hud-speed">
         <div class="hud-gear hidden" id="hud-gear"><small id="hud-gear-mode">AUTO</small><b id="hud-gear-v">1</b><div class="hud-rpm-track"><i id="hud-rpm"></i></div></div>
-        <b id="hud-speed-v">0</b><span id="hud-speed-unit">km/h</span><em class="hud-beam hidden" id="hud-beam" title="Abbaglianti">◉ ABB</em><small id="hud-speed-name"></small>
+        <b id="hud-speed-v">0</b><span id="hud-speed-unit">km/h</span><em class="hud-beam hidden" id="hud-beam" title="Abbaglianti">◉ ABB</em><em class="hud-blink hidden" id="hud-blink" title="Frecce"><i class="bl">◀</i><i class="br">▶</i></em><small id="hud-speed-name"></small>
         <div class="veh-health"><span>🔧</span><div class="veh-track"><i id="hud-veh-bar"></i></div><b id="hud-veh-v">100%</b></div>
         <div class="veh-fuel" id="hud-fuel" title="Benzina"><span>⛽</span><div class="fuel-track"><i id="hud-fuel-bar"></i><em></em><em></em><em></em></div><b id="hud-fuel-v">100%</b></div>
       </div>
@@ -452,7 +463,7 @@
       <div class="bal-track"><i class="bal-zone"></i><i class="bal-danger"></i><b id="hud-balance-needle"></b></div>
     </div>
     <!-- Puntino di mira (pistola + tasto destro) -->
-    <div id="crosshair" class="hidden"></div>
+    <div id="crosshair" class="hidden"><i class="ch-t"></i><i class="ch-b"></i><i class="ch-l"></i><i class="ch-r"></i><b class="ch-dot"></b><s class="ch-hit"></s></div>
     <!-- Conversazione con gli NPC (stile GTA V) -->
     <div id="convo" class="hidden" aria-live="polite"></div>
     <div id="action-progress" class="hidden"><div class="ap-text" id="action-progress-text"></div><div class="ap-track"><i id="action-progress-bar"></i></div></div>
@@ -496,22 +507,8 @@
     <div class="ctp-box">
       <div class="ctp-title" id="ctp-title">Clicca per giocare</div>
       <div class="ctp-sub" id="ctp-sub"></div>
-      <div class="ctp-keys">
-        <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Muoviti</span>
-        <span><kbd>MOUSE</kbd> Telecamera</span>
-        <span><kbd>SHIFT</kbd> Corri</span>
-        <span><kbd>SPAZIO</kbd> Salta</span>
-        <span><kbd>ROTELLA</kbd> Zoom</span>
-        <span><kbd>E</kbd> Interagisci</span>
-        <span><kbd>F</kbd> Sali / scendi dal veicolo</span>
-        <span><kbd>E</kbd><kbd>Q</kbd> Marcia su / giù (cambio manuale)</span>
-        <span><kbd>SHIFT</kbd> Impennata · <kbd>CTRL</kbd>+<kbd>S</kbd> Stoppie</span>
-        <span><kbd>H</kbd> Clacson · <kbd>T</kbd> Abbaglianti · <kbd>R</kbd> Radio</span>
-        <span><kbd>TAB</kbd> Inventario · Telefono</span>
-        <span><kbd>C</kbd> Scheda</span>
-        <span><kbd>ESC</kbd> Mappa · Menu</span>
-        <span class="ctp-mp"><kbd>T</kbd><kbd>Y</kbd><kbd>INVIO</kbd> Chat con gli amici (multiplayer)</span>
-      </div>
+      <!-- Niente elenco fisso dei tasti: i comandi compaiono quando servono (hints.js) e tutti insieme nella Pausa -->
+      <div class="ctp-keys"><span>I comandi compaiono quando servono</span><span class="kb-only"><kbd>ESC</kbd> <span>Pausa › Comandi</span></span><span class="touch-only">⏸ <span>Pausa › Comandi</span></span></div>
     </div>
   </div>
 

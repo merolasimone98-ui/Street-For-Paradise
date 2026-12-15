@@ -93,6 +93,7 @@ export class InfernoScene {
     if (g.convo.isOpen) g.convo.close();
     if (g.tabMenu.isOpen) g.closeTabMenu();
     if (g.driving) g.exitVehicle();
+    if (g.passenger && g.passenger.active) g.passenger.leave('silent');
     g.player.aiming = false;
     g.openUi('inferno');
     const feet = g.player.feet.clone();

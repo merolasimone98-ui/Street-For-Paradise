@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { Batch, canvasTex } from './railway.js';
 import { makePerson, HumanAnimator, randomLook } from './characters.js';
 import { tr } from './i18n.js';
+import { getCity } from './birthdata.js';
 
 const smoothstep = THREE.MathUtils.smoothstep;
 const clamp = THREE.MathUtils.clamp;
@@ -167,6 +168,36 @@ export const LAYOUTS = {
     path: [['x', 250], ['a', 30, 135], ['f', 10], ['a', 30, -45], ['a', 25, 90], ['x', 330], ['a', 12, -90], ['a', 11.5, 90], ['x', 420], ['b', 40, 30], ['x', 525]],
   },
 };
+
+/**
+ * Capoluoghi di regione italiani e capitali europee: «Circuito di <città>» con il disegno di uno dei tracciati
+ * sopra ([tracciato di origine, tipo]). Le città sul mare hanno il tipo costiero (Monaco resta cittadino);
+ * genova e reykjavik riprendono il tracciato storico. Record e classifiche restano separati per città.
+ */
+const BORROWED = {
+  torino: ['parigi', 'tecnico'], aosta: ['mosca', 'tecnico'], milano: ['londra', 'veloce'], trento: ['buenosaires', 'tecnico'],
+  venezia: ['istanbul', 'costiero'], trieste: ['sydney', 'costiero'], genova: ['napoli', 'costiero'], bologna: ['tokyo', 'tecnico'],
+  firenze: ['cdmx', 'tecnico'], ancona: ['lagos', 'costiero'], perugia: ['johannesburg', 'veloce'], roma: ['newyork', 'cittadino'],
+  laquila: ['mosca', 'tecnico'], campobasso: ['buenosaires', 'tecnico'], bari: ['rio', 'costiero'], potenza: ['parigi', 'tecnico'],
+  catanzaro: ['cairo', 'veloce'], palermo: ['istanbul', 'costiero'], cagliari: ['sydney', 'costiero'],
+  tirana: ['seoul', 'cittadino'], andorra: ['tokyo', 'tecnico'], vienna: ['berlino', 'veloce'], minsk: ['cairo', 'veloce'],
+  bruxelles: ['londra', 'veloce'], sarajevo: ['mumbai', 'cittadino'], sofia: ['cdmx', 'tecnico'], zagabria: ['parigi', 'tecnico'],
+  nicosia: ['johannesburg', 'veloce'], praga: ['buenosaires', 'tecnico'], copenaghen: ['lagos', 'costiero'], tallinn: ['rio', 'costiero'],
+  helsinki: ['sydney', 'costiero'], atene: ['losangeles', 'cittadino'], budapest: ['tokyo', 'tecnico'], reykjavik: ['napoli', 'costiero'],
+  dublino: ['istanbul', 'costiero'], riga: ['berlino', 'veloce'], vaduz: ['mosca', 'tecnico'], vilnius: ['johannesburg', 'veloce'],
+  lussemburgo: ['seoul', 'cittadino'], lavalletta: ['rio', 'costiero'], chisinau: ['cairo', 'veloce'], monaco: ['newyork', 'cittadino'],
+  podgorica: ['mumbai', 'cittadino'], amsterdam: ['londra', 'veloce'], skopje: ['cdmx', 'tecnico'], oslo: ['lagos', 'costiero'],
+  varsavia: ['berlino', 'veloce'], lisbona: ['sydney', 'costiero'], bucarest: ['losangeles', 'cittadino'], sanmarino: ['tokyo', 'tecnico'],
+  belgrado: ['parigi', 'tecnico'], bratislava: ['buenosaires', 'tecnico'], lubiana: ['mosca', 'tecnico'], madrid: ['johannesburg', 'veloce'],
+  stoccolma: ['istanbul', 'costiero'], berna: ['cdmx', 'tecnico'], kiev: ['cairo', 'veloce'], pristina: ['seoul', 'cittadino'],
+  vaticano: ['losangeles', 'cittadino'],
+};
+for (const [id, [from, type]] of Object.entries(BORROWED)) {
+  const city = getCity(id);
+  if (!city || city.id !== id || LAYOUTS[id]) continue;
+  LAYOUTS[id] = { name: `Circuito di ${city.city}`, type, ...(LAYOUTS[from].path ? { path: LAYOUTS[from].path } : {}) };
+}
+
 /** Tracciato storico (record senza suffisso nei salvataggi). */
 export const CLASSIC_LAYOUT = 'napoli';
 

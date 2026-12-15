@@ -1,8 +1,136 @@
 // Personaggi umani procedurali con anatomia curata (busto modellato, articolazioni, mani con dita) + animatore.
 import * as THREE from 'three';
+import { DetailBatch } from './vehicle.js';
 
 const BASE_HEIGHT = 1.79; // altezza del modello prima della scala
 const HIP_Y = 0.95;
+
+/**
+ * Misure dello scheletro (unità del modello, prima della scala), usate dalla cinematica inversa della guida
+ * e dal posto di guida delle auto (vehicle.js): anche, spalle (le donne le hanno più strette), arti, occhi.
+ * foreArm arriva al palmo (avambraccio + mano), crown = sommità del capo (capelli compresi) sopra il pivot della testa.
+ */
+export const SKELETON = {
+  hipY: HIP_Y, spineY: 0.08, shoulderY: 0.405, shoulderX: 0.21, shoulderXf: 0.185, headY: 0.55,
+  thighX: 0.09, thighXf: 0.088, thighY: -0.02, thigh: 0.45, shin: 0.41, upperArm: 0.29, foreArm: 0.335,
+  eyeY: 0.126, eyeZ: 0.09, crown: 0.25,
+};
+
+/** Mano che impugna l'oggetto: la pistola sta nella mano sul lato −X (quella della spalla su cui va la camera di mira). */
+export function holdNodeFor(person, kind) {
+  const u = person.userData;
+  return kind === 'pistol' ? u.holdL : u.holdR;
+}
+
+const IK = [0, 0, 0];
+const SIDES = [['L', -1], ['R', 1]];
+/**
+ * Cinematica inversa a due segmenti per i pivot dell'animatore (Eulero XYZ): rotazione X e Z del primo segmento
+ * e X del secondo perché l'estremo arrivi in (dx, dy, dz), nel riferimento del genitore e nelle unità delle
+ * lunghezze. bend: +1 ginocchio (si piega all'indietro), −1 gomito (verso l'alto/avanti).
+ */
+function solveLimb(dx, dy, dz, l1, l2, bend) {
+  let len = Math.hypot(dx, dy, dz);
+  if (len < 1e-5) { dx = 0; dy = -1; dz = 0; len = 1; }
+  const lo = 0.35 * (l1 + l2), hi = l1 + l2 - 0.002;
+  if (len > hi || len < lo) {
+    const k = Math.min(hi, Math.max(lo, len)) / len;
+    dx *= k; dy *= k; dz *= k; len *= k;
+  }
+  const cb = THREE.MathUtils.clamp((len * len - l1 * l1 - l2 * l2) / (2 * l1 * l2), -1, 1);
+  const b = bend * Math.acos(cb);
+  const reach = l1 + l2 * cb; // estensione dell'arto lungo il primo segmento
+  const c = Math.asin(THREE.MathUtils.clamp(dx / reach, -1, 1));
+  const u = -Math.cos(c) * reach, w = -l2 * Math.sin(b);
+  const a = Math.atan2(dz, dy) - Math.atan2(w, u);
+  IK[0] = Math.atan2(Math.sin(a), Math.cos(a));
+  IK[1] = c;
+  IK[2] = b;
+  return IK;
+}
+
+/**
+ * Posa al volante (vedi Vehicle.driverPose): schiena appoggiata allo schienale reclinato (rec), caviglie sui pedali,
+ * mani sul volante o sulla leva del cambio. Bersagli in unità del modello nel riferimento del bacino:
+ * legL/legR caviglie, armL/armR palmi; footL/footR punta del piede alzata (rad), rollL/rollR rotazione dell'avambraccio.
+ */
+function driveTargets(t, d, female) {
+  const S = SKELETON;
+  const rec = d.rec || 0, cr = Math.cos(rec), sr = Math.sin(rec);
+  t.spineX = -rec;
+  t.headX = 0.04 + 0.85 * rec;
+  const hx = female ? S.thighXf : S.thighX, sx0 = female ? S.shoulderXf : S.shoulderX;
+  for (const [side, sx] of SIDES) {
+    const p = d['leg' + side];
+    solveLimb(p[0] - sx * hx, p[1] - S.thighY, p[2], S.thigh, S.shin, 1);
+    t['thigh' + side] = IK[0];
+    t['leg' + side + 'z'] = IK[1];
+    t['shin' + side] = IK[2];
+    t['foot' + side] = -(IK[0] + IK[2]) - (d['foot' + side] ?? 0.5);
+    // Mano: il bersaglio passa nel riferimento del busto reclinato (rotazione inversa di quella della schiena)
+    const q = d['arm' + side];
+    const ty = q[1] - S.spineY, tz = q[2];
+    solveLimb(q[0] - sx * sx0, ty * cr - tz * sr - S.shoulderY, ty * sr + tz * cr, S.upperArm, S.foreArm, -1);
+    t['arm' + side + 'x'] = IK[0];
+    t['arm' + side + 'z'] = IK[1];
+    t['fore' + side] = IK[2];
+    t['hand' + side] = 0.12;
+  }
+  t.foreLy = d.rollL ?? -1.2;
+  t.foreRy = d.rollR ?? 1.2;
+}
+
+/**
+ * Seduto alla scrivania (aula computer): bacino sulla sedia, piedi a terra e mani su tastiera e mouse con la
+ * cinematica inversa (stessi bersagli di driveTargets, nel riferimento del bacino e in unità del modello) più il
+ * picchiettio delle dita. d: { rec, legL, legR, armL, armR, footL, footR, rollL, rollR, keys, mouse, headX }:
+ * armR = mano sinistra (lato +X) sulla tastiera, armL = mano destra sul mouse; keys/mouse 0..1 = quanto si muovono.
+ */
+const DESK_DEFAULT = {
+  rec: -0.08, legL: [-0.11, -0.43, 0.4], legR: [0.11, -0.43, 0.4], armL: [-0.3, 0.27, 0.52], armR: [0.12, 0.29, 0.55],
+  footL: 0, footR: 0, rollL: -1.4, rollR: 1.4, keys: 0.5, mouse: 0.5, headX: 0.2,
+};
+const _desk = { legL: null, legR: null, armL: [0, 0, 0], armR: [0, 0, 0] };
+function deskTargets(t, d, female, time, phase) {
+  const k = d.keys ?? 0, m = d.mouse ?? 0;
+  const q = _desk;
+  q.rec = d.rec ?? 0;
+  q.footL = d.footL ?? 0;
+  q.footR = d.footR ?? 0;
+  q.rollL = d.rollL;
+  q.rollR = d.rollR;
+  q.legL = d.legL;
+  q.legR = d.legR;
+  const tap = Math.max(0, Math.sin(time * 13 + phase)) * Math.max(0, Math.sin(time * 2.3 + phase * 0.7));
+  q.armR[0] = d.armR[0] + Math.sin(time * 1.7 + phase) * 0.018 * k;
+  q.armR[1] = d.armR[1] + tap * 0.016 * k;
+  q.armR[2] = d.armR[2] + Math.sin(time * 1.1 + phase) * 0.01 * k;
+  q.armL[0] = d.armL[0] + Math.sin(time * 0.9 + phase) * 0.02 * m;
+  q.armL[1] = d.armL[1] + Math.max(0, Math.sin(time * 3.1 + phase)) ** 8 * 0.008 * m;
+  q.armL[2] = d.armL[2] + Math.sin(time * 0.63 + phase * 1.3) * 0.016 * m;
+  driveTargets(t, q, female);
+  t.headX = d.headX ?? 0.18;
+}
+
+/**
+ * Mira con la pistola verso il centro dello schermo: braccio armato (lato −X) teso lungo la linea di tiro, con la mano
+ * ruotata (pollice in alto, canna in avanti), l'altra mano sotto l'impugnatura; il tiro segue l'inclinazione della camera.
+ */
+function aimTargets(t, pitch, female) {
+  const S = SKELETON;
+  const p = THREE.MathUtils.clamp(pitch || 0, -0.9, 1.0);
+  const sx0 = female ? S.shoulderXf : S.shoulderX;
+  t.spineY = -0.1; t.spineX = 0.04;
+  t.headY = 0.1; t.headX = 0.75 * p;
+  const a = -Math.PI / 2 + p, c = 0.16; // c compensa la torsione del busto: canna parallela allo sguardo
+  t.armLx = a; t.armLz = c; t.foreL = -0.05; t.handL = 0; t.foreLy = -Math.PI / 2;
+  // Impugnatura (nel riferimento del busto) raggiunta dalla mano d'appoggio
+  const reach = S.upperArm + S.foreArm - 0.012;
+  const dx = Math.sin(c), dy = -Math.cos(c) * Math.cos(a), dz = -Math.cos(c) * Math.sin(a);
+  const hx = -sx0 + dx * reach + 0.035, hy = S.shoulderY + dy * reach - 0.035, hz = dz * reach - 0.03;
+  solveLimb(hx - sx0, hy - S.shoulderY, hz, S.upperArm, S.foreArm, -1);
+  t.armRx = IK[0]; t.armRz = IK[1]; t.foreR = IK[2]; t.handR = 0.12; t.foreRy = Math.PI / 2;
+}
 
 const mat = (color, opts = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0, ...opts });
 
@@ -40,14 +168,16 @@ function taperedLimb(parent, rTop, rBottom, length, material, key, joint = true)
 
 /**
  * Crea una persona con i piedi a y = 0, rivolta verso +Z.
- * Opzioni: height, skin, hair, hairStyle ('short'|'long'|'buzz'|'bun'|'curly'|'bald'), shirt, pants, shoes,
- * sex, child, sleeves ('short'|'long'), cap, bracelet, ring, glasses, beard, uniform ('police'|'waiter'|null)
+ * Opzioni: height, skin, hair, hairStyle ('short'|'long'|'buzz'|'bun'|'curly'|'bald'|'halfup'), shirt, pants, shoes,
+ * sex, child, sleeves ('short'|'long'), cap, bracelet, ring, glasses, beard (true | 'goatee': barba corta con il
+ * pizzetto un po' più lungo), pantsFit ('skinny' = pantaloni aderenti), uniform ('police'|'waiter'|null).
+ * 'halfup' = capelli corti semi-raccolti (ciocca alta legata in un piccolo chignon, elastico, qualche ciocca libera).
  */
 export function makePerson(opts = {}) {
   const {
     height = 1.75, skin = 0xd29f78, hair = 0x2e1f15, shirt = 0x3a5a8a, pants = 0x2b2b33, shoes = 0x1b1b1d,
     sex = 'm', child = false, sleeves = 'short', cap = null, bracelet = null, ring = null, glasses = null,
-    beard = false, uniform = null,
+    beard = false, uniform = null, pantsFit = null,
   } = opts;
   const hairStyle = opts.hairStyle || (sex === 'f' ? 'long' : 'short');
   const f = sex === 'f';
@@ -224,12 +354,46 @@ export function makePerson(opts = {}) {
         c.position.set(Math.cos(a) * 0.072, 0.195 + Math.sin(a * 3) * 0.012, Math.sin(a) * 0.072 - 0.015);
         head.add(c);
       }
+    } else if (hairStyle === 'halfup') {
+      // Semi-raccolto: la ciocca alta tirata indietro in un piccolo chignon sulla nuca, elastico scuro, codino
+      const knot = new THREE.Mesh(geo('hairKnot', () => new THREE.SphereGeometry(0.032, 14, 10)), mHair);
+      knot.scale.set(1.0, 0.85, 1.08);
+      knot.position.set(0, 0.2, -0.1);
+      head.add(knot);
+      const tie = new THREE.Mesh(geo('hairTie', () => new THREE.TorusGeometry(0.019, 0.0055, 6, 14)), mat(0x0e0e10, { roughness: 0.6 }));
+      tie.position.set(0, 0.19, -0.087);
+      tie.rotation.x = 0.64;
+      head.add(tie);
+      const tuft = new THREE.Mesh(geo('hairTuft', () => new THREE.ConeGeometry(0.021, 0.05, 8)), mHair);
+      tuft.position.set(0, 0.184, -0.126);
+      tuft.rotation.x = -2.09;
+      head.add(tuft);
+      // Qualche ciocca libera: sulle tempie e una sulla fronte
+      const strand = (key, pts, r) => new THREE.Mesh(geo(key, () => new THREE.TubeGeometry(
+        new THREE.CatmullRomCurve3(pts.map(([x, y, z]) => new THREE.Vector3(x, y, z))), 10, r, 5, false)), mHair);
+      for (const sx of [-1, 1]) {
+        head.add(strand('strand' + sx, [[sx * 0.068, 0.185, 0.07], [sx * 0.083, 0.15, 0.062], [sx * 0.086, 0.115, 0.058], [sx * 0.081, 0.09, 0.063]], 0.0042));
+      }
+      head.add(strand('strandF', [[-0.012, 0.215, 0.083], [-0.027, 0.188, 0.097], [-0.036, 0.16, 0.099], [-0.04, 0.148, 0.097]], 0.0038));
     }
   }
   if (beard) {
     const b = new THREE.Mesh(geo('beard', () => new THREE.SphereGeometry(0.074, 16, 12, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.55)), mHair);
     b.position.set(0, 0.075, 0.018);
     head.add(b);
+    if (beard === 'goatee') {
+      // Barba corta e pizzetto un po' più lungo sotto il mento, con la mosca sotto il labbro
+      b.scale.set(1.01, 0.97, 1.0);
+      const goatee = new THREE.Mesh(geo('goatee', () => new THREE.SphereGeometry(0.03, 14, 12)), mHair);
+      goatee.scale.set(0.74, 1.5, 0.8);
+      goatee.position.set(0, 0.009, 0.07);
+      goatee.rotation.x = 0.18;
+      head.add(goatee);
+      const patch = new THREE.Mesh(geo('soulPatch', () => new THREE.SphereGeometry(0.012, 10, 8)), mHair);
+      patch.scale.set(0.62, 0.62, 0.4);
+      patch.position.set(0, 0.039, 0.089);
+      head.add(patch);
+    }
     const mustache = new THREE.Mesh(geo('mustache', () => new THREE.CapsuleGeometry(0.007, 0.034, 2, 6)), mHair);
     mustache.rotation.z = Math.PI / 2;
     mustache.position.set(0, 0.07, 0.093);
@@ -323,7 +487,8 @@ export function makePerson(opts = {}) {
     const thigh = new THREE.Group();
     thigh.position.set(sx * (f ? 0.088 : 0.09), -0.02, 0);
     hips.add(thigh);
-    taperedLimb(thigh, f ? 0.082 : 0.08, f ? 0.056 : 0.058, 0.45, mPants, 'thigh' + sex);
+    const thighMesh = taperedLimb(thigh, f ? 0.082 : 0.08, f ? 0.056 : 0.058, 0.45, mPants, 'thigh' + sex);
+    if (pantsFit === 'skinny') thighMesh.scale.set(0.86, 1, 0.86); // pantaloni aderenti
     const shin = new THREE.Group();
     shin.position.y = -0.45;
     thigh.add(shin);
@@ -335,6 +500,10 @@ export function makePerson(opts = {}) {
     shin.add(calf);
     const knee = new THREE.Mesh(geo('knee' + sex, () => new THREE.SphereGeometry(0.058, 12, 10)), mPants);
     shin.add(knee);
+    if (pantsFit === 'skinny') {
+      calf.scale.set(0.84, 1, 0.84);
+      knee.scale.set(0.86, 0.9, 0.86);
+    }
     const foot = new THREE.Group();
     foot.position.y = -0.41; // anca 0.95 = 0.02 + 0.45 + 0.41 + suola: piedi esattamente a terra
     shin.add(foot);
@@ -358,102 +527,152 @@ export function makePerson(opts = {}) {
     armL: arms.L.upper, armR: arms.R.upper, foreArmL: arms.L.fore, foreArmR: arms.R.fore,
     handL: arms.L.hand, handR: arms.R.hand, holdR: arms.R.hold, holdL: arms.L.hold,
     legL: legs.L.thigh, legR: legs.R.thigh, shinL: legs.L.shin, shinR: legs.R.shin,
-    footL: legs.L.foot, footR: legs.R.foot,
+    footL: legs.L.foot, footR: legs.R.foot, neck,
     hipHeight: HIP_Y * scale, scale, female: f,
   };
   return g;
 }
 
 /**
- * Casco da moto (coordinate della testa: centro del cranio a y ≈ 0.12). type: 'integrale' | 'adventure' | 'cross' | 'modulare' | 'jet'.
- * Guscio con vernice lucida (clearcoat), visiera fumé o chiara, mentoniera/frontino a seconda del modello.
+ * Casco da moto (coordinate della testa: centro del cranio a y ≈ 0.12, viso verso +Z).
+ * type: 'integrale' | 'adventure' | 'cross' | 'modulare' | 'jet'. Calotta lucida (clearcoat) con la finestra per gli
+ * occhi (con la visiera chiara o nel jet si vede il viso), grafiche, guarnizione e meccanismo della visiera, prese
+ * d'aria, imbottitura e guanciali, spoiler, frontino, occhiali o cinturino a seconda del modello.
+ * I dettagli sono uniti per materiale (poche draw call anche con tanti piloti in gara).
  */
 export function makeHelmet(type = 'integrale', color = 0x1b1d22, accent = 0xc53030) {
   const g = new THREE.Group();
   g.name = 'helmet';
-  const shell = new THREE.MeshPhysicalMaterial({ color, roughness: 0.32, metalness: 0.15, clearcoat: 1, clearcoatRoughness: 0.06 });
-  const acc = new THREE.MeshPhysicalMaterial({ color: accent, roughness: 0.35, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.08 });
+  const shell = new THREE.MeshPhysicalMaterial({ color, roughness: 0.3, metalness: 0.15, clearcoat: 1, clearcoatRoughness: 0.05 });
+  const acc = new THREE.MeshPhysicalMaterial({ color: accent, roughness: 0.34, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.07 });
   const rubber = new THREE.MeshStandardMaterial({ color: 0x141416, roughness: 0.85 });
+  const fabric = new THREE.MeshStandardMaterial({ color: 0x2a2c31, roughness: 1 });
+  const silver = new THREE.MeshStandardMaterial({ color: 0xc9ced4, metalness: 0.9, roughness: 0.28 });
   const smoke = new THREE.MeshPhysicalMaterial({ color: 0x0e1218, roughness: 0.04, metalness: 0.3, transparent: true, opacity: 0.82, clearcoat: 1 });
-  const clear = new THREE.MeshPhysicalMaterial({ color: 0xcfe0ea, roughness: 0.03, transparent: true, opacity: 0.32, clearcoat: 1 });
+  const clear = new THREE.MeshPhysicalMaterial({ color: 0xcfe0ea, roughness: 0.03, transparent: true, opacity: 0.28, clearcoat: 1, depthWrite: false });
   const open = type === 'jet';
-  // In SphereGeometry l'angolo phi = π/2 punta verso +Z (il davanti del viso): visiere e mentoniera
-  // sono centrate lì, la nuca sul lato opposto (prima erano ruotate di 90°, verso destra).
+  const full = type === 'integrale' || type === 'adventure' || type === 'modulare';
+  const B = new DetailBatch();
+  const put = (m, geo, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => B.add(m, geo, x, y, z, rx, ry, rz);
+  // In SphereGeometry phi = π/2 punta verso +Z (il viso): finestra, visiera e mentoniera sono centrate lì.
   const FRONT = Math.PI / 2;
-  // Guscio: calotta che copre nuca e tempie (il jet lascia scoperto il viso)
-  const dome = new THREE.Mesh(new THREE.SphereGeometry(0.142, 28, 20, 0, Math.PI * 2, 0, Math.PI * (open ? 0.62 : 0.7)), shell);
-  dome.scale.set(0.95, 1.0, 1.08);
-  dome.position.y = 0.12;
-  g.add(dome);
-  const back = new THREE.Mesh(new THREE.SphereGeometry(0.14, 24, 14, FRONT + Math.PI - Math.PI * 0.45, Math.PI * 0.9, Math.PI * 0.45, Math.PI * 0.4), shell);
-  back.scale.set(0.95, 1.05, 1.05);
-  back.position.y = 0.12;
-  g.add(back);
-  // Striscia decorativa del colore d'accento
-  const stripe = new THREE.Mesh(new THREE.TorusGeometry(0.143, 0.009, 6, 40, Math.PI), acc);
-  stripe.rotation.set(0, Math.PI / 2, 0);
-  stripe.position.y = 0.12;
-  g.add(stripe);
-  // Bordo inferiore in gomma
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.012, 8, 28), rubber);
-  rim.rotation.x = Math.PI / 2;
-  rim.position.y = open ? 0.06 : 0.0;
-  rim.scale.set(1, 1.12, 1);
-  g.add(rim);
-  if (type === 'integrale' || type === 'adventure' || type === 'modulare') {
-    // Mentoniera chiusa e visiera
-    const chin = new THREE.Mesh(new THREE.SphereGeometry(0.115, 20, 12, FRONT - Math.PI * 0.38, Math.PI * 0.76, Math.PI * 0.55, Math.PI * 0.4), type === 'modulare' ? acc : shell);
-    chin.scale.set(1, 1, 1.25);
-    chin.position.set(0, 0.11, 0.015);
-    g.add(chin);
-    const visor = new THREE.Mesh(new THREE.SphereGeometry(0.146, 22, 10, FRONT - Math.PI * 0.33, Math.PI * 0.66, Math.PI * 0.32, Math.PI * 0.2), type === 'modulare' ? clear : smoke);
-    visor.scale.set(0.96, 1, 1.1);
-    visor.position.y = 0.115;
-    g.add(visor);
-    if (type === 'modulare') {
-      for (const sx of [-1, 1]) {
-        const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.012, 14), rubber);
-        hinge.rotation.z = Math.PI / 2;
-        hinge.position.set(sx * 0.137, 0.09, 0.02);
-        g.add(hinge);
-      }
+  const W0 = Math.PI * 0.32, W1 = open ? Math.PI * 0.62 : Math.PI * 0.52; // finestra: dalla fronte al mento (jet aperto)
+  const WS = Math.PI * 0.33; // metà larghezza della finestra
+  const bottom = Math.PI * (open ? 0.62 : 0.7);
+  const dome = (r, seg, ph0, phL, th0, thL) => {
+    const s = new THREE.SphereGeometry(r, seg, Math.max(2, Math.round(seg * thL / Math.PI)), ph0, phL, th0, thL);
+    s.scale(0.95, 1, 1.08);
+    return s;
+  };
+  // Calotta: cupola, fianchi e nuca attorno alla finestra, fascia sotto la finestra (caschi chiusi)
+  put(shell, dome(0.142, 40, 0, Math.PI * 2, 0, W0), 0, 0.12, 0);
+  put(shell, dome(0.142, 40, FRONT + WS, Math.PI * 2 - 2 * WS, W0, bottom - W0), 0, 0.12, 0);
+  if (!open) put(shell, dome(0.142, 20, FRONT - WS, 2 * WS, W1, Math.PI * 0.08), 0, 0.12, 0);
+  const nape = new THREE.SphereGeometry(0.14, 28, 12, FRONT + Math.PI - Math.PI * 0.45, Math.PI * 0.9, Math.PI * 0.45, Math.PI * 0.4);
+  nape.scale(0.95, 1.05, 1.05);
+  put(shell, nape, 0, 0.12, 0);
+  // Calotta interna in polistirolo rivestito: dall'interno (finestra, collo) non si vede il cielo attraverso il guscio
+  const liner = new THREE.MeshStandardMaterial({ color: 0x1d1f23, roughness: 1, side: THREE.BackSide });
+  put(liner, dome(0.1405, 24, 0, Math.PI * 2, 0, W0), 0, 0.12, 0);
+  put(liner, dome(0.1405, 24, FRONT + WS, Math.PI * 2 - 2 * WS, W0, bottom - W0), 0, 0.12, 0);
+  // Grafiche: fascia centrale del colore d'accento e due filetti argento
+  const band = (r, tube, tilt) => {
+    const t = new THREE.TorusGeometry(r, tube, 6, 48, Math.PI);
+    t.rotateY(Math.PI / 2);
+    t.rotateZ(tilt);
+    t.scale(0.95, 1, 1.08);
+    return t;
+  };
+  put(acc, band(0.1435, 0.009, 0), 0, 0.12, 0);
+  for (const s of [-1, 1]) put(silver, band(0.1432, 0.0028, s * 0.13), 0, 0.12, 0);
+  // Bordo in gomma e imbottitura che si vede dal collo
+  const ring = (r, tube, sy) => {
+    const t = new THREE.TorusGeometry(r, tube, 10, 40);
+    t.scale(1, sy, 1);
+    t.rotateX(Math.PI / 2);
+    return t;
+  };
+  put(rubber, ring(0.12, 0.012, 1.12), 0, open ? 0.06 : 0, 0);
+  put(fabric, ring(0.106, 0.016, 1.1), 0, (open ? 0.06 : 0) + 0.014, 0);
+  // Imbottitura interna lungo i bordi della finestra (si vede attraverso la visiera chiara e nel jet)
+  const lining = (th) => {
+    const s = new THREE.SphereGeometry(0.128, 24, 1, FRONT - WS, 2 * WS, th, Math.PI * 0.03);
+    s.scale(0.95, 1, 1.08);
+    return s;
+  };
+  put(fabric, lining(W0), 0, 0.12, 0);
+  if (!open) put(fabric, lining(W1 - Math.PI * 0.03), 0, 0.12, 0);
+  for (const sx of [-1, 1]) {
+    const cheek = new THREE.SphereGeometry(0.036, 12, 10);
+    cheek.scale(0.7, 1.15, 1);
+    put(fabric, cheek, sx * 0.082, open ? 0.075 : 0.07, 0.07);
+  }
+  if (full) {
+    // Mentoniera con la presa d'aria, visiera con guarnizione, linguetta a strappo e meccanismo laterale
+    const chin = new THREE.SphereGeometry(0.115, 26, 12, FRONT - Math.PI * 0.38, Math.PI * 0.76, Math.PI * 0.55, Math.PI * 0.4);
+    chin.scale(1, 1, 1.25);
+    put(type === 'modulare' ? acc : shell, chin, 0, 0.11, 0.015);
+    for (let i = 0; i < 3; i++) put(rubber, new THREE.BoxGeometry(0.046 - i * 0.008, 0.0045, 0.007), 0, 0.036 + i * 0.01, 0.129 + i * 0.0085, -0.87, 0, 0);
+    put(silver, new THREE.BoxGeometry(0.05, 0.003, 0.004), 0, 0.068, 0.151, -1.11, 0, 0);
+    const visor = new THREE.SphereGeometry(0.146, 30, 10, FRONT - WS, 2 * WS, W0, Math.PI * 0.2);
+    visor.scale(0.96, 1, 1.1);
+    put(type === 'modulare' ? clear : smoke, visor, 0, 0.115, 0);
+    for (const th of [W0 - 0.01, W0 + Math.PI * 0.2 - 0.02]) {
+      const seal = new THREE.SphereGeometry(0.1475, 30, 1, FRONT - WS - 0.04, 2 * WS + 0.08, th, 0.03);
+      seal.scale(0.96, 1, 1.1);
+      put(rubber, seal, 0, 0.115, 0);
     }
+    put(rubber, new THREE.BoxGeometry(0.01, 0.022, 0.01), 0.119, 0.152, 0.082, 0, 0.55, 0);
+    for (const sx of [-1, 1]) {
+      put(rubber, new THREE.CylinderGeometry(0.029, 0.029, 0.009, 20), sx * 0.124, 0.146, 0.058, 0, 0, Math.PI / 2);
+      put(type === 'modulare' ? silver : acc, new THREE.CylinderGeometry(0.012, 0.012, 0.012, 14), sx * 0.128, 0.146, 0.058, 0, 0, Math.PI / 2);
+    }
+    // Prese d'aria sulla fronte
+    for (const sx of [-1, 1]) put(rubber, new THREE.BoxGeometry(0.022, 0.009, 0.036), sx * 0.032, 0.249, 0.062, 0.42, 0, 0);
+  }
+  if (type === 'integrale') {
+    // Spoiler posteriore ed estrattori d'aria sulla nuca
+    put(acc, new THREE.BoxGeometry(0.11, 0.016, 0.05), 0, 0.226, -0.117, -0.78, 0, 0);
+    for (const sx of [-1, 1]) put(rubber, new THREE.BoxGeometry(0.03, 0.01, 0.022), sx * 0.036, 0.17, -0.143, -1.17, 0, 0);
+  }
+  if (type === 'modulare') {
+    // Mentoniera apribile: cerniere e pulsante di sgancio rosso
+    for (const sx of [-1, 1]) put(rubber, new THREE.CylinderGeometry(0.02, 0.02, 0.012, 14), sx * 0.137, 0.09, 0.02, 0, 0, Math.PI / 2);
+    put(new THREE.MeshStandardMaterial({ color: 0xc8202a, roughness: 0.4 }), new THREE.CylinderGeometry(0.009, 0.009, 0.007, 12), 0.03, 0.03, 0.114, -0.75, 0, 0);
   }
   if (type === 'adventure' || type === 'cross') {
-    // Frontino parasole
-    const peak = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.012, 0.13), acc);
-    peak.position.set(0, 0.245, 0.11);
-    peak.rotation.x = -0.28;
-    g.add(peak);
+    // Frontino parasole (con le prese d'aria sull'adventure)
+    put(acc, new THREE.BoxGeometry(0.2, 0.012, 0.13), 0, 0.245, 0.11, -0.28, 0, 0);
+    if (type === 'adventure') for (const sx of [-1, 1]) put(rubber, new THREE.BoxGeometry(0.03, 0.004, 0.05), sx * 0.05, 0.2535, 0.118, -0.28, 0, 0);
   }
   if (type === 'cross') {
-    // Mentoniera lunga e sporgente, occhiali da cross con elastico
-    const chin = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.16, 16, 1, true), acc);
-    chin.rotation.x = Math.PI / 2;
-    chin.position.set(0, 0.055, 0.14);
-    g.add(chin);
-    const goggles = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.055, 0.03), smoke);
-    goggles.position.set(0, 0.13, 0.128);
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.065, 0.02), rubber);
-    frame.position.set(0, 0.13, 0.118);
-    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.143, 0.012, 6, 32), rubber);
-    strap.rotation.x = Math.PI / 2;
-    strap.position.y = 0.13;
-    g.add(frame, goggles, strap);
+    // Mentoniera lunga con le feritoie, occhiali con lente fumé, montatura, spugna, elastico e fibbia
+    const chin = new THREE.ConeGeometry(0.075, 0.16, 18, 1, true);
+    chin.rotateX(Math.PI / 2);
+    put(acc, chin, 0, 0.055, 0.14);
+    for (let i = 0; i < 3; i++) {
+      const z = 0.12 + i * 0.022;
+      put(rubber, new THREE.BoxGeometry(0.03, 0.004, 0.012), 0, 0.057 + 0.075 * (0.22 - z) / 0.16, z, 0.44, 0, 0);
+    }
+    put(fabric, new THREE.BoxGeometry(0.172, 0.06, 0.016), 0, 0.13, 0.11);
+    put(rubber, new THREE.BoxGeometry(0.18, 0.066, 0.02), 0, 0.13, 0.12);
+    put(smoke, new THREE.BoxGeometry(0.16, 0.048, 0.012), 0, 0.13, 0.131);
+    const strap = new THREE.TorusGeometry(0.143, 0.012, 6, 36);
+    strap.rotateX(Math.PI / 2);
+    put(rubber, strap, 0, 0.13, 0);
+    put(silver, new THREE.BoxGeometry(0.03, 0.022, 0.008), 0, 0.13, -0.157);
   }
   if (type === 'jet') {
-    // Visierina corta trasparente con bottoni laterali
-    const visor = new THREE.Mesh(new THREE.SphereGeometry(0.15, 22, 10, FRONT - Math.PI * 0.36, Math.PI * 0.72, Math.PI * 0.3, Math.PI * 0.27), clear);
-    visor.position.y = 0.115;
-    g.add(visor);
+    // Visierina chiara con i bottoni, cinturino che pende sotto il mento con l'anello a D
+    const visor = new THREE.SphereGeometry(0.15, 24, 10, FRONT - Math.PI * 0.36, Math.PI * 0.72, Math.PI * 0.3, Math.PI * 0.27);
+    put(clear, visor, 0, 0.115, 0);
     for (const sx of [-1, 1]) {
-      const snap = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.01, 12), acc);
-      snap.rotation.z = Math.PI / 2;
-      snap.position.set(sx * 0.14, 0.15, 0.05);
-      g.add(snap);
+      put(acc, new THREE.CylinderGeometry(0.014, 0.014, 0.01, 12), sx * 0.14, 0.15, 0.05, 0, 0, Math.PI / 2);
+      put(rubber, new THREE.BoxGeometry(0.006, 0.09, 0.016), sx * 0.085, 0.02, 0.03, -0.35, 0, sx * 0.28);
     }
+    put(silver, new THREE.TorusGeometry(0.011, 0.003, 6, 14), 0.025, -0.022, 0.07, 0, 0.4, 0);
   }
-  g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  B.build(g);
   return g;
 }
 
@@ -479,10 +698,55 @@ export function makeHeldItem(kind) {
     add(new THREE.BoxGeometry(0.025, 0.02, 0.1), mat(0x1a1a1a), 0, -0.02, 0.02);
     add(new THREE.BoxGeometry(0.006, 0.03, 0.16), metal, 0, -0.02, 0.15);
   } else if (kind === 'bat') {
-    add(new THREE.CylinderGeometry(0.035, 0.016, 0.8, 12), mat(0xb68a52, { roughness: 0.6 }), 0, 0.3, 0.02);
+    // Mazza impugnata per il manico (in fondo, vicino al pomolo): pende in avanti e in basso dalla mano
+    const bat = new THREE.CylinderGeometry(0.036, 0.016, 0.82, 16);
+    bat.translate(0, -0.33, -0.01);
+    add(bat, mat(0xb68a52, { roughness: 0.55 }), 0, 0, 0, -0.55);
+    const knob = new THREE.CylinderGeometry(0.022, 0.022, 0.014, 14);
+    knob.translate(0, 0.085, -0.01);
+    add(knob, mat(0x8a6236, { roughness: 0.6 }), 0, 0, 0, -0.55);
+    const tape = new THREE.CylinderGeometry(0.0185, 0.0175, 0.16, 14);
+    tape.translate(0, 0.0, -0.01);
+    add(tape, mat(0x1b1c20, { roughness: 0.9 }), 0, 0, 0, -0.55);
   } else if (kind === 'pistol') {
-    add(new THREE.BoxGeometry(0.03, 0.035, 0.17), mat(0x1c1d20, { metalness: 0.7, roughness: 0.35 }), 0, 0.0, 0.07);
-    add(new THREE.BoxGeometry(0.028, 0.1, 0.04), mat(0x1c1d20, { metalness: 0.5, roughness: 0.5 }), 0, -0.05, 0.0, 0.25);
+    // Semiautomatica nella mano sul lato −X (holdNodeFor): l'avambraccio ruota (impugnatura 'pistol' dell'animatore),
+    // così la canna va lungo le dita (in avanti a braccio teso) e il carrello sta sopra la mano, dal lato del pollice.
+    // Il gruppo interno usa coordinate da armaiolo: canna verso −Y, sopra +Z.
+    const gun = new THREE.Group();
+    gun.rotation.y = Math.PI / 2;
+    gun.position.set(0, 0, -0.03);
+    g.add(gun);
+    const slideM = mat(0x2b2d31, { metalness: 0.85, roughness: 0.3 });
+    const frameM = mat(0x17181b, { metalness: 0.05, roughness: 0.62 });
+    const steelM = mat(0x8d939a, { metalness: 0.95, roughness: 0.22 });
+    const part = (geom, m, x, y, z, rx = 0) => {
+      const p = new THREE.Mesh(geom, m);
+      p.position.set(x, y, z);
+      p.rotation.x = rx;
+      p.castShadow = true;
+      gun.add(p);
+      return p;
+    };
+    // Carrello con le zigrinature posteriori, finestra d'espulsione, canna e mire
+    part(new THREE.BoxGeometry(0.026, 0.185, 0.031), slideM, 0, -0.047, 0.047);
+    for (let i = 0; i < 6; i++) part(new THREE.BoxGeometry(0.0272, 0.0035, 0.024), frameM, 0, 0.038 - i * 0.0075, 0.047);
+    part(new THREE.BoxGeometry(0.0265, 0.03, 0.012), steelM, 0.0005, -0.035, 0.058);
+    part(new THREE.CylinderGeometry(0.0062, 0.0062, 0.006, 12), frameM, 0, -0.1405, 0.05);
+    part(new THREE.BoxGeometry(0.0045, 0.006, 0.007), steelM, 0, -0.128, 0.0655);
+    part(new THREE.BoxGeometry(0.02, 0.007, 0.008), frameM, 0, 0.034, 0.066);
+    // Fusto in polimero con la slitta, guardia, grilletto, impugnatura inclinata e fondello del caricatore
+    part(new THREE.BoxGeometry(0.024, 0.152, 0.02), frameM, 0, -0.036, 0.022);
+    part(new THREE.BoxGeometry(0.008, 0.044, 0.005), frameM, 0, -0.032, -0.009);
+    part(new THREE.BoxGeometry(0.008, 0.005, 0.03), frameM, 0, -0.056, 0.004);
+    part(new THREE.BoxGeometry(0.0045, 0.006, 0.017), steelM, 0, -0.026, 0.005, 0.25);
+    part(new THREE.BoxGeometry(0.026, 0.034, 0.112), frameM, 0, 0.009, -0.03, 0.28);
+    for (const sx of [-1, 1]) part(new THREE.BoxGeometry(0.003, 0.026, 0.07), mat(0x0f1012, { roughness: 0.95 }), sx * 0.0135, 0.01, -0.032, 0.28);
+    part(new THREE.BoxGeometry(0.028, 0.04, 0.008), slideM, 0, 0.0235, -0.0855, 0.28);
+    part(new THREE.BoxGeometry(0.024, 0.018, 0.01), frameM, 0, 0.037, 0.02);
+    const muzzle = new THREE.Object3D();
+    muzzle.name = 'muzzle';
+    muzzle.position.set(0, -0.15, 0.05);
+    gun.add(muzzle);
   } else if (kind === 'chainsaw') {
     add(new THREE.BoxGeometry(0.12, 0.16, 0.3), mat(0xe8641e, { roughness: 0.5 }), 0, -0.03, 0.05);
     add(new THREE.BoxGeometry(0.03, 0.08, 0.5), metal, 0, -0.05, 0.42);
@@ -578,7 +842,7 @@ export function makeHeldItem(kind) {
    Animatore: idle (spostamento del peso), camminata, corsa, salto, seduto, sdraiato, telefono, bere, in sella
    ===================================================================== */
 const POSE_KEYS = ['hipsY', 'hipsYaw', 'hipsRoll', 'spineX', 'spineY', 'spineZ', 'headX', 'headY', 'thighL', 'thighR', 'shinL', 'shinR', 'footL', 'footR',
-  'armLx', 'armRx', 'armLz', 'armRz', 'foreL', 'foreR', 'handL', 'handR', 'legLz', 'legRz'];
+  'armLx', 'armRx', 'armLz', 'armRz', 'foreL', 'foreR', 'handL', 'handR', 'legLz', 'legRz', 'foreLy', 'foreRy'];
 
 export class HumanAnimator {
   constructor(person) {
@@ -600,8 +864,10 @@ export class HumanAnimator {
    * @param {number} dt
    * @param {{ speed?: number, grounded?: boolean, state?: string, look?: number, drinkT?: number }} s
    *   state: 'auto' (idle/walk/run in base alla velocità) | 'sit' | 'lie' | 'phone' | 'ride' | 'jump' | 'drink'
+   *   drive: bersagli della guida (Vehicle.driverPose) per lo stato 'drive'; aimPitch: inclinazione della mira;
+   *   grip: 'pistol' = avambraccio ruotato con la pistola in mano (pollice in alto, canna in avanti)
    */
-  update(dt, { speed = 0, grounded = true, state = 'auto', look = 0, drinkT = 0, lean = 0, pedal = null, phone = false, steer = 0, luggage = false, carry = false } = {}) {
+  update(dt, { speed = 0, grounded = true, state = 'auto', look = 0, drinkT = 0, lean = 0, pedal = null, phone = false, steer = 0, luggage = false, carry = false, drive = null, aimPitch = 0, grip = null, desk = null, rideStyle = null, kick = null, signal = 0 } = {}) {
     this.time += dt;
     // Velocità filtrata (niente scatti quando un NPC si ferma o riparte) e tempo in aria (salti brevi più morbidi)
     this.sSpeed += (speed - this.sSpeed) * (1 - Math.exp(-9 * dt));
@@ -626,10 +892,20 @@ export class HumanAnimator {
       t.spineX = 0.05;
       t.headX = 0.12 + Math.sin(this.time * 0.6) * 0.04;
       t.headY += Math.sin(this.time * 0.25) * 0.15;
+    } else if (state === 'type') {
+      // Al computer (aula del quiz): seduto alla scrivania, piedi a terra, mani su tastiera e mouse
+      deskTargets(t, desk || DESK_DEFAULT, this.female, this.time, this.phase);
+      t.headY = look * 0.8;
+      rate = 14;
     } else if (state === 'lie') {
       t.armLz = -0.12; t.armRz = 0.12;
       t.headY = 0.2;
       rate = 5;
+    } else if (state === 'drive' && drive) {
+      // Al volante con la cinematica inversa: caviglie sui pedali, mani sulla corona (o sulla leva), schiena sullo schienale
+      driveTargets(t, drive, this.female);
+      t.headY = look * 0.6;
+      rate = 16;
     } else if (state === 'drive') {
       // Al volante: seduto con le gambe in avanti verso i pedali, schiena appoggiata, mani sul volante che segue lo sterzo
       t.thighL = t.thighR = -1.42;
@@ -680,6 +956,61 @@ export class HumanAnimator {
         t.hipsRoll += Math.sin(a) * 0.04;
         t.spineX = 0.42 + Math.abs(lean) * 0.2;
         rate = 26; // segue la pedalata senza ritardo
+      }
+      if (rideStyle === 'stand') {
+        // Monopattino: in piedi sulla pedana (piede sinistro avanti), ginocchia morbide, mani sul manubrio alto
+        t.hipsY = 0.93;
+        t.thighL = -0.16; t.shinL = 0.26; t.footL = -0.1;
+        t.thighR = 0.12; t.shinR = 0.2; t.footR = 0.06;
+        t.spineX = 0.1 + Math.abs(lean) * 0.15;
+        t.headX = -0.04;
+        t.armLx = t.armRx = -0.58;
+        t.armLz = -0.1; t.armRz = 0.1;
+        t.foreL = t.foreR = -0.62;
+        t.hipsRoll = lean * 0.5;
+        t.spineZ = lean * 0.3;
+        rate = 12;
+        if (kick !== null) {
+          // Spinta con il piede destro: la gamba va dietro e sfiora l'asfalto, quella d'appoggio si piega
+          const push = 0.5 - 0.5 * Math.cos(kick);
+          t.hipsY = 0.93 - push * 0.08;
+          t.thighL = -0.2 - push * 0.24; t.shinL = 0.3 + push * 0.44;
+          t.thighR = 0.1 + push * 0.55; t.shinR = 0.18 + Math.max(0, Math.sin(kick)) * 0.3;
+          t.footR = 0.32 * push;
+          t.spineX = 0.16 + push * 0.14;
+          rate = 22;
+        }
+      } else if (rideStyle === 'pillion') {
+        // Passeggero dietro al pilota: busto più dritto, mani sui fianchi di chi guida, piedi sulle pedane posteriori
+        t.thighL = t.thighR = -1.18;
+        t.shinL = t.shinR = 1.62;
+        t.footL = t.footR = -0.15;
+        t.legLz = -0.1; t.legRz = 0.1;
+        t.spineX = 0.16 + Math.abs(lean) * 0.12;
+        t.headX = -0.06;
+        t.armLx = t.armRx = -0.62;
+        t.armLz = -0.36; t.armRz = 0.36;
+        t.foreL = t.foreR = -1.12;
+        t.handL = t.handR = 0.1;
+        t.hipsRoll = lean * 0.3;
+        t.spineZ = lean * 0.25;
+      } else if (rideStyle === 'quad') {
+        // Quad: seduto dritto a gambe larghe con i piedi sulle pedane, mani larghe sul manubrio
+        t.thighL = t.thighR = -1.28;
+        t.shinL = t.shinR = 1.3;
+        t.legLz = -0.22; t.legRz = 0.22;
+        t.spineX = 0.16;
+        t.headX = -0.06;
+        t.armLx = t.armRx = -0.98;
+        t.armLz = -0.32; t.armRz = 0.32;
+        t.foreL = t.foreR = -0.42;
+        t.hipsRoll = 0;
+        t.spineZ = 0;
+      }
+      if (signal) {
+        // Bici e monopattino: braccio teso di lato per segnalare la svolta (Z sinistra, C destra)
+        if (signal < 0) { t.armLx = -0.08; t.armLz = -1.42; t.foreL = -0.05; t.handL = 0; }
+        else { t.armRx = -0.08; t.armRz = 1.42; t.foreR = -0.05; t.handR = 0; }
       }
     } else if (state === 'under') {
       // Sdraiato sotto l'auto (la posa 'lie' ruota il corpo a pancia in su): braccia alzate che lavorano
@@ -796,10 +1127,11 @@ export class HumanAnimator {
       // la sinistra resta sul volante o sul manubrio; lo sguardo resta sulla strada.
       // phone === 'front' (prima persona nell'abitacolo): davanti al petto, dentro la visuale.
       if (phone === 'front') {
-        t.armRx = -1.05; t.armRz = 0.12; t.foreR = -1.2; t.handR = 0.15;
+        t.armRx = -1.05 - (drive ? drive.rec || 0 : 0); t.armRz = 0.12; t.foreR = -1.2; t.handR = 0.15;
       } else {
         t.armRx = -1.32; t.armRz = 0.3; t.foreR = -1.4; t.handR = 0.25;
       }
+      t.foreRy = 0;
       t.headX = state === 'ride' ? t.headX + 0.12 : 0.12;
       t.headY = -0.18;
     }
@@ -818,12 +1150,20 @@ export class HumanAnimator {
       t.handL = 0;
       t.spineZ += 0.05;
     }
+    // Pistola in mano (anche senza mirare): avambraccio ruotato, pollice in alto e canna lungo le dita
+    if (grip === 'pistol') t.foreLy = -Math.PI / 2;
     if (state === 'aim') {
-      // Pistola puntata a due mani all'altezza degli occhi
-      t.armRx = -1.52; t.armRz = -0.05; t.foreR = -0.08; t.handR = 0.05;
-      t.armLx = -1.38; t.armLz = 0.55; t.foreL = -0.42;
-      t.spineY = 0.12; t.headY = -0.1; t.headX = 0.02;
+      // Pistola puntata a due mani verso il centro dello schermo (segue l'inclinazione della mira)
+      aimTargets(t, aimPitch, this.female);
       rate = 18;
+    }
+    if (state === 'call') {
+      // Telefonata (testimone che chiama il 112): telefono all'orecchio con la destra, la sinistra gesticola appena
+      t.armRx = -1.32; t.armRz = 0.3; t.foreR = -1.4; t.handR = 0.25; t.foreRy = 0;
+      t.armLx = -0.3 + Math.sin(this.time * 2.1) * 0.12; t.armLz = -0.12;
+      t.foreL = -0.75 + Math.sin(this.time * 2.1 + 1.1) * 0.18;
+      t.headX = 0.06; t.headY = -0.1;
+      rate = 12;
     }
     if (state === 'shield') {
       // Abbagliato dai fari: si copre gli occhi con il braccio e gira la testa
@@ -958,6 +1298,8 @@ export class HumanAnimator {
     u.armR.rotation.z = c.armRz;
     u.foreArmL.rotation.x = c.foreL;
     u.foreArmR.rotation.x = c.foreR;
+    u.foreArmL.rotation.y = c.foreLy; // prono-supinazione: pistola e mani sul volante
+    u.foreArmR.rotation.y = c.foreRy;
     u.handL.rotation.x = c.handL;
     u.handR.rotation.x = c.handR;
   }

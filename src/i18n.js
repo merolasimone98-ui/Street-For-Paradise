@@ -182,7 +182,16 @@ export function tr(text) {
   if (cached !== undefined) return cached;
   const m = s.match(/^(\s*)([\s\S]*?)(\s*)$/);
   const core = m[2];
-  const out = core ? m[1] + translateCore(core, 0) + m[3] : s;
+  let mid = core ? translateCore(core, 0) : '';
+  // Pezzi attaccati a un separatore (« · in panne», «noleggio · »): si traduce il testo senza il separatore
+  if (core && mid === core) {
+    const sm = core.match(/^([·•—→|]\s+)?([\s\S]*?)(\s+[·•—|])?$/);
+    if (sm && (sm[1] || sm[3]) && /[A-Za-zÀ-ÿ]/.test(sm[2])) {
+      const inner = translateCore(sm[2], 0);
+      if (inner !== sm[2]) mid = (sm[1] || '') + inner + (sm[3] || '');
+    }
+  }
+  const out = core ? m[1] + mid + m[3] : s;
   if (cache.size > 6000) cache.clear();
   cache.set(s, out);
   return out;

@@ -15,7 +15,14 @@ export const DEFAULT_SETTINGS = {
   lang: 'it', // 'it' | 'en' | 'de' | 'ru'
   gearbox: 'auto', // 'auto' | 'manual' (E marcia su, Q marcia giù)
   speedUnit: 'kmh', // 'kmh' | 'mph'
+  hints: true, // suggerimenti dei comandi quando servono (hints.js)
+  // Solo su smartphone e tablet (sezione «Telefono», nascosta su PC): moltiplicatori dei comandi touch
+  touchMove: 1.0, // sensibilità di movimento: quanto poco serve spostare il joystick (corsa compresa)
+  touchLook: 1.0, // sensibilità della visuale: trascinamento del dito a destra
 };
+
+/** Impostazioni mostrate come moltiplicatore (1,00×). */
+const MULT_KEYS = new Set(['sensitivity', 'touchMove', 'touchLook']);
 
 /**
  * Smartphone o tablet (schermo touch come comando principale, o browser mobile/iPad): attiva la modalità
@@ -87,9 +94,16 @@ export function settingsFormHtml(s, { full = true } = {}) {
     ${slider('sfxVolume', 'Volume effetti (SFX)', 0, 1, 0.01, s.sfxVolume, (v) => pct(v) + '%')}
     ${slider('fov', 'Campo visivo (FOV)', 50, 95, 1, s.fov, (v) => v + '°')}`;
   if (full) {
+    // Su telefono e tablet il mouse non c'è: al suo posto la sezione «Telefono» con joystick e visuale
+    html += MOBILE ? `
+    <div class="set-group">Telefono</div>
+    ${slider('touchMove', 'Sensibilità di movimento', 0.5, 2, 0.05, s.touchMove, (v) => Number(v).toFixed(2) + '×')}
+    ${slider('touchLook', 'Sensibilità della visuale', 0.4, 2.5, 0.05, s.touchLook, (v) => Number(v).toFixed(2) + '×')}
+    <div class="set-group">Comandi</div>` : `
+    ${slider('sensitivity', 'Sensibilità del mouse', 0.3, 2.5, 0.05, s.sensitivity, (v) => Number(v).toFixed(2) + '×')}`;
     html += `
-    ${slider('sensitivity', 'Sensibilità del mouse', 0.3, 2.5, 0.05, s.sensitivity, (v) => Number(v).toFixed(2) + '×')}
     <label class="set-row"><span>Inverti asse Y</span><input type="checkbox" ${s.invertY ? 'checked' : ''} data-set="invertY"><b></b></label>
+    <label class="set-row"><span>Suggerimenti dei comandi</span><input type="checkbox" ${s.hints !== false ? 'checked' : ''} data-set="hints"><b></b></label>
     <label class="set-row"><span>Ombre</span><select data-set="shadows">${[['high', 'Alte'], ['low', 'Basse'], ['off', 'Disattivate']].map(([v, l]) => `<option value="${v}" ${s.shadows === v ? 'selected' : ''}>${l}</option>`).join('')}</select><b></b></label>
     <label class="set-row"><span>Qualità grafica</span><select data-set="quality">${[['high', 'Alta'], ['medium', 'Media'], ['low', 'Bassa']].map(([v, l]) => `<option value="${v}" ${s.quality === v ? 'selected' : ''}>${l}</option>`).join('')}</select><b></b></label>
     <label class="set-row"><span>Minimappa</span><input type="checkbox" ${s.showMinimap ? 'checked' : ''} data-set="showMinimap"><b></b></label>
@@ -117,7 +131,7 @@ export function bindSettingsForm(root) {
     if (out) {
       if (key.endsWith('Volume')) out.textContent = Math.round(value * 100) + '%';
       else if (key === 'fov') out.textContent = value + '°';
-      else if (key === 'sensitivity') out.textContent = value.toFixed(2) + '×';
+      else if (MULT_KEYS.has(key)) out.textContent = value.toFixed(2) + '×';
     }
     setSetting(key, value);
   };

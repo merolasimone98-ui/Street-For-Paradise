@@ -1,7 +1,9 @@
 // Intro: universo -> Terra -> scelta casuale della nascita -> ospedale -> panoramica 0-18.
+// Lo zoom dallo spazio e la panoramica 0-18 si saltano tenendo premuto V oppure, su telefono e tablet, tenendo il
+// dito sullo schermo (anello che si riempie in basso; i pulsanti delle scelte restano cliccabili).
 import { tweens } from './tween.js';
 import { $, fadeTo } from './ui.js';
-import { generateBirth, formatMoney, formatCoords } from './birthdata.js';
+import { generateBirth, formatMoney, formatCoords, priceDeltaText } from './birthdata.js';
 import { PlacentaView } from './placenta.js';
 import { LifeStory } from './lifestory.js';
 
@@ -30,6 +32,9 @@ export class Intro {
     this.busy = false;
     this.disposed = false;
     this.vHeld = false;
+    this.touchHeld = false;
+    this.holdId = null;
+    this.zoomActive = false;
     this.skipProgress = 0;
 
     this.el = {
@@ -61,10 +66,24 @@ export class Intro {
     this._onConfirm = () => this.confirm();
     this._onReroll = () => this.reroll(false);
     this._onKeyDown = (e) => {
-      if (e.code === 'KeyV' && this.phase === 'story') { this.vHeld = true; e.preventDefault(); }
+      if (e.code === 'KeyV' && this.canSkip()) { this.vHeld = true; e.preventDefault(); }
     };
     this._onKeyUp = (e) => { if (e.code === 'KeyV') this.vHeld = false; };
-    this._onBlur = () => { this.vHeld = false; };
+    this._onBlur = () => { this.vHeld = false; this.touchHeld = false; this.holdId = null; };
+    // Dito (o mouse) tenuto premuto sullo schermo, fuori da pulsanti e pannelli
+    this._onPointerDown = (e) => {
+      if (!this.canSkip() || e.button > 0) return;
+      if (e.target.closest && e.target.closest('button, a, input, select, label, .story-choices, #birth-panel, #esc-menu, #dialog')) return;
+      this.holdId = e.pointerId;
+      this.touchHeld = true;
+    };
+    this._onPointerUp = (e) => {
+      if (e.pointerId !== this.holdId) return;
+      this.touchHeld = false;
+      this.holdId = null;
+    };
+    // Pressione lunga su Android: niente menu contestuale mentre si tiene premuto per saltare
+    this._onContext = (e) => { if (this.canSkip()) e.preventDefault(); };
   }
 
   get scene() {
@@ -81,6 +100,10 @@ export class Intro {
     window.addEventListener('keydown', this._onKeyDown);
     window.addEventListener('keyup', this._onKeyUp);
     window.addEventListener('blur', this._onBlur);
+    window.addEventListener('pointerdown', this._onPointerDown);
+    window.addEventListener('pointerup', this._onPointerUp);
+    window.addEventListener('pointercancel', this._onPointerUp);
+    window.addEventListener('contextmenu', this._onContext);
   }
 
   detach() {
@@ -89,6 +112,27 @@ export class Intro {
     window.removeEventListener('keydown', this._onKeyDown);
     window.removeEventListener('keyup', this._onKeyUp);
     window.removeEventListener('blur', this._onBlur);
+    window.removeEventListener('pointerdown', this._onPointerDown);
+    window.removeEventListener('pointerup', this._onPointerUp);
+    window.removeEventListener('pointercancel', this._onPointerUp);
+    window.removeEventListener('contextmenu', this._onContext);
+  }
+
+  /** Si può saltare: durante lo zoom dallo spazio o la panoramica 0-18. */
+  canSkip() {
+    return (this.phase === 'zoom' && this.zoomActive) || this.phase === 'story';
+  }
+
+  /** Salta lo zoom dallo spazio: la Terra è subito pronta per la scelta della nascita. */
+  skipZoom() {
+    this.zoomActive = false;
+    this.vHeld = false;
+    this.touchHeld = false;
+    this.holdId = null;
+    this.el.skip.classList.add('hidden');
+    this.el.skip.classList.remove('active');
+    tweens.finishGroup('space');
+    tweens.finishGroup('intro');
   }
 
   /* ---------- Fase 1: zoom dallo spazio ---------- */
@@ -106,7 +150,13 @@ export class Intro {
     this.el.bars.classList.add('on');
     fadeTo(0, 1.6);
     this.runCaptions();
+    this.zoomActive = true;
+    this.skipProgress = 0;
+    this.el.skip.classList.remove('hidden');
     await this.space.zoomIn(9.5);
+    this.zoomActive = false;
+    this.el.skip.classList.add('hidden');
+    this.el.skip.classList.remove('active');
     if (this.disposed) return;
 
     this.hideCaption();
@@ -191,6 +241,11 @@ export class Intro {
       li.textContent = t;
       e.traits.appendChild(li);
     }
+    // Prestigio della città: alza o abbassa i prezzi di tutto (veicoli, negozi, albergo, cibo, servizi)
+    const li = document.createElement('li');
+    li.className = 'prestige';
+    li.textContent = `Prestigio ${b.city.prestige}/100: prezzi ${priceDeltaText(b.city)}`;
+    e.traits.appendChild(li);
     e.family.textContent = b.family.label;
     e.familyDesc.textContent = b.family.desc;
     e.money.textContent = `${formatMoney(b.moneyRange[0])} – ${formatMoney(b.moneyRange[1])}`;
@@ -241,6 +296,8 @@ export class Intro {
     if (this.phase === 'ending' || this.phase === 'done') return;
     this.phase = 'ending';
     this.vHeld = false;
+    this.touchHeld = false;
+    this.holdId = null;
     this.el.skip.classList.add('hidden');
     this.el.skip.classList.remove('active');
     await fadeTo(1, 1.1, '#fff');
@@ -261,14 +318,16 @@ export class Intro {
     }
     if (this.story) this.story.update(dt);
 
-    if (this.phase === 'story') {
-      if (this.vHeld) this.skipProgress = Math.min(1, this.skipProgress + dt / SKIP_HOLD_SECONDS);
+    if (this.canSkip()) {
+      const held = this.vHeld || this.touchHeld;
+      if (held) this.skipProgress = Math.min(1, this.skipProgress + dt / SKIP_HOLD_SECONDS);
       else this.skipProgress = Math.max(0, this.skipProgress - dt * 1.5);
       this.el.skipFill.style.strokeDashoffset = String(RING_LENGTH * (1 - this.skipProgress));
-      this.el.skip.classList.toggle('active', this.vHeld);
-      if (this.skipProgress >= 1 && this.story) {
+      this.el.skip.classList.toggle('active', held);
+      if (this.skipProgress >= 1) {
         this.skipProgress = 0;
-        this.story.skip(); // chiama onFinish -> finish()
+        if (this.phase === 'zoom') this.skipZoom();
+        else if (this.story) this.story.skip(); // chiama onFinish -> finish()
       }
     }
   }

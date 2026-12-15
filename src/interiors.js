@@ -11,10 +11,14 @@ import { seededRandom } from './birthdata.js';
 import { tr } from './i18n.js';
 import { buildSportsHall, buildStadium } from './sportscenes.js';
 import { buildDanceSchool, buildMusicLab } from './arts.js';
+import { buildQuizRoom, buildLabQuizCorner } from './quizroom.js';
+import { QUIZ_TEC } from './musicquiz.js';
 import { buildPastry, buildFlorist, buildTobacco } from './townshops.js';
 import { buildSansevero } from './naples.js';
 import { buildCarriage } from './carriage.js';
 import { buildHotel } from './hotel.js';
+import { buildShowroom } from './showroom.js';
+import { buildDmvInterior } from './dmv.js';
 
 export const INTERIOR_ORIGIN = new THREE.Vector3(4000, 0, 4000);
 /** Garage di casa: 4 box affiancati, muso verso la serranda (+Z). */
@@ -178,7 +182,8 @@ export class Interior {
     this.staticMaterial = staticMaterial;
     this.door = door;
     this.ctx = ctx;
-    this.rng = seededRandom((ctx.seed ^ door.type.length * 7919) >>> 0);
+    // Case degli amici (multiplayer): ogni casella ha il suo arredo (le altre porte non cambiano: slot assente = 0)
+    this.rng = seededRandom((ctx.seed ^ door.type.length * 7919 ^ (door.slot ?? 0) * 104729) >>> 0);
     this.group = new THREE.Group();
     this.group.position.copy(INTERIOR_ORIGIN);
     this.bodies = [];
@@ -195,13 +200,17 @@ export class Interior {
     this.group.updateMatrixWorld(true);
   }
 
-  /** Punto di comparsa (coordinate mondo) rivolto verso l'interno. */
+  /** Punto di comparsa (coordinate mondo) rivolto verso l'interno (spawnLocal se il costruttore lo sposta). */
   get spawn() {
+    const s = this.spawnLocal;
+    if (s) return { x: INTERIOR_ORIGIN.x + s.x, z: INTERIOR_ORIGIN.z + s.z, facing: s.facing ?? Math.PI };
     return { x: INTERIOR_ORIGIN.x, z: INTERIOR_ORIGIN.z + this.size.d / 2 - 3.2, facing: Math.PI };
   }
 
-  /** Punto della porta d'uscita (coordinate mondo). */
+  /** Punto della porta d'uscita (coordinate mondo; exitLocal se la porta non è al centro della parete). */
   get exitPoint() {
+    const e = this.exitLocal;
+    if (e) return { x: INTERIOR_ORIGIN.x + e.x, z: INTERIOR_ORIGIN.z + e.z };
     return { x: INTERIOR_ORIGIN.x, z: INTERIOR_ORIGIN.z + this.size.d / 2 - 0.6 };
   }
 
@@ -230,6 +239,44 @@ export class Interior {
     this.group.add(holder);
     this.luggageMesh = holder;
     this.interact(ix, iz, () => (holder.visible ? 'prendere la valigia (bagaglio a mano)' : 'lasciare qui la valigia'), 'luggage', {}, 1.25);
+  }
+
+  /**
+   * Armadio dei vestiti: zoccolo scuro, corpo, cornice, due ante (specchio su quella destra) con le maniglie
+   * vicino alla fuga centrale, un collider unico. Il punto [E] è davanti alle ante (azione 'wardrobe': la scelta
+   * dei vestiti, disponibile solo a casa tua). rotY = verso in cui guardano le ante.
+   */
+  wardrobe(x, z, rotY = 0, { w = 1.4, color = 0x6b4a32, metal = 0x9a8f80 } = {}) {
+    const D = 0.6, H = 2.15;
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    g.rotation.y = rotY;
+    const wood = std(color, { roughness: 0.55 });
+    const dark = std(new THREE.Color(color).multiplyScalar(0.55).getHex(), { roughness: 0.7 });
+    const grip = std(metal, { metalness: 0.85, roughness: 0.3 });
+    const glass = std(0xdfe6ea, { metalness: 1, roughness: 0.04 });
+    const part = (geo, mat, px, py, pz, shadow = false) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(px, py, pz);
+      m.castShadow = shadow;
+      m.receiveShadow = true;
+      g.add(m);
+      return m;
+    };
+    part(new THREE.BoxGeometry(w - 0.06, 0.08, D - 0.08), dark, 0, 0.04, -0.02);
+    part(new THREE.BoxGeometry(w, H - 0.13, D), wood, 0, 0.08 + (H - 0.13) / 2, 0, true);
+    part(new THREE.BoxGeometry(w + 0.06, 0.05, D + 0.04), wood, 0, H - 0.025, 0.01);
+    const dw = w / 2 - 0.03, dh = H - 0.27;
+    for (const s of [-1, 1]) {
+      part(new THREE.BoxGeometry(dw, dh, 0.025), wood, s * (w / 4), 0.14 + dh / 2, D / 2 + 0.0125);
+      part(new THREE.BoxGeometry(0.022, 0.3, 0.025), grip, s * 0.06, 1.1, D / 2 + 0.04);
+    }
+    part(new THREE.PlaneGeometry(dw - 0.16, dh - 0.4), glass, w / 4, 0.14 + dh / 2, D / 2 + 0.026);
+    this.group.add(g);
+    this.addBody(w, H, D, x, H / 2, z, rotY);
+    const fx = Math.sin(rotY), fz = Math.cos(rotY);
+    this.interact(x + fx * (D / 2 + 0.6), z + fz * (D / 2 + 0.6), 'aprire l\'armadio (vestiti)', 'wardrobe', {}, 1.2);
+    return g;
   }
 
   /* ---------- Helper di costruzione (coordinate locali) ---------- */
@@ -477,44 +524,6 @@ export class Interior {
     leaves.castShadow = true;
   }
 
-  car(x, z, rotY, color, y = 0) {
-    const g = new THREE.Group();
-    const paint = new THREE.MeshPhysicalMaterial({ color, metalness: 0.6, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.08 });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.7, 4.4), paint);
-    body.position.y = 0.72;
-    const hood = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.12, 1.3), paint);
-    hood.position.set(0, 1.1, 1.45);
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.62, 2.1), new THREE.MeshPhysicalMaterial({ color: 0x18212b, metalness: 0.3, roughness: 0.05, clearcoat: 1 }));
-    cabin.position.set(0, 1.38, -0.25);
-    g.add(body, hood, cabin);
-    const tire = std(0x111111, { roughness: 0.9 });
-    const rim = std(0xbfc4c9, { metalness: 0.9, roughness: 0.25 });
-    for (const [wx, wz] of [[-0.95, 1.4], [0.95, 1.4], [-0.95, -1.4], [0.95, -1.4]]) {
-      const t = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.26, 18), tire);
-      t.rotation.z = Math.PI / 2;
-      t.position.set(wx, 0.36, wz);
-      const r = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.27, 12), rim);
-      r.rotation.z = Math.PI / 2;
-      r.position.copy(t.position);
-      g.add(t, r);
-    }
-    const headMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff4d8, emissiveIntensity: 1.2 });
-    const tailMat = new THREE.MeshStandardMaterial({ color: 0x550000, emissive: 0xff2020, emissiveIntensity: 0.8 });
-    for (const sx of [-0.65, 0.65]) {
-      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.14, 0.05), headMat);
-      hl.position.set(sx, 0.86, 2.21);
-      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.12, 0.05), tailMat);
-      tl.position.set(sx, 0.86, -2.21);
-      g.add(hl, tl);
-    }
-    g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-    g.position.set(x, y, z);
-    g.rotation.y = rotY;
-    this.group.add(g);
-    this.addBody(1.95, 1.7, 4.45, x, y + 0.85, z, rotY);
-    return g;
-  }
-
   update(dt) {
     this.time += dt;
     for (const a of this.animators) a(this.time, dt);
@@ -564,7 +573,7 @@ export function addBlessingSigns(I, size, tier) {
   I.blessingSigns = g;
 }
 
-function decorateHome(I, w, d, h, tier) {
+function decorateHome(I, w, d, h, tier, clockX = 1.2) {
   const rng = I.rng;
   const poor = tier === 'poor';
   const frameMat = std(tier === 'rich' ? 0xc9a646 : 0x2b2522, { metalness: tier === 'rich' ? 0.8 : 0, roughness: 0.4 });
@@ -619,7 +628,7 @@ function decorateHome(I, w, d, h, tier) {
     for (let i = 0; i < 12; i++) { const a = (i / 12) * Math.PI * 2; g.fillRect(s / 2 + Math.sin(a) * 50 - 2, s / 2 - Math.cos(a) * 50 - 2, 4, 4); }
     g.lineWidth = 5; g.beginPath(); g.moveTo(s / 2, s / 2); g.lineTo(s / 2 + 20, s / 2 - 26); g.moveTo(s / 2, s / 2); g.lineTo(s / 2 - 34, s / 2 + 6); g.stroke();
   });
-  I.mesh(new THREE.CircleGeometry(0.2, 32), std(0xffffff, { map: clockTex, roughness: 0.5 }), 1.2, 2.1, -d / 2 + 0.02);
+  I.mesh(new THREE.CircleGeometry(0.2, 32), std(0xffffff, { map: clockTex, roughness: 0.5 }), clockX, 2.1, -d / 2 + 0.02);
   // Mensola con soprammobili sopra il divano e piante per tutte le case tranne la più povera
   if (!poor) {
     I.box(1.4, 0.04, 0.22, std(0x6b4a32), -w / 2 + 0.13, 1.85, 0.6, { rotY: Math.PI / 2 });
@@ -638,7 +647,12 @@ const BUILDERS = {
   sports: (I, ctx) => buildSportsHall(I, ctx),
   stadium: (I, ctx) => buildStadium(I, ctx),
   dance: (I) => buildDanceSchool(I),
-  music: (I) => buildMusicLab(I),
+  music: (I) => {
+    const size = buildMusicLab(I);
+    buildLabQuizCorner(I); // banchetto del professore di Tecnologia Musicale e porta dell'aula computer
+    return size;
+  },
+  quizroom: (I) => buildQuizRoom(I, QUIZ_TEC),
   pastry: (I) => buildPastry(I),
   florist: (I) => buildFlorist(I),
   tobacco: (I) => buildTobacco(I),
@@ -646,6 +660,14 @@ const BUILDERS = {
   /* ---------------- TRENO E ALBERGO (carriage.js) ---------------- */
   carriage: (I, ctx) => buildCarriage(I, ctx),
   hotel: (I, ctx) => buildHotel(I, ctx),
+  /* ---------------- CONCESSIONARI A PIÙ PIANI (showroom.js) ---------------- */
+  garage: (I, ctx) => buildShowroom(I, 'garage', ctx),
+  motodealer: (I, ctx) => buildShowroom(I, 'motodealer', ctx),
+  bikeshop: (I, ctx) => buildShowroom(I, 'bikeshop', ctx),
+  /* ---------------- MOTORIZZAZIONE CIVILE (dmv.js) ---------------- */
+  dmv: (I, ctx) => buildDmvInterior(I, ctx, { std, TEX }),
+  /* ---------------- CASA DI UN AMICO (multiplayer): la casa di famiglia del suo salvataggio ---------------- */
+  mphome: (I, ctx) => BUILDERS.home(I, { ...ctx, familyId: I.door.familyId || ctx.familyId, blessed: false }),
   /* ---------------- CASA / APPARTAMENTO ---------------- */
   home(I, ctx) {
     const tier = ctx.familyId;
@@ -723,6 +745,13 @@ const BUILDERS = {
     }
     // Valigia per i viaggi, accanto alla porta d'ingresso
     I.luggageCorner(-1.55, d / 2 - 0.3, Math.PI / 2, -1.55, d / 2 - 1.0);
+    // Armadio dei vestiti sulla parete di fondo, tra la cucina e la zona notte
+    const wardW = tier === 'rich' ? 1.8 : 1.4;
+    I.wardrobe(0.85, -d / 2 + 0.31, 0, {
+      w: wardW,
+      color: { rich: 0xeae4d8, middle: 0x6b4a32, worker: 0x8c6a4a, poor: 0x7a6a55 }[tier] || 0x6b4a32,
+      metal: tier === 'rich' ? 0xc9a646 : 0x9a8f80,
+    });
     // Calendario da parete
     I.calendar(-w / 2 + 0.03, 1.65, -d / 2 + 2.0, Math.PI / 2);
     I.interact(-w / 2 + 1.0, -d / 2 + 2.0, 'guardare il calendario', 'calendar', {}, 1.2);
@@ -741,7 +770,7 @@ const BUILDERS = {
         stain.castShadow = false;
       }
     }
-    decorateHome(I, w, d, h, tier);
+    decorateHome(I, w, d, h, tier, 0.85 + wardW / 2 + 0.35);
     // Casa benedetta a Pasqua: crocifisso con il ramoscello d'ulivo (solo nella casa principale)
     if (ctx.blessed && I.door.type === 'home') addBlessingSigns(I, { w, d, h }, tier);
     // Porta interna verso il garage (solo nella casa principale: il garage è accanto alla sua porta)
@@ -881,55 +910,6 @@ const BUILDERS = {
     I.interact(4.6, 3.6, 'fare acquisti alla cassa', 'shop', { shop: 'market' }, 1.8);
     // Cestini
     for (let i = 0; i < 3; i++) I.box(0.5, 0.35, 0.35, std(0xd62828, { roughness: 0.6 }), 6.2, 0.18 + i * 0.3, 4.6, { solid: i === 0 });
-    return { w, d, h };
-  },
-
-  /* ---------------- OFFICINA / CONCESSIONARIA ---------------- */
-  garage(I, ctx) {
-    const rng = I.rng;
-    const w = 22, d = 17, h = 6;
-    const floorTex = TEX.concrete(0x8d8a84, rng, 3, 3, 16);
-    const floorMat = std(0xffffff, { map: floorTex, bumpMap: floorTex, bumpScale: 0.8, roughness: 0.75 });
-    const wallTex = TEX.concrete(0xb8b5ae, rng, 4, 1, 3);
-    const wallMat = std(0xffffff, { map: wallTex, bumpMap: wallTex, bumpScale: 0.5, roughness: 0.9 });
-    I.room({ w, d, h, floorMat, wallMat, ceilMat: std(0x55595e, { roughness: 1 }), trim: 0x2b3a4a });
-    I.ambient(0xe9f2ff, 0x5a5650, 0.45);
-    for (const x of [-6, 0, 6]) I.light(x, h - 0.6, -1, 0xf0f6ff, 30, { fixture: 'pendant', shadow: x === 0 });
-    I.sign('OFFICINA & CONCESSIONARIA', '#8fd0ff', 8, 0.9, 0, h - 1.2, -d / 2 + 0.02, 0);
-    // Pedana espositiva
-    const podium = std(0xf2f2f2, { roughness: 0.25 });
-    I.box(16, 0.15, 6.5, podium, 0, 0.075, -4.4, { solid: true });
-    const colors = [0xb3121d, 0x1d3f8f, 0xf2f2f2, 0x1a1a1a];
-    I.car(-5.5, -4.4, 0.35, colors[Math.floor(rng() * colors.length)], 0.15);
-    I.car(0, -4.4, 0, colors[Math.floor(rng() * colors.length)], 0.15);
-    I.car(5.5, -4.4, -0.35, colors[Math.floor(rng() * colors.length)], 0.15);
-    for (let i = 0; i < 3; i++) {
-      const price = 16000 + Math.floor(rng() * 60) * 1000;
-      I.sign(`€ ${price.toLocaleString('it-IT')}`, '#f0b43c', 1.4, 0.35, -5.5 + i * 5.5, 0.6, -0.9, 0);
-    }
-    // Ponte sollevatore con auto
-    const liftMat = std(0xd9a62b, { metalness: 0.5, roughness: 0.4 });
-    for (const sx of [-1.4, 1.4]) I.box(0.3, 2.6, 0.3, liftMat, 6.5 + sx, 1.3, 3.2, { solid: true });
-    I.box(3.2, 0.12, 4.6, liftMat, 6.5, 1.55, 3.2);
-    I.car(6.5, 3.2, 0, 0x6b7076, 1.62);
-    // Banco attrezzi, pneumatici
-    I.box(4, 0.9, 0.8, std(0x8a2b2b, { metalness: 0.4, roughness: 0.5 }), -w / 2 + 2.5, 0.45, 2.5, { solid: true, shadow: true });
-    I.box(4, 1.6, 0.06, std(0x3a3d40, { metalness: 0.5 }), -w / 2 + 2.5, 1.9, 2.1);
-    for (let i = 0; i < 8; i++) I.box(0.05, 0.3, 0.04, std(0xbfc4c9, { metalness: 0.9, roughness: 0.2 }), -w / 2 + 1 + i * 0.4, 1.9, 2.15);
-    const tire = std(0x151515, { roughness: 0.9 });
-    for (let s = 0; s < 2; s++) for (let i = 0; i < 4; i++) {
-      I.mesh(new THREE.TorusGeometry(0.3, 0.13, 10, 20), tire, -w / 2 + 1 + s * 0.9, 0.13 + i * 0.26, 5.5).rotation.x = Math.PI / 2;
-    }
-    I.addBody(1.8, 1.1, 0.8, -w / 2 + 1.45, 0.55, 5.5);
-    I.npc({ skin: I.randomSkin(), shirt: 0x2b4a6e, pants: 0x2b4a6e, hair: 0x1b1410, sex: 'm' }, 3.8, 3.4, -1.2);
-    I.npc({ skin: I.randomSkin(), shirt: 0xf2f2f2, pants: 0x22262e, hair: 0x2a2018, sex: rng() < 0.5 ? 'm' : 'f', sleeves: 'long' }, -2.5, -0.2, 0.4);
-    I.interact(-2.5, 1.0, 'parlare con il venditore', 'dealer', {}, 1.9);
-    // Secondo addetto: valutazione e ritiro dell'usato (vendi i tuoi veicoli)
-    I.box(1.6, 0.95, 0.7, std(0xe9ecef, { roughness: 0.35 }), 3.2, 0.475, -0.6, { solid: true, shadow: true });
-    I.box(0.5, 0.32, 0.03, std(0x111214, { metalness: 0.4, roughness: 0.3 }), 3.2, 1.12, -0.75);
-    I.sign('RITIRO USATO', '#7dff9a', 1.6, 0.32, 3.2, 1.75, -0.95, 0, 'rgba(8,30,16,0.95)');
-    I.npc({ skin: I.randomSkin(), shirt: 0x1f2f55, pants: 0x22262e, hair: 0x4a2f1d, sex: rng() < 0.5 ? 'm' : 'f', sleeves: 'long', glasses: true }, 3.2, -1.35, 0);
-    I.interact(3.2, 0.4, 'vendere un tuo veicolo (ritiro usato)', 'sellcar', {}, 1.6);
     return { w, d, h };
   },
 
@@ -1253,7 +1233,6 @@ const BUILDERS = {
     I.npc({ shirt: 0x1d1e22, pants: 0x1d1e22, sex: 'f', hairStyle: 'bun', sleeves: 'long' }, w / 2 - 2, 4.4, Math.PI);
     I.sign('BOUTIQUE · NUOVA COLLEZIONE', '#3a2a4a', 4.4, 0.5, 0, h - 0.4, -d / 2 + 0.03, 0, 'rgba(250,246,240,0.95)');
     I.interact(w / 2 - 2, 2.6, 'comprare vestiti e accessori', 'shop', { shop: 'clothing' }, 1.8);
-    I.interact(-w / 2 + 1.0, 3.2, 'cambiarti allo specchio', 'wardrobe', {}, 1.5);
     return { w, d, h };
   },
 
@@ -1767,6 +1746,7 @@ function buildHouseVariant(I, variant, hsh) {
     for (let i = 0; i < 18; i++) I.box(0.06, 0.28, 0.22, std([0xb3122a, 0x2f4a6b, 0xd6a73a, 0x2f855a][i % 4]), w / 2 - 2.6 + (i % 9) * 0.25, 0.65 + Math.floor(i / 9) * 0.6, d / 2 - 1.2);
     I.plant(-w / 2 + 0.6, d / 2 - 0.7, 1.4);
     I.plant(w / 2 - 0.6, -d / 2 + 3.9, 1.1);
+    I.wardrobe(-3.2, -d / 2 + 0.31, 0, { w: 1.6, color: 0x2b2b2e, metal: 0xc9ced3 });
   } else if (variant === 'rustic') {
     // Travi a vista, camino acceso, tavolo in legno massello, credenza
     for (let i = -2; i <= 2; i++) I.box(0.25, 0.25, d, std(0x4a3324, { roughness: 0.8 }), i * 2.2, h - 0.15, 0);
@@ -1794,6 +1774,7 @@ function buildHouseVariant(I, variant, hsh) {
     for (const [x, z, r] of [[1.8, 0.7, 0], [3.0, 0.7, 0], [1.8, 2.1, Math.PI], [3.0, 2.1, Math.PI]]) I.chair(x, z, r, 0x5a3e2b);
     I.box(2.0, 1.0, 0.55, std(0x6b4a30, { roughness: 0.6 }), w / 2 - 1.2, 0.5, d / 2 - 2.4, { solid: true });
     houseBed(I, w / 2 - 1.3, -d / 2 + 1.3, 0x6b4a30, pick([0x8d6a4f, 0x4a5a3a, 0x8a3b3b], 4));
+    I.wardrobe(1.5, -d / 2 + 0.31, 0, { w: 1.6, color: 0x5a3e2b });
   } else if (variant === 'family') {
     // Parete divisoria con passaggio: zona giorno e cameretta con due letti singoli
     const px = 1.6;
@@ -1815,6 +1796,7 @@ function buildHouseVariant(I, variant, hsh) {
     for (const [x, z, r] of [[-1.5, -0.25, Math.PI], [-0.5, -0.25, Math.PI], [-1.5, -1.75, 0], [-0.5, -1.75, 0]]) I.chair(x, z, r, 0x5a3e2b);
     // Cameretta: letto dei genitori + due letti singoli colorati e giocattoli
     houseBed(I, w / 2 - 1.3, -d / 2 + 1.3, 0x6b4a32, 0x2f4a6b);
+    I.wardrobe(2.75, -d / 2 + 0.31, 0, { w: 1.4, color: 0xe9e4da, metal: 0xb9bec4 });
     for (const [x, c] of [[px + 0.9, 0xd62828], [px + 0.9, 0x3a86ff]].slice(0, 2)) {
       const z = c === 0xd62828 ? d / 2 - 1.4 : d / 2 - 2.6;
       I.box(1.9, 0.35, 0.9, std(0xf2f2f2, { roughness: 0.6 }), x + 0.6, 0.175, z, { solid: true });
@@ -1849,6 +1831,7 @@ function buildHouseVariant(I, variant, hsh) {
     I.box(4.0, 0.9, 0.65, kitchen, -w / 2 + 2.3, 0.45, -d / 2 + 0.33, { solid: true, shadow: true });
     I.box(4.06, 0.05, 0.7, std(0x111111, { roughness: 0.15 }), -w / 2 + 2.3, 0.925, -d / 2 + 0.35);
     houseBed(I, w / 2 - 1.4, -d / 2 + 1.4, 0x1d1d1f, pick([0xd8c8ad, 0x2f4a6b], 6));
+    I.wardrobe(2.0, -d / 2 + 0.31, 0, { w: 1.3, color: 0xf4f2ee, metal: 0x1d1d1f });
     I.plant(-w / 2 + 0.6, d / 2 - 0.6, 1.5);
     I.plant(w / 2 - 0.6, -d / 2 + 3.2, 1.3);
   }

@@ -3,7 +3,7 @@
 // telemetria (marcia, giri, settori, delta, grafico della velocità) e podio con trofei per i primi 3.
 import * as THREE from 'three';
 import { Vehicle, DetailBatch, SPECS } from './vehicle.js';
-import { VEHICLE_MODELS } from './items.js';
+import { VEHICLE_MODELS, registerPrices } from './items.js';
 import { CIRCUIT, TEAMS, PLAYER_TEAM, trackData, TRACK_TYPES, CLASSIC_LAYOUT } from './circuit.js';
 import { makePerson, HumanAnimator, randomLook, makeHelmet } from './characters.js';
 import { PodiumCeremony } from './sportscenes.js';
@@ -26,6 +26,8 @@ export const SERIES = {
     prizes: [6000, 3500, 2000], gap: 5, wide: 0.6, len: 2.4, desc: 'Prototipo da 300 km/h: pieghe estreme, impennate e casco da gara.',
   },
 };
+// Iscrizione e prove secondo il prestigio della città (i premi restano uguali ovunque)
+for (const s of Object.values(SERIES)) registerPrices(s, ['fee', 'practice']);
 /** Moltiplicatore dei premi per difficoltà. */
 export const PRIZE_MULT = { facile: 0.6, media: 1, difficile: 1.5 };
 /** Aura (esatta) e Felicità per il podio. */

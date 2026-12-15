@@ -8,7 +8,9 @@ const VERSION = 1;
 export const SaveSystem = {
   load() {
     try {
-      const raw = localStorage.getItem(saveKey());
+      const key = saveKey();
+      if (!key) return null;
+      const raw = localStorage.getItem(key);
       if (!raw) return null;
       const data = JSON.parse(raw);
       if (!data || data.version !== VERSION || !data.character || !data.player) return null;
@@ -24,8 +26,10 @@ export const SaveSystem = {
 
   save(data) {
     try {
+      const key = saveKey();
+      if (!key) return false; // account cancellato in un'altra scheda: niente salvataggi altrove
       const payload = { ...data, version: VERSION, savedAt: Date.now() };
-      localStorage.setItem(saveKey(), JSON.stringify(payload));
+      localStorage.setItem(key, JSON.stringify(payload));
       return true;
     } catch (e) {
       console.warn('[SaveSystem] salvataggio non riuscito', e);
@@ -34,7 +38,7 @@ export const SaveSystem = {
   },
 
   clear() {
-    try { localStorage.removeItem(saveKey()); } catch (e) { /* storage non disponibile */ }
+    try { const key = saveKey(); if (key) localStorage.removeItem(key); } catch (e) { /* storage non disponibile */ }
   },
 };
 

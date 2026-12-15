@@ -11,11 +11,11 @@ import { loadSettings, pixelRatioFor, MOBILE } from './settings.js';
 import { models } from './models.js';
 import { initI18n } from './i18n.js';
 import { SaveSystem } from './save.js';
-import { getCity } from './birthdata.js';
+import { getCity, setAvoidNames } from './birthdata.js';
 import { multiplayer } from './multiplayer.js';
 import { mpPanel } from './mpui.js';
 import { initPwa, installScreenClosed } from './pwa.js';
-import { authScreen, logout } from './auth.js';
+import { authScreen, saveKey, suspendSession, resumeSession, currentUser } from './auth.js';
 
 window.__SFP_BOOTED = true;
 // Lingua (IT/EN): traduzione automatica di tutta l'interfaccia, prima di mostrare qualsiasi schermata
@@ -54,6 +54,8 @@ renderer.toneMappingExposure = 1.0; // il gioco la regola in base all'ora (DayCy
 renderer.shadowMap.enabled = true;
 // Smartphone e tablet: PCF semplice (un campionamento in meno per pixel); su PC ombre morbide
 renderer.shadowMap.type = MOBILE ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+// Smartphone e tablet: interfaccia dedicata (testi per il touch, impostazioni solo da telefono, layout compatto)
+document.documentElement.classList.toggle('mobile', MOBILE);
 
 const space = new SpaceScene(renderer);
 
@@ -78,10 +80,16 @@ async function switchAccount() {
   if (app.state !== 'menu') return;
   app.state = 'auth';
   mpPanel.close(true);
-  if (multiplayer.role || multiplayer.peer) multiplayer.leave('left');
   await menu.hide();
-  logout();
-  await authScreen.open('login');
+  // Si esce subito (come prima), ma «Indietro» rientra nello stesso account senza rifare l'accesso
+  const before = suspendSession();
+  const res = await authScreen.open('login', { back: before ? before.name : null });
+  if (res && res.back) resumeSession(before);
+  // Account diverso: la stanza multiplayer era dell'account di prima
+  const now = currentUser();
+  if (!before || !now || now.toLowerCase() !== before.name.toLowerCase()) {
+    if (multiplayer.role || multiplayer.peer) multiplayer.leave('left');
+  }
   app.state = 'menu';
   menu.show();
 }
@@ -95,7 +103,29 @@ function openMultiplayerFromMenu() {
   });
 }
 
+/**
+ * Nomi dei personaggi già in uso: gli altri salvataggi di questo dispositivo (altri account) e gli amici della stanza
+ * multiplayer. Il nuovo personaggio avrà un nome diverso, anche se nasce nella stessa città.
+ */
+function usedCharacterNames() {
+  const out = [];
+  const own = saveKey();
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith('sfp_save_') || key === own || key.endsWith('_legacy')) continue;
+      try {
+        const c = JSON.parse(localStorage.getItem(key)).character;
+        if (c && c.name) out.push(`${c.name} ${c.surname || ''}`);
+      } catch (e) { /* salvataggio illeggibile */ }
+    }
+  } catch (e) { /* storage non disponibile */ }
+  if (multiplayer.inRoom) for (const rec of multiplayer.peers.values()) if (rec.cn) out.push(rec.cn);
+  return out;
+}
+
 function startNewGame(sex) {
+  setAvoidNames(usedCharacterNames());
   app.intro = new Intro({
     renderer,
     space,

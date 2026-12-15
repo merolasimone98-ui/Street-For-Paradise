@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { audio } from './audio.js';
 import { formatMoney } from './birthdata.js';
+import { onCityPrices } from './items.js';
 import { tr } from './i18n.js';
 import { fadeTo, disposeObject3D } from './ui.js';
 import { SceneBase } from './sportscenes.js';
@@ -21,7 +22,8 @@ export const DANCE_PER_WEEK = 3;
 export const DANCE_SECONDS = 15;
 export const MUSIC_PER_WEEK = 3;
 export const MUSIC_SECONDS = 10;
-export const MUSIC_RENT = 50;
+export let MUSIC_RENT = 50; // a Napoli; adeguato al prestigio della città
+onCityPrices((price) => { MUSIC_RENT = price(50); });
 /** Musicisti NPC: durata dell'esecuzione (s), quanti al massimo insieme, passo (m/s). */
 export const NPC_PLAY_SECONDS = 15;
 const NPC_MAX = 2;
@@ -1259,7 +1261,8 @@ class LabCrew {
     if (this.timer <= 0) {
       this.timer = 7 + Math.random() * 9;
       const max = this.studio.lessonKind ? 1 : NPC_MAX;
-      if (this.list.length < max) {
+      // hold: il professore di Tecnologia Musicale accompagna la classe (nessun nuovo musicista sul percorso)
+      if (this.list.length < max && !this.hold) {
         const free = Object.keys(INSTRUMENTS).filter((k) => this.canUse(k));
         if (free.length) this.list.push(new LabMusician(this, free[Math.floor(Math.random() * free.length)]));
       }

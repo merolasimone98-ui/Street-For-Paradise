@@ -108,6 +108,9 @@ const POOLS = {
   },
 };
 
+/* Paesi che condividono lingua e nomi con un vicino (San Marino e Vaticano → Italia, Monaco → Francia...). */
+const ALIAS = { SM: 'IT', VA: 'IT', MC: 'FR', AT: 'DE', CH: 'DE', LI: 'DE' };
+
 let current = POOLS.IT;
 let cityPool = null;
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
@@ -115,7 +118,9 @@ const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 /** Imposta la nazione dei nomi a partire dall'id della città di gioco (usa anche i nomi tipici della città). */
 export function setNameCity(cityId) {
   const city = getCity(cityId);
-  current = POOLS[city.code] || POOLS.IT;
+  // Nazioni senza pool proprio: quello della lingua del posto, altrimenti i nomi tipici della città (birthdata)
+  current = POOLS[city.code] || POOLS[ALIAS[city.code]]
+    || { m: city.names.m, f: city.names.f, s: city.surnames, nick: city.nick || POOLS.IT.nick };
   cityPool = city.names ? { m: city.names.m || [], f: city.names.f || [], s: city.surnames || [] } : null;
 }
 
@@ -135,6 +140,21 @@ export function localSurname() {
 /** Nome e cognome locali. */
 export function localFullName(sex = 'm') {
   return `${localFirstName(sex)} ${localSurname()}`;
+}
+
+/**
+ * Nomi e cognomi possibili per un nuovo personaggio nato in una città: quelli tipici della città (birthdata) più quelli
+ * della sua nazione. Più scelta = meno amici con lo stesso nome quando si nasce nella stessa città.
+ */
+export function birthNamePool(cityId, sex = 'm') {
+  const city = getCity(cityId);
+  const k = sex === 'f' ? 'f' : 'm';
+  const nation = POOLS[city.code] || POOLS[ALIAS[city.code]] || null;
+  const uniq = (a) => [...new Set(a.filter(Boolean))];
+  return {
+    first: uniq([...((city.names && city.names[k]) || []), ...(nation ? nation[k] : [])]),
+    last: uniq([...(city.surnames || []), ...(nation ? nation.s : [])]),
+  };
 }
 
 /** Soprannome da strada (spacciatori), nella lingua del posto. */

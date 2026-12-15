@@ -44,8 +44,11 @@ Su schermi touch compaiono da soli i comandi a sfioramento (su PC restano nascos
 | 💬 | Chat con gli amici (solo in una stanza multiplayer) |
 | GAS · FRENO | Accelera · frena/retromarcia |
 | 📯 · 💡 | Clacson · abbaglianti |
+| ⬅ · ⚠ · ➡ (alla guida) | Freccia sinistra · quattro frecce · freccia destra (bici e monopattini: solo ⬅ ➡) |
 | IMPENNA · STOPPIE | Solo su moto, motorini e bici |
 | M− · M+ | Marcia giù/su con il cambio manuale |
+| MIRA · SPARA (pistola in mano) | Mira (tocca di nuovo per smettere) · spara |
+| Tieni premuto lo schermo (intro) | Salta il filmato della nascita e la panoramica 0-18 anni |
 
 ## Comandi
 
@@ -63,18 +66,46 @@ Su schermi touch compaiono da soli i comandi a sfioramento (su PC restano nascos
 | Ctrl sinistro + S | Stoppie (ruota posteriore sollevata) |
 | H | Clacson (tocco breve o tenuto premuto) |
 | T | Abbaglianti |
+| Z · X · C (alla guida) | Freccia sinistra · quattro frecce · freccia destra (si spengono da sole dopo la svolta) |
 | R (in auto) | Radio: cambia stazione / spegni |
 | Rotella avanti (in auto) | Prima persona con abitacolo |
-| ESC | Mappa · Impostazioni · Statistiche (Aura) |
-| C | Scheda personaggio |
-| V (tenuto premuto) | Salta la panoramica 0-18 anni |
+| ESC | Mappa (zoom, ricerca dei luoghi, navigatore) · Impostazioni · Statistiche (Aura) · Pausa con l'elenco completo dei comandi |
+| C (a piedi) | Scheda personaggio |
+| V (tenuto premuto) | Salta il viaggio dall'universo e la panoramica 0-18 anni |
 | C (all'Autodromo) | Cambia inquadratura durante prove e gare |
 | F (all'Autodromo) | Fine prove libere / ritiro dalla gara (premi due volte) |
 | E (in stazione, sul treno) | Sali sul treno in imbarco · durante il viaggio: mostra il biglietto o salta il viaggio |
 | T (a piedi) · Y · Invio | Multiplayer: apri la chat con gli amici della stanza (Invio invia, Esc annulla) |
+| E tenuto premuto (seduto al PC dell'aula) | Accendi il computer · poi E usa il PC, F ti alza (non durante il test) |
+| 1-4 / A-D · ◀ ▶ · Invio (in QUIZ TEC) | Scegli la risposta · domanda precedente/successiva · avanti e consegna · Esc ti allontana dallo schermo |
 
 ## Novità
 
+- **Mappa con zoom e navigatore**: nella mappa (ESC) ingrandisci con + e −, con la rotellina o con due dita sul telefono, e trascini per spostarti. Tocca un simbolo, un amico o un punto qualsiasi: compare la distanza su strada e «📍 Avvia navigatore». Frecce rosa scorrono sull'asfalto verso la meta, il percorso compare sulla minimappa e il riquadro GPS indica la prossima svolta (anche alle rotatorie) e quanta strada manca; se sbagli strada il percorso si ricalcola, all'arrivo il navigatore si spegne da solo.
+- **Ricerca in tutti gli elenchi**: un campo «Cerca…» sopra gli elenchi di negozi, concessionari, banca, inventario, app del telefono e luoghi della mappa. Scrivi e la lista si filtra mentre digiti (maiuscole e accenti non contano); Esc cancella la ricerca.
+- **Cambia account con Indietro**: «Cambia account / Esci» apre la schermata di accesso con il tasto «← Indietro» (anche Esc): torni al menu con lo stesso account senza rifare l'accesso.
+- **Testimoni**: ogni reato toglie Aura come prima, ma la polizia arriva solo se qualcuno ti vede. Un passante o un automobilista che ti nota (di notte si vede meno lontano, i palazzi coprono, spari e antifurti fanno girare tutti) prende il telefono e chiama il 112: in alto compare «Un testimone chiama la polizia» con la barra della chiamata. Se nessuno ti ha visto: «Nessun testimone». Se è la polizia a vederti, le stelle arrivano subito.
+- **Telefono come esperienza dedicata**: su smartphone e tablet tieni premuto lo schermo per saltare il filmato della nascita (anche il viaggio dall'universo) e la panoramica 0-18 anni. Nelle Impostazioni, solo sul telefono, la sensibilità di movimento (joystick) e della visuale; con la pistola in mano compaiono MIRA e SPARA.
+- **Stile nuovo e comandi solo quando servono**: interfaccia più curata (HUD in vetro scuro, tasti bianchi, barre arrotondate, colori del tramonto). Sparita la riga fissa dei comandi in basso: quando inizi a camminare, sali su un mezzo, impugni la pistola, sei ricercato o accendi il navigatore compaiono per qualche secondo solo i comandi di quel momento (tasti o pulsanti touch). L'elenco completo è in Pausa › «Comandi»; i suggerimenti si spengono nelle Impostazioni.
+- **Multiplayer, ognuno a casa sua**: tu e i tuoi amici non avete più lo stesso nome, anche se nascete nella stessa città (e nella stanza due nickname uguali diventano «Nome 2»). Chi nasce nella città dell'host ha la sua casa, con la sua porta sulla mappa, e ognuno riparte da dove si trovava nel proprio salvataggio: se tu fai *New Game* e un amico *Continua*, tu sei a casa tua e lui a casa sua.
+- **Passeggero**: in multiplayer premi F vicino al mezzo di un amico quasi fermo e sali come passeggero: dietro al pilota su moto, scooter e quad, accanto al guidatore o sul divanetto posteriore in auto (fino a 3 passeggeri). F per scendere quando il mezzo rallenta; se la moto cade, cadi anche tu.
+- **Niente pausa in multigiocatore**: con una stanza aperta il tempo non si ferma mai; l'ESC apre la mappa e il menu, con l'avviso «Multigiocatore: il gioco non si ferma».
+- **Chiesa con gli amici**: ognuno si siede in un posto diverso del banco, senza sovrapporsi.
+- **Grand Hotel**: a fine soggiorno (o quando vuoi) riconsegni la chiave alla reception con il check-out e ti rimborsano le notti non godute. Le finestre della hall si vedono da entrambi i lati: da dentro vedi la strada e gli amici che passano, da fuori vedi la hall e chi c'è dentro.
+- **Valigia**: si posa anche dall'inventario («Posa la valigia») quando sei a casa tua, e in albergo la lasci sul portavaligie della camera; resta dove l'hai lasciata anche uscendo e rientrando nel gioco e torna con te al check-out o quando riparti.
+- **Armadio di casa**: i vestiti non stanno più nell'inventario ma nell'armadio di casa (in ogni casa, anche quelle comprate): aprilo con E per scegliere cosa indossare. Alla boutique ciò che compri lo indossi subito e poi lo ritrovi nell'armadio.
+- **Si parte in bicicletta**: nella prima partita nel garage di casa ti aspetta una bici. I veicoli non si comprano più dal telefono: l'app Garage ti indica i rivenditori.
+- **Rivenditori a più piani**: Concessionario Auto (3 piani), Moto & Vespe (3 piani) e Bici & Monopattini (2 piani), con facciate a vetri, scale vere e ascensore con pulsantiere a ogni piano. Avvicinati a un mezzo esposto e premi [E]: scheda con targa, motore e potenza, velocità massima, accelerazione, cambio, massa, autonomia, prezzo, colori e patente richiesta. Prima di comprare passi dalla reception, dove controllano carta d'identità e patente. Nel salone delle auto c'è anche il banco del ritiro dell'usato.
+- **Motorizzazione ed esami**: prenoti l'esame allo sportello pagando la tariffa e scegliendo il giorno (chiusa la domenica e nei festivi), poi torni quel giorno per la teoria (vero/falso: AM 10 domande con massimo 3 errori, poi via via più difficile) e per la prova pratica nel piazzale: slalom tra i birilli, inversione, corridoio e STOP nel riquadro. AM con Vespa Special 50 a marce o Vespa 50 automatica (codice 78), A1 con Vespa Special 125 a marce, A2 con naked 650, A con sportiva 1000 (serve la A2), B1 con quad 125, B con utilitaria 3 porte. Se tocchi un birillo l'esame finisce e riprenoti dal giorno dopo, pagando metà se la teoria è ancora valida.
+- **Posti di blocco**: ogni tanto la polizia ferma i mezzi a motore. Senza la patente giusta: sequestro del veicolo, € 2.000 di multa, −10 Aura e una notte in carcere (il mezzo si ritira in officina solo con la patente). Con un veicolo rubato vieni arrestato; se tiri dritto ti inseguono.
+- **Frecce**: Z sinistra, X quattro frecce, C destra, con il ticchettio e la spia sul cruscotto; in bici e in monopattino si segnala con il braccio. Anche il traffico mette la freccia prima di svoltare.
+- **Multe e carro attrezzi**: passare con il rosso costa € 100 (mai in bici o in monopattino). Con il mezzo in panne chiami il «Carro attrezzi» dal telefono: preventivo, il carro arriva lungo le strade, l'operatore inclina il pianale, tira su il veicolo con il verricello e lo porta in officina, dove paghi la riparazione e lo ritiri. I veicoli rubati non si possono mettere in garage né salvare come tuoi.
+- **Quiz di Tecnologia Musicale**: nel Laboratorio Musicale il professore ti viene incontro e ti invita a un quiz con i suoi studenti. Se accetti segui la classe nell'aula computer (grande e luminosa, 18 PC numerati, 17 studenti, cattedra, finestre che cambiano con il giorno e la notte, sedie scorrevoli blu ciano), ti siedi al PC che ti assegna, tieni premuto E per accenderlo e apri QUIZ TEC: nome e cognome, 10 domande, 25 minuti con consegna automatica allo scadere. Poi si torna tutti al laboratorio e al banchetto il professore controlla il nome e ti dà la correzione con il voto: da 7 in su +5 Aura e € 500. Si può ripetere dal giorno di gioco successivo; se rifiuti, puoi parlargli più tardi.
+- **Abitacolo vero**: le auto hanno interni scuri (plancia, sedili, pannelli porta, montanti rivestiti, cielo), il sedile si regola su chi guida e la testa resta sotto il tetto; in prima persona si vedono volante, mani, leva del cambio, pedali, radio e quadro strumenti con velocità, giri, marcia e contachilometri. Lo stesso posto di guida vale per traffico, taxi e amici in multiplayer.
+- **Ruote e passaruota**: carrozzeria ridisegnata attorno alle ruote con sospensioni che inclinano la scocca; nessuna compenetrazione nemmeno con sterzo a fondo e assetto ribassato.
+- **Armi e mirino**: la pistola si impugna dritta e la canna segue la mira; mirino a quattro tacche che si allarga muovendosi e sparando, con X rossa quando colpisci. Caschi più dettagliati per ogni tipo.
+- **Piega in moto**: tenendo la sterzata si arriva alla piega massima in circa 1,2 secondi.
+- **Rotatorie, prestigio e tombe illustri**: cinque rotatorie in centro con un'opera sull'isola, prezzi secondo il prestigio di ogni capitale, «Viale degli Illustri» nei cimiteri. Corretto l'ingresso della stazione (le gambe non affondano più nel pavimento).
 - **Account**: accesso e registrazione all'apertura del gioco, salvataggi separati per ogni account, password protette con PBKDF2, blocco dopo 5 tentativi errati, «Resta connesso», cambio password ed eliminazione dell'account; il nickname del multiplayer parte dal nome utente.
 - **Un circuito diverso per ogni città**: 18 tracciati di F1 e MotoGP con curve, rettilinei e ambientazione propri. Cittadini (tra i palazzi, muri e reti: New York, Mumbai, Seul, Los Angeles), costieri (porticciolo con barche, faro e palme: Napoli, Rio, Lagos, Sydney, Istanbul), veloci (paraboliche sopraelevate e pini: Berlino, Il Cairo, Londra, Johannesburg) e tecnici (tornanti, chicane, cordoli alti e tribune extra: Tokyo, Città del Messico, Mosca, Buenos Aires, Parigi). Scheda del tracciato all'Ufficio Gare, giri in base alla lunghezza, record separati per ogni circuito.
 - **Bandiera a scacchi**: a fine gara un commissario con il cappello ufficiale F1 o MotoGP sventola la bandiera sul traguardo, con l'inquadratura TV dell'arrivo.

@@ -317,7 +317,8 @@ export class NpcManager {
     let screams = 0;
     for (const n of this.pedestrians) {
       const d = Math.hypot(n.pos.x - x, n.pos.z - z);
-      if (d > radius || n.inConversation) continue;
+      // Chi sta chiamando il 112 (witness.js) resta fermo al telefono
+      if (d > radius || n.inConversation || n.calling) continue;
       const wasFleeing = n.fleeT > 0;
       n.fleeT = 8 + Math.random() * 4;
       n.reactT = 0;

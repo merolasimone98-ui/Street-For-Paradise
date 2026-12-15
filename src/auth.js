@@ -65,6 +65,8 @@ export function userExists(name) {
 // Il token (16 byte casuali) è anche sull'account: «Esci / Cambia account» lo toglie e ogni copia della sessione decade.
 const OLD_SESSION_KEY = 'sfp_session_v1'; // sessione delle versioni precedenti (solo nome utente): convertita al volo
 let active = null; // nome dell'account connesso (come scritto alla registrazione)
+// L'account di questa scheda è stato cancellato da un'altra scheda: nessun ripiego sulla sessione di un altro account
+let orphan = false;
 
 function storages() {
   const out = [];
@@ -143,9 +145,14 @@ function migrateOldSession() {
 export function currentUser() {
   if (active) {
     const { rec } = findUser(active);
-    if (rec && typeof rec.token === 'string') return active;
+    // Un «Esci» fatto in un'altra scheda toglie il token dell'account: questa scheda resta comunque sul suo account
+    // (non passa mai in silenzio all'account dell'altra scheda, che riceverebbe il salvataggio di questa partita)
+    if (rec) return active;
+    active = null;
+    orphan = true;
+    return null;
   }
-  active = null;
+  if (orphan) return null;
   migrateOldSession();
   for (const st of storages()) {
     const d = readJson(st, SESSION_KEY);
@@ -166,19 +173,61 @@ export function hasActiveSession() {
 
 /** Chiave del salvataggio della partita per l'account connesso (senza account: il vecchio salvataggio unico). */
 export function saveKey(name = currentUser()) {
-  return name ? `sfp_save_${keyOf(name)}` : LEGACY_SAVE;
+  if (!name) return orphan ? null : LEGACY_SAVE; // account cancellato altrove: questa scheda non salva più
+  return `sfp_save_${keyOf(name)}`;
+}
+
+/**
+ * Impronta corta dell'account su questo dispositivo: uguale in ogni scheda, diversa per un account omonimo creato su
+ * un altro dispositivo. La stanza multiplayer la usa per non far entrare due volte lo stesso salvataggio.
+ */
+export function accountTag(name = currentUser()) {
+  const rec = name ? findUser(name).rec : null;
+  if (!rec) return '';
+  const src = `${keyOf(rec.name)}|${rec.salt}|${rec.created || 0}`;
+  let h = 0x811c9dc5;
+  for (let i = 0; i < src.length; i++) { h ^= src.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(36);
 }
 
 /** «Esci / Cambia account»: la sessione si cancella (anche il token dell'account); i salvataggi restano. */
 export function logout() {
   const name = active;
   active = null;
+  orphan = false;
   clearSession();
   if (name) {
     const store = loadStore();
     const rec = store.users[keyOf(name)];
     if (rec && rec.token) { delete rec.token; saveStore(store); }
   }
+}
+
+/**
+ * «Cambia account / Esci»: si esce subito dall'account (come logout) ma si ricorda chi era connesso e se aveva
+ * «Resta connesso», così «Indietro» nella schermata di accesso rientra senza password. null se non c'era nessuno.
+ */
+export function suspendSession() {
+  const name = currentUser();
+  if (!name) return null;
+  let remember = false;
+  try {
+    const d = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+    remember = !!(d && keyOf(d.username) === keyOf(name));
+  } catch (e) {
+    remember = false;
+  }
+  logout();
+  return { name, remember };
+}
+
+/** «Indietro»: si rientra nell'account sospeso (nuova sessione, stesso «Resta connesso»). Ritorna il nome o null. */
+export function resumeSession(snap) {
+  if (!snap) return null;
+  const { rec } = findUser(snap.name);
+  if (!rec) return null;
+  enter(rec, snap.remember);
+  return rec.name;
 }
 
 /**
@@ -202,6 +251,7 @@ function adoptLegacySave(name) {
 
 function enter(rec, remember) {
   active = rec.name;
+  orphan = false;
   writeSession(rec, remember);
   keepStorage();
   return adoptLegacySave(rec.name);
@@ -710,6 +760,9 @@ class AuthScreen {
     this.loginForm = q('#auth-login');
     this.regForm = q('#auth-register');
     this.welcome = q('#auth-welcome');
+    this.backBtn = q('#auth-back');
+    this.canBack = false;
+    if (this.backBtn) this.backBtn.addEventListener('click', () => this.cancel());
     this.l = { user: q('#al-user'), pass: q('#al-pass'), remember: q('#al-remember'), msg: q('#al-msg'), submit: q('#al-submit') };
     this.r = {
       user: q('#ar-user'), userSt: q('#ar-user-st'), pass: q('#ar-pass'), checks: q('#ar-checks'), meter: q('#ar-meter'),
@@ -722,8 +775,11 @@ class AuthScreen {
       const t = e.target.closest('[data-tab]');
       if (t) this.showTab(t.dataset.tab, true);
     });
-    // I tasti scritti qui non arrivano al resto del gioco (menu, scorciatoie)
-    el.addEventListener('keydown', (e) => e.stopPropagation());
+    // I tasti scritti qui non arrivano al resto del gioco (menu, scorciatoie); Esc = «Indietro» quando c'è
+    el.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.code === 'Escape' && this.canBack) { e.preventDefault(); this.cancel(); }
+    });
     this.loginForm.addEventListener('submit', (e) => { e.preventDefault(); this.doLogin(); });
     this.regForm.addEventListener('submit', (e) => { e.preventDefault(); this.doRegister(); });
     this.l.user.addEventListener('input', () => { this.l.msg.textContent = ''; this.updateLock(); });
@@ -742,10 +798,19 @@ class AuthScreen {
     return this.open();
   }
 
-  open(tab = null) {
+  /**
+   * Apre la schermata. back = nome dell'account da cui si arriva («Cambia account / Esci»): compare «← Indietro»
+   * (anche Esc), che chiude senza entrare e risolve { user: null, back: true }.
+   */
+  open(tab = null, { back = null } = {}) {
     if (!this.init()) return Promise.resolve({ user: null });
     if (this.resolve) return this.pending;
     this.busy = false;
+    this.canBack = !!back && !!this.backBtn;
+    if (this.backBtn) {
+      this.backBtn.classList.toggle('hidden', !this.canBack);
+      this.backBtn.title = back ? `Torna al menu come ${back}` : '';
+    }
     this.loginForm.reset();
     this.regForm.reset();
     for (const r of this.resetEyes) r();
@@ -768,6 +833,27 @@ class AuthScreen {
 
   get isOpen() {
     return !!this.el && !this.el.classList.contains('hidden');
+  }
+
+  /** «Indietro»: la schermata si chiude senza entrare in un account (solo se aperta da «Cambia account»). */
+  cancel() {
+    if (!this.isOpen || this.busy || !this.canBack) return;
+    this.busy = true;
+    this.canBack = false;
+    clearInterval(this.lockTimer);
+    if (document.activeElement && this.el.contains(document.activeElement)) document.activeElement.blur();
+    this.loginForm.reset();
+    this.regForm.reset();
+    this.el.classList.add('leaving');
+    setTimeout(() => {
+      this.el.classList.add('hidden');
+      this.el.classList.remove('leaving');
+      this.backBtn.classList.add('hidden');
+      this.busy = false;
+      const done = this.resolve;
+      this.resolve = null;
+      if (done) done({ user: null, back: true });
+    }, 380);
   }
 
   focusFirst() {
@@ -879,6 +965,8 @@ class AuthScreen {
     if (document.activeElement && this.el.contains(document.activeElement)) document.activeElement.blur();
     this.loginForm.classList.add('hidden');
     this.regForm.classList.add('hidden');
+    this.canBack = false;
+    if (this.backBtn) this.backBtn.classList.add('hidden');
     this.el.querySelector('#auth-welcome-t').textContent = created ? 'Account creato!' : 'Bentornato!';
     this.el.querySelector('#auth-welcome-n').textContent = res.user;
     this.welcome.classList.remove('hidden');

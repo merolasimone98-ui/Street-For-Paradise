@@ -1,10 +1,13 @@
 // Finestre di dialogo del gameplay: negozi, concessionario, banca, ATM, menù ristorante, scontrino, donazioni, guardaroba.
-import { ITEMS, CLOTHES, CLOTH_SLOTS, VEHICLE_MODELS, MENUS, SHOP_STOCK, DRINKS, TUNING, VEHICLE_DELIVERY_FEE, BARBER, DEALER_STOCK, ENGINE_STAGES, HELMETS, PENALTIES, TOW_REPAIR, itemInfo } from './items.js';
+import { ITEMS, CLOTHES, CLOTH_SLOTS, VEHICLE_MODELS, MENUS, SHOP_STOCK, DRINKS, TUNING, BARBER, DEALER_STOCK, ENGINE_STAGES, HELMETS, PENALTIES, TOW_REPAIR, TAXI_FARE, itemInfo, basePrice } from './items.js';
 import { calendarHtml, dayInfo, formatDate, MONTHS_IT } from './calendar.js';
 import { formatMoney, getCity } from './birthdata.js';
+import { licenseFor, LICENSES } from './licenses.js';
+import { kindIcon } from './vehicle.js';
 import { $ } from './ui.js';
 import { audio, bindUiSounds } from './audio.js';
-import { SPECS } from './vehicle.js';
+import { isTypingTarget } from './input.js';
+import { attachListSearch, forgetSearch, searchHasFocus } from './listsearch.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const hex = (n) => '#' + n.toString(16).padStart(6, '0');
@@ -24,7 +27,8 @@ export class Dialogs {
     this._onKey = (e) => {
       if (!this.openFlag) return;
       if (e.code === 'Escape' && !this.locked) { e.preventDefault(); this.close(); }
-      if (this.keyHandler) this.keyHandler(e);
+      // Mentre scrivi nel campo «Cerca…» i tasti restano al campo (niente scorciatoie della finestra)
+      if (this.keyHandler && !isTypingTarget(e.target)) this.keyHandler(e);
     };
     window.addEventListener('keydown', this._onKey);
     bindUiSounds(this.root);
@@ -46,13 +50,19 @@ export class Dialogs {
     this.onClose = onClose;
     this.keyHandler = keyHandler;
     this.box.classList.toggle('wide', wide);
+    // Ricerca negli elenchi: resta scritta mentre la stessa finestra si ridisegna, riparte vuota in una finestra nuova
+    const searchKey = `dlg:${title}`;
+    if (!this.openFlag || this.searchKey !== searchKey) forgetSearch(searchKey);
+    const hadFocus = this.openFlag && this.searchKey === searchKey && searchHasFocus(this.box);
+    this.searchKey = searchKey;
     this.box.innerHTML = `
       <div class="dlg-head">
         <div><div class="dlg-title">${esc(title)}</div>${subtitle ? `<div class="dlg-sub">${subtitle}</div>` : ''}</div>
         <div class="dlg-wallet">${this.walletHtml()}</div>
       </div>
       <div class="dlg-body">${body}</div>
-      ${locked ? '' : '<div class="dlg-foot"><button class="btn-ghost" data-act="close">Chiudi [Esc]</button></div>'}`;
+      ${locked ? '' : '<div class="dlg-foot"><button class="btn-ghost" data-act="close">Chiudi<span class="kb-only"> [Esc]</span></button></div>'}`;
+    attachListSearch(this.box.querySelector('.dlg-body'), { key: searchKey, focus: hadFocus });
     if (!this.openFlag) {
       this.openFlag = true;
       this.root.classList.remove('hidden');
@@ -76,6 +86,7 @@ export class Dialogs {
     this.root.classList.add('hidden');
     this.box.innerHTML = '';
     this.keyHandler = null;
+    if (this.searchKey) { forgetSearch(this.searchKey); this.searchKey = null; }
     const cb = this.onClose;
     this.onClose = null;
     this.game.closeUi('dialog');
@@ -102,7 +113,7 @@ export class Dialogs {
       bar: 'Qualcosa da bere o da mangiare al volo.',
       pastry: 'Dolci freschi ogni mattina: mangiarli dall\'inventario [TAB] mette di buon umore (+Felicità).',
       florist: 'Mazzi per ogni occasione. Portali al cimitero sulla tomba di mamma e papà e recita tre «L\'eterno riposo» (+5 Aura, una volta a settimana).',
-      tobacco: 'Pacchetto di sigarette € 10: ogni pacchetto comprato costa −2 Aura. Il fumo fa male a te e a chi ti sta vicino.',
+      tobacco: `Pacchetto di sigarette ${formatMoney(ITEMS.sigarette.price)}: ogni pacchetto comprato costa −2 Aura. Il fumo fa male a te e a chi ti sta vicino.`,
     };
     const render = () => {
       const list = SHOP_STOCK[shopId].map((id) => {
@@ -160,14 +171,14 @@ export class Dialogs {
           const worn = s.outfit[slot] === id;
           return `<div class="shop-row">
             <div class="swatch" style="background:${hex(c.color)}"></div>
-            <div class="shop-info"><b>${esc(c.name)}</b><span>${owned ? (worn ? 'Indossato' : 'Nel guardaroba') : 'Nuovo'}</span></div>
+            <div class="shop-info"><b>${esc(c.name)}</b><span>${owned ? (worn ? 'Indossato' : 'Nell\'armadio di casa') : 'Nuovo'}</span></div>
             ${owned
-              ? `<button class="btn-ghost small" data-act="wear" data-id="${id}" ${worn ? 'disabled' : ''}>${worn ? 'Indossato' : 'Indossa'}</button>`
+              ? `<button class="btn-ghost small" disabled>${worn ? 'Indossato' : 'Nell\'armadio'}</button>`
               : `<button class="btn-solid small" data-act="buy" data-id="${id}">${formatMoney(c.price)}</button>`}
           </div>`;
         }).join('')}`).join('');
       this.show({
-        title: 'Boutique abbigliamento', subtitle: 'Maglie, pantaloni, scarpe, berretti, bracciali, anelli e occhiali. I capi acquistati vengono indossati subito.',
+        title: 'Boutique abbigliamento', subtitle: 'Maglie, pantaloni, scarpe, berretti, bracciali, anelli e occhiali. I capi acquistati li indossi subito, poi li ritrovi nell\'armadio di casa.',
         wide: true,
         body: this.payToggleHtml() + `<div class="shop-list">${sections}</div>`,
         handlers: {
@@ -182,18 +193,13 @@ export class Dialogs {
             this.game.toast(`Hai comprato: ${c.name}`);
             render();
           },
-          wear: (d) => {
-            s.outfit[CLOTHES[d.id].slot] = d.id;
-            this.game.refreshOutfit();
-            render();
-          },
         },
       });
     };
     render();
   }
 
-  /** Guardaroba: indossa/togli i vestiti posseduti. */
+  /** Armadio di casa: indossa/togli i vestiti posseduti (si apre solo a casa tua). */
   wardrobe() {
     const render = () => {
       const s = this.game.state;
@@ -206,48 +212,12 @@ export class Dialogs {
         </div>`;
       }).join('');
       this.show({
-        title: 'Guardaroba', subtitle: 'Scegli cosa indossare.', body: rows, wide: true,
+        title: 'Guardaroba', subtitle: 'Armadio di casa: scegli cosa indossare.', body: rows, wide: true,
         handlers: {
           set: (d) => {
             s.outfit[d.slot] = d.id || null;
             this.game.refreshOutfit();
             render();
-          },
-        },
-      });
-    };
-    render();
-  }
-
-  /* ---------- Concessionario ---------- */
-  dealer(delivery = false) {
-    const fee = delivery ? VEHICLE_DELIVERY_FEE : 0;
-    const render = (selected = {}) => {
-      const rows = Object.entries(VEHICLE_MODELS).filter(([, m]) => !m.hidden).map(([id, m]) => {
-        const color = selected[id] ?? m.colors[0];
-        const top = Math.round(({ ...SPECS[m.kind], ...(m.spec || {}) }).maxSpeed * 3.6);
-        return `<div class="shop-row">
-          <div class="shop-icon">${{ bike: '🚲', scooter: '🛵', moto: '🏍️' }[m.kind] || '🚗'}</div>
-          <div class="shop-info"><b>${esc(m.name)}</b><small class="muted">${m.cc ? `${m.cc} cc · ` : ''}${m.gears ? `${m.gears} marce · ` : ''}max ${top} km/h</small><span class="chips inline">${m.colors.map((c) => `<button class="dot ${c === color ? 'on' : ''}" style="background:${hex(c)}" data-act="color" data-id="${id}" data-c="${c}"></button>`).join('')}</span></div>
-          <button class="btn-solid small" data-act="buy" data-id="${id}" data-c="${color}">${formatMoney(m.price + fee)}</button>
-        </div>`;
-      }).join('');
-      this.show({
-        title: delivery ? 'Concessionario · ordine telefonico' : 'Concessionario',
-        subtitle: delivery
-          ? `Consegna nel garage di casa (+${formatMoney(fee)}). Box liberi: ${this.game.garage.capacity - this.game.garage.vehicles().length}/${this.game.garage.capacity}.`
-          : `Auto, moto, motorini e bici. Il veicolo viene consegnato nel garage di casa (box liberi: ${this.game.garage.capacity - this.game.garage.vehicles().length}/${this.game.garage.capacity}).`,
-        wide: true,
-        body: this.payToggleHtml() + `<div class="shop-list">${rows}</div>`,
-        handlers: {
-          pay: (d) => { this.payMethod = d.m; render(selected); },
-          color: (d) => { selected[d.id] = Number(d.c); render(selected); },
-          buy: (d) => {
-            const m = VEHICLE_MODELS[d.id];
-            if (!this.game.state.payWith(m.price + fee, this.payMethod)) { this.game.toast('Fondi insufficienti per questo veicolo.'); return; }
-            audio.cash();
-            this.close();
-            this.game.onPurchaseVehicle(d.id, Number(d.c), delivery);
           },
         },
       });
@@ -312,7 +282,7 @@ export class Dialogs {
     }).join('');
     this.show({
       title: 'Taxi · dove la porto?',
-      subtitle: 'Sei seduto dietro. Il tassametro parte da € 10 e arriva al massimo a € 200: paghi alla fine in contanti (o con la carta).',
+      subtitle: `Sei seduto dietro. Il tassametro parte da ${formatMoney(TAXI_FARE.base)} e arriva al massimo a ${formatMoney(TAXI_FARE.max)}: paghi alla fine in contanti (o con la carta).`,
       wide: true,
       body: `<div class="shop-list">${rows}</div>`,
       onClose: () => { if (!picked) onCancel(); },
@@ -379,7 +349,7 @@ export class Dialogs {
       }).join('');
       this.show({
         title: `${dealer.name} · nel vicolo`,
-        subtitle: '«Ehi… cerchi qualcosa? Solo contanti, e non hai visto niente.» Comprare sostanze illegali toglie Aura e la polizia potrebbe accorgersene.',
+        subtitle: '«Ehi… cerchi qualcosa? Solo contanti, e non hai visto niente.» Comprare sostanze illegali toglie Aura e, se qualcuno ti vede, arriva la polizia.',
         wide: true,
         body: `${msg}<div class="shop-list">${rows}</div>`,
         handlers: {
@@ -389,9 +359,9 @@ export class Dialogs {
             s.addItem(d.id, 1);
             s.changeAura(-2, 'Hai comprato sostanze illegali');
             audio.cash();
-            if (Math.random() < 0.18) {
+            // La polizia arriva solo se un passante o un automobilista ti vede (witness.js): nel vicolo è raro
+            if (g.witness.crime(1, 'Acquisto di sostanze illegali') !== 'none') {
               this.close();
-              g.police.report(1, 'Acquisto di sostanze illegali');
               return;
             }
             render(`<p class="ok">«Affare fatto. Sparisci.» (${esc(it.name)} nell'inventario)</p>`);
@@ -408,7 +378,7 @@ export class Dialogs {
   tuningGarage() {
     const g = this.game;
     const list = g.garage.vehicles();
-    const icon = (k) => ({ bike: '🚲', scooter: '🛵', moto: '🏍️' }[k] || '🚗');
+    const icon = kindIcon;
     const rows = list.map((v) => `<div class="shop-row">
         <div class="shop-icon">${icon(v.kind)}</div>
         <div class="shop-info"><b>${esc(v.name)}</b><span>Box ${v.bay + 1} · Condizioni ${Math.round(v.health)}% · Motore stage ${v.tune.engine || 0}</span></div>
@@ -432,11 +402,12 @@ export class Dialogs {
   tuning(v) {
     const g = this.game;
     const s = g.state;
-    const base = VEHICLE_MODELS[v.model] ? VEHICLE_MODELS[v.model].price : 20000;
+    // Fattore dal prezzo base del modello: TUNING.cost è già adeguato al prestigio della città (niente doppio aumento)
+    const base = VEHICLE_MODELS[v.model] ? basePrice(VEHICLE_MODELS[v.model]) : 20000;
     const factor = Math.max(0.25, Math.min(2.6, Math.sqrt(base / 33500)));
     const price = (k) => Math.max(20, Math.round((TUNING.cost[k] * factor) / 10) * 10);
     const car = !v.spec.ride;
-    const motor = v.kind !== 'bike';
+    const motor = v.kind !== 'bike' && v.kind !== 'kick'; // bici e monopattini (anche elettrici): niente motore da preparare
     const kmh = (ms) => Math.round(ms * 3.6);
     // Uno stage costa anche quelli precedenti non ancora montati
     const stageCost = (stage) => {
@@ -553,7 +524,7 @@ export class Dialogs {
         const offer = g.vehicleSellPrice(v);
         const stolen = v.owner === 'stolen';
         return `<div class="shop-row">
-          <div class="shop-icon">${{ bike: '🚲', scooter: '🛵', moto: '🏍️' }[v.kind] || '🚗'}</div>
+          <div class="shop-icon">${kindIcon(v.kind)}</div>
           <div class="shop-info"><b>${esc(v.name)}</b><span>Condizioni: <b class="${v.health < 40 ? 'warn' : ''}">${Math.round(v.health)}%</b> · a ${Math.round(Math.hypot(v.body.position.x - g.mapPosition().x, v.body.position.z - g.mapPosition().z))} m${stolen ? ' · <span class="warn">rubato</span>' : ''}</span></div>
           ${stolen ? '<span class="muted">Senza documenti</span>' : `<button class="btn-solid small" data-act="sell" data-uid="${v.uid}">Vendi · ${formatMoney(offer)}</button>`}
         </div>`;
@@ -587,7 +558,7 @@ export class Dialogs {
       const rows = list.map((v) => {
         const cost = g.repairCost(v);
         return `<div class="shop-row">
-          <div class="shop-icon">${{ bike: '🚲', scooter: '🛵', moto: '🏍️' }[v.kind] || '🚗'}</div>
+          <div class="shop-icon">${kindIcon(v.kind)}</div>
           <div class="shop-info"><b>${esc(v.name)}</b><span>Salute del veicolo: <b class="${v.health < 40 ? 'warn' : ''}">${Math.round(v.health)}%</b>${v.broken ? ' · <span class="warn">in panne</span>' : ''}</span></div>
           <button class="btn-solid small" data-act="fix" data-uid="${v.uid}">Ripara · ${formatMoney(cost)}</button>
         </div>`;
@@ -596,20 +567,33 @@ export class Dialogs {
       // (ogni città ha la sua officina: qui solo quelli di questa città; i vecchi salvataggi sono della città natale)
       const homeId = g.homeCity ? g.homeCity.id : g.city.id;
       const elsewhere = g.state.impound.filter((t) => (t.city || homeId) !== g.city.id);
-      const towed = g.state.impound.map((t, i) => ((t.city || homeId) !== g.city.id ? '' : `<div class="shop-row">
-          <div class="shop-icon">🚚</div>
-          <div class="shop-info"><b>${esc(t.name)}</b><span>Recuperato dal carro attrezzi dopo l'incidente: riparato e pronto davanti all'officina.</span></div>
-          <button class="btn-solid small" data-act="redeem" data-i="${i}">Ritira · ${formatMoney(t.cost)}</button>
-        </div>`)).join('') + (elsewhere.length ? `<p class="muted">In deposito in altre città: ${elsewhere.map((t) => `${esc(t.name)} (${esc(getCity(t.city || homeId).city)})`).join(', ')}.</p>` : '');
+      // Motivo del deposito: incidente con ricovero, carro attrezzi chiamato dal telefono, sequestro al posto di blocco
+      const towed = g.state.impound.map((t, i) => {
+        if ((t.city || homeId) !== g.city.id) return '';
+        const lic = t.reason === 'seized' ? licenseFor(g.state.licenses.held, t.model) : { ok: true };
+        const why = t.reason === 'seized'
+          ? `Sotto sequestro dopo il posto di blocco: per ritirarlo serve la ${esc(LICENSES[lic.need] ? LICENSES[lic.need].name : 'patente')}.`
+          : t.reason === 'tow' ? 'Portato qui dal carro attrezzi: riparato e pronto davanti all\'officina.'
+            : 'Recuperato dal carro attrezzi dopo l\'incidente: riparato e pronto davanti all\'officina.';
+        const btn = lic.ok
+          ? `<button class="btn-solid small" data-act="redeem" data-i="${i}">Ritira · ${formatMoney(t.cost)}</button>`
+          : `<button class="btn-solid small" disabled>Serve la ${esc(lic.need)}</button>`;
+        return `<div class="shop-row">
+          <div class="shop-icon">${t.reason === 'seized' ? '🚔' : '🚚'}</div>
+          <div class="shop-info"><b>${esc(t.name)}</b><span>${why}</span></div>
+          ${btn}
+        </div>`;
+      }).join('') + (elsewhere.length ? `<p class="muted">In deposito in altre città: ${elsewhere.map((t) => `${esc(t.name)} (${esc(getCity(t.city || homeId).city)})`).join(', ')}.</p>` : '');
       this.show({
         title: 'Officina · accettazione',
         subtitle: 'Il meccanico ripara carrozzeria e motore: il veicolo torna come nuovo ovunque sia parcheggiato.',
-        body: this.payToggleHtml() + msg + (towed ? `<div class="shop-section">Veicoli in deposito (incidenti)</div><div class="shop-list">${towed}</div><div class="shop-section">Riparazioni</div>` : '') + `<div class="shop-list">${rows}</div>`,
+        body: this.payToggleHtml() + msg + (towed ? `<div class="shop-section">Veicoli in deposito</div><div class="shop-list">${towed}</div><div class="shop-section">Riparazioni</div>` : '') + `<div class="shop-list">${rows}</div>`,
         handlers: {
           pay: (d) => { this.payMethod = d.m; render(); },
           redeem: (d) => {
             const t = g.state.impound[Number(d.i)];
             if (!t) return;
+            if (t.reason === 'seized' && !licenseFor(g.state.licenses.held, t.model).ok) { render('<p class="warn">Senza la patente giusta il veicolo resta sotto sequestro.</p>'); return; }
             if (!g.state.payWith(t.cost, this.payMethod)) { render('<p class="warn">Fondi insufficienti.</p>'); return; }
             g.redeemImpounded(Number(d.i));
             audio.cash();
@@ -939,6 +923,18 @@ export class Dialogs {
       });
     };
     render();
+  }
+
+  /** Viale degli Illustri: scheda di un personaggio famoso sepolto in città (il luogo reale resta nella lingua del posto). */
+  famousGrave(g) {
+    this.show({
+      title: g.name,
+      subtitle: `${esc(g.years)} · ${esc(g.role)}`,
+      body: `<div class="grave-card">
+        <p class="grave-bio">${esc(g.bio)}</p>
+        <p class="grave-place"><span>Luogo di sepoltura</span> <b data-notr>${esc(g.place)}</b></p>
+      </div>`,
+    });
   }
 
   /** Messaggio semplice con pulsanti. */

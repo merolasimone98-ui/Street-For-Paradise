@@ -6,7 +6,7 @@
 // la disposizione della città e i salvataggi non cambiano.
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
-import { CITIES, getCity } from './birthdata.js';
+import { CITIES, getCity, priceMult } from './birthdata.js';
 import { makePerson, HumanAnimator, randomLook } from './characters.js';
 import { tr, getLocale } from './i18n.js';
 import { GROUPS } from './playerstate.js';
@@ -70,11 +70,39 @@ export const STATION_NAMES = {
   mosca: 'Belorussky Vokzal', sydney: 'Sydney Central', cairo: 'Ramses Station', londra: 'London St Pancras',
   seoul: 'Seoul Station', buenosaires: 'Estación Retiro', parigi: 'Paris Gare de Lyon', istanbul: 'Sirkeci Garı',
   losangeles: 'Los Angeles Union Station', johannesburg: 'Johannesburg Park Station',
+  // Capoluoghi di regione italiani
+  torino: 'Torino Porta Nuova', aosta: 'Stazione di Aosta', milano: 'Milano Centrale', trento: 'Stazione di Trento',
+  venezia: 'Venezia Santa Lucia', trieste: 'Trieste Centrale', genova: 'Genova Piazza Principe', bologna: 'Bologna Centrale',
+  firenze: 'Firenze Santa Maria Novella', ancona: 'Stazione di Ancona', perugia: 'Perugia Fontivegge', roma: 'Roma Termini',
+  laquila: "Stazione dell'Aquila", campobasso: 'Stazione di Campobasso', bari: 'Bari Centrale', potenza: 'Potenza Centrale',
+  catanzaro: 'Catanzaro Lido', palermo: 'Palermo Centrale', cagliari: 'Stazione di Cagliari',
+  // Capitali europee
+  tirana: 'Stacioni i Tiranës', andorra: 'Andorra la Vella Estació', vienna: 'Wien Hauptbahnhof', minsk: 'Minsk-Pasažyrski',
+  bruxelles: 'Bruxelles-Midi / Brussel-Zuid', sarajevo: 'Željeznička stanica Sarajevo', sofia: 'Tsentralna gara Sofia',
+  zagabria: 'Zagreb Glavni kolodvor', praga: 'Praha hlavní nádraží', copenaghen: 'København H', tallinn: 'Balti jaam',
+  helsinki: 'Helsingin päärautatieasema', atene: 'Athína Larissa', budapest: 'Budapest-Keleti', dublino: 'Dublin Heuston',
+  riga: 'Rīgas Centrālā stacija', vaduz: 'Schaan-Vaduz', vilnius: 'Vilniaus geležinkelio stotis', lussemburgo: 'Gare de Luxembourg',
+  chisinau: 'Gara Chișinău', monaco: 'Gare de Monaco-Monte-Carlo', podgorica: 'Željeznička stanica Podgorica',
+  amsterdam: 'Amsterdam Centraal', skopje: 'Železnička stanica Skopje', oslo: 'Oslo S', varsavia: 'Warszawa Centralna',
+  lisbona: 'Lisboa Santa Apolónia', bucarest: 'București Nord', belgrado: 'Beograd Centar', bratislava: 'Bratislava hlavná stanica',
+  lubiana: 'Ljubljana železniška postaja', madrid: 'Madrid Puerta de Atocha', stoccolma: 'Stockholm Centralstation',
+  berna: 'Bern Bahnhof', kiev: 'Kyiv-Pasazhyrskyi', pristina: 'Stacioni i Prishtinës', vaticano: 'Stazione di Città del Vaticano',
 };
 export const stationName = (id) => STATION_NAMES[id] || `${getCity(id).city} Centrale`;
 
-/** Città collegate da linee ferroviarie internazionali; le altre si raggiungono con treno per l'aeroporto + volo. */
-const RAIL_NETWORKS = [['napoli', 'berlino', 'parigi', 'londra', 'mosca', 'istanbul'], ['newyork', 'losangeles']];
+/**
+ * Città collegate da linee ferroviarie internazionali; le altre (isole, città senza ferrovia verso l'estero) si
+ * raggiungono con treno per l'aeroporto + volo. In Europa oltre max km di binario si vola comunque.
+ */
+const RAIL_NETWORKS = [
+  { max: 3200, cities: ['napoli', 'berlino', 'parigi', 'londra', 'mosca', 'istanbul',
+    'torino', 'aosta', 'milano', 'trento', 'venezia', 'trieste', 'genova', 'bologna', 'firenze', 'ancona', 'perugia', 'roma',
+    'laquila', 'campobasso', 'bari', 'potenza', 'catanzaro', 'palermo', 'vaticano', 'sanmarino',
+    'vienna', 'minsk', 'bruxelles', 'sarajevo', 'sofia', 'zagabria', 'praga', 'copenaghen', 'tallinn', 'helsinki', 'atene',
+    'budapest', 'riga', 'vaduz', 'vilnius', 'lussemburgo', 'chisinau', 'monaco', 'podgorica', 'amsterdam', 'skopje', 'oslo',
+    'varsavia', 'lisbona', 'bucarest', 'belgrado', 'bratislava', 'lubiana', 'madrid', 'stoccolma', 'berna', 'kiev', 'pristina'] },
+  { max: Infinity, cities: ['newyork', 'losangeles'] },
+];
 
 export const TRAIN_TYPES = {
   AV: { name: 'Alta Velocità', style: 'av', base: 9500, span: 400 },
@@ -97,16 +125,18 @@ function haversineKm(a, b) {
 export function routeInfo(fromId, toId) {
   const A = getCity(fromId), B = getCity(toId);
   const gc = haversineKm(A, B);
-  if (RAIL_NETWORKS.some((n) => n.includes(fromId) && n.includes(toId))) {
-    const km = Math.round(gc * 1.22);
+  const railKm = Math.round(gc * 1.22);
+  const k = priceMult(A); // biglietti secondo il prestigio della città di partenza
+  if (RAIL_NETWORKS.some((n) => n.cities.includes(fromId) && n.cities.includes(toId) && railKm <= n.max)) {
+    const km = railKm;
     const hours = km / 150 + 0.5;
     const code = hours >= 9 ? 'NJ' : km > 300 ? 'AV' : 'EC';
-    const p2 = Math.round(19 + km * 0.085);
+    const p2 = Math.round((19 + km * 0.085) * k);
     return { kind: 'rail', km, hours, code, night: code === 'NJ', price: { 2: p2, 1: Math.round(p2 * 1.6) } };
   }
   const km = Math.round(gc);
   const flight = km / 820 + 0.6;
-  const p2 = Math.round(95 + km * 0.062);
+  const p2 = Math.round((95 + km * 0.062) * k);
   return { kind: 'air', km, hours: flight + 2.2, flight, code: 'RE', night: false, price: { 2: p2, 1: Math.round(p2 * 2.4) } };
 }
 
@@ -160,7 +190,7 @@ export function destLabel(info) {
   return info.kind === 'air' ? `${tr('Aeroporto')} ✈ ${city}` : city;
 }
 
-/* ---------- Autonoleggio e albergo (prezzi secondo il costo della vita della città) ---------- */
+/* ---------- Autonoleggio e albergo (prezzi secondo il prestigio della città) ---------- */
 export const RENTALS = [
   { model: 'vespa_primavera', day: 35, icon: '🛵' },
   { model: 'moto_naked', day: 75, icon: '🏍️' },
@@ -168,8 +198,8 @@ export const RENTALS = [
   { model: 'berlina', day: 89, icon: '🚘' },
   { model: 'suv', day: 125, icon: '🚙' },
 ];
-export const rentalDayPrice = (r, city) => Math.max(15, Math.round((r.day * (0.55 + (city.moneyMult || 1) * 0.45)) / 5) * 5);
-export const hotelPrice = (city) => Math.max(25, Math.round((40 + 45 * (city.moneyMult || 1)) / 5) * 5);
+export const rentalDayPrice = (r, city) => Math.max(15, Math.round((r.day * priceMult(city)) / 5) * 5);
+export const hotelPrice = (city) => Math.max(25, Math.round((80 * priceMult(city)) / 5) * 5);
 
 /* =====================================================================
    Utilità di costruzione
@@ -1052,7 +1082,8 @@ class Station {
     const b = new Batch();
     const corn = std(0xc9b992, { roughness: 0.8 });
     b.box(corn, S.bx1 - S.bx0 + 0.8, 0.6, D + 0.8, (S.bx0 + S.bx1) / 2, H + 0.3, zc);
-    b.box(corn, S.bx1 - S.bx0 + 0.3, 0.5, D + 0.3, (S.bx0 + S.bx1) / 2, 0.25, zc);
+    // Zoccolo solo sotto le due ali: nella galleria d'ingresso (sotto le arcate) si cammina sul pavimento, senza gradino finto
+    for (const [x0, x1] of [[S.bx0 - 0.15, -590], [-566, S.bx1 + 0.15]]) b.box(corn, x1 - x0, 0.5, D + 0.3, (x0 + x1) / 2, 0.25, zc);
     // Padiglione centrale sopra la galleria
     const px0 = -592, px1 = -564, pz0 = S.bldZ0 - 1, pz1 = S.bldZ1 + 1, py0 = 8, py1 = 22;
     const pav = new THREE.Mesh(new THREE.BoxGeometry(px1 - px0, py1 - py0, pz1 - pz0), stone);

@@ -4,7 +4,7 @@
 // interpolato (lerp/slerp) a ogni fotogramma. Le mesh hanno corpi Cannon-es cinematici nello stesso punto (urti con gli amici).
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
-import { makePerson, makeHeldItem, makeHelmet, HumanAnimator } from './characters.js';
+import { makePerson, makeHeldItem, makeHelmet, HumanAnimator, holdNodeFor } from './characters.js';
 import { lookFromOutfit, PLAYER_RADIUS } from './player.js';
 import { Vehicle, DEFAULT_TUNE } from './vehicle.js';
 import { VEHICLE_MODELS, HELMETS, RACE_HELMET } from './items.js';
@@ -15,6 +15,7 @@ import { onSettingsChange } from './settings.js';
 import { disposeObject3D } from './ui.js';
 import { HeldInstrument, isMusicKind } from './instruments.js';
 import { multiplayer, MP_SEND_HZ, MP_PARKED_MAX } from './multiplayer.js';
+import { passengerSeats, cleanPs, seatPerson } from './passenger.js';
 
 const INTERP_DELAY = 150; // ms nel passato: quasi sempre ci sono due pacchetti tra cui interpolare
 const EXTRAP_MAX = 200; // ms di estrapolazione se un pacchetto tarda
@@ -30,7 +31,7 @@ export const MP_COLORS = ['#f0b43c', '#4fd1c5', '#b794f4', '#68d391', '#fc8181',
 
 // Stati dell'animatore ammessi dalla rete (più 'play_<strumento>' delle lezioni di musica)
 const ANIM_STATES = new Set(['auto', 'sit', 'lie', 'ride', 'drive', 'stow', 'under', 'tinker', 'hood', 'give', 'pray', 'jump', 'phone', 'aim', 'drink',
-  'smoke', 'cheer', 'clap', 'shoot', 'dance', 'shield', 'startle', 'agony']);
+  'smoke', 'cheer', 'clap', 'shoot', 'dance', 'shield', 'startle', 'agony', 'type']);
 const HELD_KINDS = new Set(['phone', 'screwdriver', 'knife', 'bat', 'pistol', 'chainsaw', 'keys', 'wrench', 'cash', 'flashlight', 'hotelkey', 'ticket']);
 const POSE_FROM = { a: 'auto', s: 'sit', l: 'lie', t: 'stand' };
 const POSE_TO = { auto: 'a', sit: 's', lie: 'l', stand: 't' };
@@ -95,6 +96,10 @@ function cleanVehicle(v) {
     ac: v.ac == null ? null : colorInt(v.ac, null),
     n: v.n == null ? null : clamp(Math.round(num(v.n, 1000) ?? 0), 0, 99),
     o,
+    // Frecce (0, −1, 1, 2 = quattro frecce) e spinta con il piede sul monopattino
+    bl: v.bl === -1 || v.bl === 1 || v.bl === 2 ? v.bl : 0,
+    kk: v.kk ? 1 : 0,
+    np: v.np ? 1 : 0, // niente passeggeri (mezzo da gara o d'esame)
   };
 }
 
@@ -118,6 +123,7 @@ function cleanState(s) {
     ph: s.ph === 1, // telefono in mano alla guida
     lg: s.lg === 1, // bagaglio a mano nella sinistra
     v: cleanVehicle(s.v),
+    ps: s.v ? null : cleanPs(s.ps), // passeggero sul mezzo di un amico: { d: guidatore, u: mezzo, s: posto }
   };
 }
 
@@ -237,6 +243,8 @@ class RemoteAvatar {
     this.instrKind = null;
     this.height = 1.76;
     this.carKey = null; // mezzo guidato in questo momento
+    this.seatV = null; // mezzo su cui siede come passeggero (di un altro amico o tuo)
+    this.seatNo = 0; // posto (1-3) sul mezzo
     this.visible = false;
     this.horn = null; // clacson che sta suonando ('car' | 'moto' | 'scooter' | 'bike')
     this.pos = new THREE.Vector3(0, -500, 0);
@@ -267,6 +275,7 @@ class RemoteAvatar {
     const opts = lookFromOutfit(l.c, l.o || {}, l.u || null);
     const mesh = makePerson(opts);
     mesh.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    mesh.userData.mpAvatar = true; // seduto su un mezzo: non si libera con il mezzo (Vehicle.dispose)
     const old = this.mesh;
     if (old) {
       mesh.position.copy(old.position);
@@ -312,10 +321,16 @@ class RemoteAvatar {
 
   setHeld(kind) {
     if (this.held === kind) return;
-    const hold = this.mesh.userData.holdR;
-    for (const c of hold.children.slice()) { hold.remove(c); disposeObject3D(c); }
+    if (this.heldMesh) {
+      if (this.heldMesh.parent) this.heldMesh.parent.remove(this.heldMesh);
+      disposeObject3D(this.heldMesh);
+      this.heldMesh = null;
+    }
     this.held = kind;
-    if (kind) hold.add(makeHeldItem(kind));
+    if (kind) {
+      this.heldMesh = makeHeldItem(kind);
+      holdNodeFor(this.mesh, kind).add(this.heldMesh); // pistola nella mano del lato −X, come per il giocatore
+    }
   }
 
   /** Bagaglio a mano dell'amico (mano sinistra), visibile solo a piedi. */
@@ -324,8 +339,8 @@ class RemoteAvatar {
     if (!!this.luggage === on) return;
     this.luggage = on;
     const hold = this.mesh.userData.holdL;
-    for (const c of hold.children.slice()) { hold.remove(c); disposeObject3D(c); }
-    if (on) hold.add(makeHeldItem('suitcase'));
+    if (this.luggageMesh) { hold.remove(this.luggageMesh); disposeObject3D(this.luggageMesh); this.luggageMesh = null; }
+    if (on) { this.luggageMesh = makeHeldItem('suitcase'); hold.add(this.luggageMesh); }
   }
 
   setHelmet(id) {
@@ -442,8 +457,20 @@ class RemoteAvatar {
     }
   }
 
+  /** Giù dal mezzo su cui era passeggero: il modello torna nella scena. */
+  leaveSeat() {
+    if (!this.seatV) return;
+    this.seatV = null;
+    this.seatNo = 0;
+    if (this.mesh.parent !== this.rp.scene) {
+      this.rp.scene.add(this.mesh);
+      this.mesh.rotation.set(0, 0, 0);
+    }
+  }
+
   hide() {
     if (this.carKey) this.leaveCar();
+    this.leaveSeat();
     this.visible = false;
     this.mesh.visible = false;
     this.setBody(false);
@@ -456,8 +483,39 @@ class RemoteAvatar {
     if (!visible || !s) { this.hide(); return; }
     this.visible = true;
     this.setHelmet(s.hl);
-    if (s.v) this.updateDriving(s, dt);
-    else this.updateOnFoot(s, dt);
+    if (s.v) {
+      this.leaveSeat();
+      this.updateDriving(s, dt);
+    } else if (!(s.ps && this.updatePassenger(s, dt))) {
+      this.leaveSeat();
+      this.updateOnFoot(s, dt);
+    }
+  }
+
+  /**
+   * Passeggero: seduto sul mezzo del guidatore indicato (il tuo, se lo stai guidando, o quello di un altro amico).
+   * false se il mezzo non si vede o non ha quel posto: allora si mostra a piedi nel punto ricevuto.
+   */
+  updatePassenger(s, dt) {
+    const rp = this.rp, g = rp.game;
+    let v = null, np = false;
+    if (s.ps.d === multiplayer.selfId) {
+      if (g.driving && g.driving.uid === s.ps.u && !g.interior) v = g.driving;
+    } else {
+      const car = rp.cars.get(`${s.ps.d}:${s.ps.u}`);
+      if (car && car.driven && car.v.mesh.visible) { v = car.v; np = !!car.np; }
+    }
+    if (!v || s.ps.s > passengerSeats(v, np)) return false;
+    if (this.carKey) this.leaveCar();
+    this.setInstrument(null);
+    this.setBody(false);
+    this.setLuggage(false);
+    this.setHeld(s.ph ? 'phone' : null);
+    if (!seatPerson(v, this.mesh, this.anim, s.ps.s, dt, s.ph)) return false;
+    this.seatV = v;
+    this.seatNo = s.ps.s;
+    this.pos.copy(v.mesh.position);
+    return true;
   }
 
   updateOnFoot(s, dt) {
@@ -473,8 +531,8 @@ class RemoteAvatar {
     const ik = s.an.startsWith('play_') ? s.an.slice(5) : null;
     this.setInstrument(isMusicKind(ik) ? ik : null);
     this.setHeld(this.instrKind ? null : s.hk);
-    this.setLuggage(!this.instrKind && s.lg && (s.po === 'auto' || s.po === 'stand'));
-    this.anim.update(dt, { speed: s.sp, grounded: s.g, state: s.an, drinkT: s.dk, lean: 0, pedal: null, luggage: s.lg && s.po === 'auto' });
+    this.setLuggage(!this.instrKind && s.lg && (s.po === 'auto' || s.po === 'stand') && s.hk !== 'pistol');
+    this.anim.update(dt, { speed: s.sp, grounded: s.g, state: s.an, drinkT: s.dk, lean: 0, pedal: null, luggage: s.lg && s.po === 'auto' && s.hk !== 'pistol', grip: s.hk === 'pistol' ? 'pistol' : null });
     if (this.instr) this.instr.update(this.anim);
     this.pos.set(s.x, s.y, s.z);
     // Sdraiato o seduto non serve il corpo (letto, panchina, banco); in piedi sì
@@ -489,11 +547,12 @@ class RemoteAvatar {
     this.carKey = car.key;
     car.driven = true;
     car.world = s.w;
+    car.np = !!s.v.np;
     car.seen = nowMs();
     rp.updateCarLook(car, s.v);
     rp.syncHealth(car, s.v.hp);
     const v = car.v;
-    car.pose = { x: s.x, y: s.y, z: s.z, h: s.f, sp: s.v.sp, st: s.v.st, ln: s.v.ln, wh: s.v.wh, so: s.v.so, fa: s.v.fa };
+    car.pose = { x: s.x, y: s.y, z: s.z, h: s.f, sp: s.v.sp, st: s.v.st, ln: s.v.ln, wh: s.v.wh, so: s.v.so, fa: s.v.fa, bl: s.v.bl || 0 };
     v.applyRemotePose(car.pose, dt);
     v.setLights(Math.floor(s.v.li / 2), s.v.li % 2 === 1);
     v.mesh.visible = true;
@@ -510,22 +569,26 @@ class RemoteAvatar {
       if (m.parent !== rp.scene) rp.scene.add(m);
       m.visible = true;
       v.mesh.updateMatrixWorld(true);
-      m.position.copy(v.mesh.localToWorld(this._seat.set(0, v.spec.seatY - m.userData.hipHeight, v.spec.seatZ)));
+      m.position.copy(v.mesh.localToWorld(v.riderLocal(m.userData.hipHeight, this._seat)));
       m.quaternion.copy(v.mesh.quaternion);
-      this.anim.update(dt, { speed: 0, grounded: true, state: 'ride', lean: s.v.ln, pedal: v.crank ? v.pedalPhase : null, phone: s.ph });
+      // Monopattino: la spinta con il piede la anima ogni client (fase propria, solo «sta spingendo» arriva dalla rete)
+      this.kickPhase = s.v.kk ? ((this.kickPhase || 0) + dt * (Math.PI * 2) / 0.9) % (Math.PI * 2) : 0;
+      const arm = (v.kind === 'bike' || v.kind === 'kick') && (s.v.bl === -1 || s.v.bl === 1) ? s.v.bl : 0;
+      this.anim.update(dt, {
+        speed: 0, grounded: true, state: 'ride', lean: s.v.ln, pedal: v.crank ? v.pedalPhase : null, phone: s.ph,
+        rideStyle: v.rideStyle, kick: s.v.kk ? this.kickPhase : null, signal: arm,
+      });
     } else {
-      // Auto: seduto al posto di guida, figlio della mesh dell'auto (come i conducenti del traffico)
-      if (m.parent !== v.mesh) {
-        v.mesh.add(m);
-        const sp = v.spec;
-        const k = sp.h / 1.45;
-        const gFront = sp.len / 2 - (v.kind === 'sport' ? 1.55 : 1.25);
-        m.position.set(sp.wid / 2 - 0.5, 0.57 * k - m.userData.hipHeight + 0.05, gFront - 0.32 - 1.2);
+      // Auto: seduto al posto di guida (sedile regolato su di lui), figlio della scocca dell'auto
+      const fit = v.fitDriver(m);
+      if (m.parent !== v.cabin) {
+        v.cabin.add(m);
         m.rotation.set(0, 0, 0);
       }
+      if (fit) { v.seatDriver(fit); m.position.copy(fit.meshPos); }
       m.visible = true;
       v.setCabinReveal(s.ph ? 1 : 0); // con il telefono in mano i vetri si schiariscono (come per il giocatore)
-      this.anim.update(dt, { speed: 0, grounded: true, state: 'drive', look: clamp(-s.v.st * 0.5, -0.4, 0.4), steer: s.v.st, phone: s.ph });
+      this.anim.update(dt, { speed: 0, grounded: true, state: 'drive', look: clamp(-s.v.st * 0.5, -0.4, 0.4), steer: s.v.st, phone: s.ph, drive: v.driverPose(fit) });
     }
     this.pos.set(s.x, s.y, s.z);
   }
@@ -551,6 +614,8 @@ class RemoteAvatar {
     L.visible = show;
     if (!show) { this.bubble.sprite.visible = false; return; }
     const lw = 1.9 * k, lh = lw / this.label.aspect;
+    // Passeggeri: targhette impilate sopra quella del guidatore (teste vicine nello stesso mezzo)
+    if (this.seatV && this.seatNo) anchor.y += this.seatNo * lh * 1.05;
     L.position.copy(anchor);
     L.scale.set(lw, lh, 1);
     L.material.opacity = d > LABEL_RANGE - 15 ? (LABEL_RANGE - d) / 15 : 1;
@@ -721,7 +786,10 @@ export class RemotePlayers {
   removeCar(key) {
     const car = this.cars.get(key);
     if (!car) return;
-    for (const av of this.avatars.values()) if (av.carKey === key) av.leaveCar();
+    for (const av of this.avatars.values()) {
+      if (av.carKey === key) av.leaveCar();
+      if (av.seatV === car.v) av.leaveSeat();
+    }
     if (this.engines.has(key)) { audio.engineStop(`mp:${key}`, true); this.engines.delete(key); }
     car.v.dispose();
     this.cars.delete(key);
@@ -767,6 +835,16 @@ export class RemotePlayers {
     const pl = g.player;
     const v = g.driving;
     if (a === 'x' || (!v && pl.pose === 'hidden')) { st.hid = 1; return st; }
+    // Passeggero sul mezzo di un amico: posto e posizione del sedile (per minimappa e targhetta)
+    const ps = g.passenger ? g.passenger.wire() : null;
+    if (ps && !v) {
+      const f = pl.feet;
+      Object.assign(st, {
+        x: r2(f.x), y: r2(f.y), z: r2(f.z), f: r3(pl.facing), po: 'a', an: 'sit', sp: 0, g: 1,
+        hl: pl.helmetId || null, ph: pl.phone ? 1 : 0, ps,
+      });
+      return st;
+    }
     if (v) {
       const p = v.body.interpolatedPosition;
       Object.assign(st, { x: r2(p.x), y: r2(p.y), z: r2(p.z), f: r3(v.heading), hl: pl.helmetId || null, ph: pl.phone ? 1 : 0 });
@@ -775,9 +853,12 @@ export class RemotePlayers {
         wh: r3(v.wheelie || 0), so: r3(v.stoppie || 0), li: Math.max(0, v.lightLevel), hp: Math.round(v.health),
         fa: v.fallen ? 1 : 0, tu: tuneVisual(v.tune),
       };
+      if (v.indicator) st.v.bl = v.indicator;
+      if (v.kicking) st.v.kk = 1;
       if (v.accent != null) st.v.ac = v.accent;
       if (v.number != null) st.v.n = v.number;
       if (v.parkedOrigin) st.v.o = [r2(v.parkedOrigin.x), r2(v.parkedOrigin.z)];
+      if (v.owner === 'race' || v.owner === 'exam') st.v.np = 1; // in gara o all'esame niente passeggeri
       return st;
     }
     const f = pl.feet;
@@ -818,7 +899,12 @@ export class RemotePlayers {
     this.profT -= dt;
     if (this.profT <= 0) {
       this.profT = PROFILE_EVERY;
-      multiplayer.setProfile({ look: g.mpLook(), lvl: g.state.auraLevel });
+      // Nome del personaggio, città natale e famiglia: nomi diversi per i nuovi personaggi e casa di ognuno in città
+      const ch = g.character;
+      multiplayer.setProfile({
+        look: g.mpLook(), lvl: g.state.auraLevel,
+        cn: `${ch.name || ''} ${ch.surname || ''}`.trim(), hc: g.homeCity.id, fam: g.family.id,
+      });
     }
     this.pkT -= dt;
     if (this.pkT <= 0) {
@@ -845,32 +931,55 @@ export class RemotePlayers {
     const renderT = now - INTERP_DELAY;
     const myWorld = g.worldKey;
     const myArea = g.mpArea();
+    // Finestre del Grand Hotel: dalla hall si vedono gli amici all'aperto, dalla strada quelli al piano terra della hall
+    const portal = g.portal && g.portal.active ? g.portal : null;
+    const peek = portal ? portal.peekArea() : null;
     for (const av of this.avatars.values()) {
       const rec = multiplayer.peers.get(av.id);
       const s = rec ? sampleAt(rec, renderT) : null;
-      av.update(s, !!(s && !s.hid && myArea !== 'x' && s.w === myWorld && s.a === myArea), dt);
+      const same = !!(s && !s.hid && myArea !== 'x' && s.w === myWorld);
+      const here = same && s.a === myArea;
+      av.peek = !!(same && !here && peek && s.a === peek && portal.peekOk(s, av));
+      av.update(s, here || av.peek, dt);
+      if (av.peek) av.setBody(false); // visto attraverso il vetro: nessun corpo nella tua fisica
     }
-    // Mezzi lasciati dagli amici: visibili (e solidi) solo all'aperto nella stessa città
+    // Mezzi lasciati dagli amici: visibili (e solidi) solo all'aperto nella stessa città (dalla hall: solo visti)
     const outdoors = myArea === 'o';
     for (const car of this.cars.values()) {
-      const show = outdoors && car.world === myWorld;
+      const show = (outdoors || peek === 'o') && car.world === myWorld;
       car.v.mesh.visible = show;
-      this.setCarBody(car, show);
-      if (show) this.obstacleList.push(car.v);
+      this.setCarBody(car, show && outdoors);
+      if (show && outdoors) this.obstacleList.push(car.v);
     }
-    for (const av of this.avatars.values()) if (av.visible && !av.carKey && outdoors) this.obstacleList.push(av.obstacle);
+    for (const av of this.avatars.values()) if (av.visible && !av.peek && !av.carKey && !av.seatV && outdoors) this.obstacleList.push(av.obstacle);
+    this.updateOnBoard();
     const listener = g.driving ? g.driving.body.position : g.player.feet;
     this.updateEngines(listener);
     this.updateHorns(listener);
     const cam = g.camera.position;
-    for (const av of this.avatars.values()) if (av.visible) av.updateLabel(cam, now);
+    const peekCam = peek ? portal.mapCamera() : null;
+    for (const av of this.avatars.values()) if (av.visible) av.updateLabel(av.peek && peekCam ? peekCam : cam, now);
+  }
+
+  /** Amici saliti sul mezzo che stai guidando: un avviso quando salgono e quando scendono. */
+  updateOnBoard() {
+    const g = this.game;
+    const now = new Set();
+    for (const av of this.avatars.values()) if (av.seatV && g.driving && av.seatV === g.driving) now.add(av.id);
+    const before = this.onBoard || new Set();
+    for (const id of now) if (!before.has(id)) g.toast(`${this.avatars.get(id).name} è salito sul tuo mezzo.`, 2600);
+    for (const id of before) {
+      const av = this.avatars.get(id);
+      if (!now.has(id) && av) g.toast(`${av.name} è sceso dal tuo mezzo.`, 2400);
+    }
+    this.onBoard = now;
   }
 
   /** Motori dei due mezzi guidati più vicini (le bici non hanno motore). */
   updateEngines(listener) {
     const near = [];
     for (const car of this.cars.values()) {
-      if (!car.driven || !car.v.mesh.visible || car.v.kind === 'bike' || car.v.broken) continue;
+      if (!car.driven || !car.v.mesh.visible || (car.v.def.sound || car.v.kind) === 'bike' || car.v.broken) continue;
       const p = car.v.body.position;
       const d = Math.hypot(p.x - listener.x, p.z - listener.z);
       if (d < ENGINE_RANGE) near.push({ car, d });
@@ -926,7 +1035,7 @@ export class RemotePlayers {
         if (m) { x = Number(m[1]); z = Number(m[2]); }
       }
       if (x == null || z == null) continue;
-      out.push({ x, z, color: av.color, name: av.name });
+      out.push({ id: av.id, x, z, color: av.color, name: av.name });
     }
     return out;
   }

@@ -1,7 +1,7 @@
 // Città procedurale open-world (grafica Three.js + collisioni Cannon-es) e ciclo giorno/notte.
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
-import { seededRandom } from './birthdata.js';
+import { seededRandom, priceMult } from './birthdata.js';
 import { buildLandmark, CITY_STYLE } from './landmarks.js';
 import { tr } from './i18n.js';
 import { makeFountain, makeShrine } from './sacred.js';
@@ -13,6 +13,9 @@ import { buildFoodTruck } from './streetfood.js';
 import { buildStation, stationMask, stationBerm, STATION, Batch } from './railway.js';
 import { buildCircuit, circuitMask, CIRCUIT } from './circuit.js';
 import { buildFuelStations, fuelMask } from './fuel.js';
+import { buildDmvSite, dmvMask } from './dmv.js';
+import { buildRoundabouts, RB } from './roundabouts.js';
+import { MP_HOME_SLOTS } from './multiplayer.js';
 
 export const BLOCK = 44;
 export const ROAD = 14;
@@ -45,13 +48,25 @@ export const PLAZA = { x: -(GRID * CELL) / 2 + 4 * CELL, z: -((GRID * CELL) / 2 
 export const SPORTS_PARK = { x: -(GRID * CELL) / 2 + 4 * CELL, z: (GRID * CELL) / 2 + RINGS * CELL + 120, hx: 112, hz: 82 };
 
 /**
- * Incroci con il semaforo: solo metà degli incroci interni del centro, a scacchiera (uno sì e uno no lungo ogni strada).
- * Negli altri incroci interni la strada nord-sud ha lo STOP e quella est-ovest la precedenza. Indici di griglia i, j.
+ * Rotatorie: cinque incroci del centro che avevano il semaforo (stessa scacchiera di isSignalized) diventano
+ * rotatorie con un'opera al centro (roundabouts.js). La prima è sul viale della piazza e ha il monumento della città.
+ * Indici di griglia i (strada nord-sud, x) e j (strada est-ovest, z).
+ */
+export const ROUNDABOUTS = [[4, 4], [2, 2], [6, 2], [2, 6], [6, 6]];
+export function isRoundabout(i, j) {
+  return ROUNDABOUTS.some(([a, b]) => a === i && b === j);
+}
+/** Centri delle rotatorie in coordinate del mondo. */
+export const ROUNDABOUT_SPOTS = ROUNDABOUTS.map(([i, j]) => ({ i, j, x: -HALF + i * CELL, z: -HALF + j * CELL }));
+
+/**
+ * Incroci con il semaforo: metà degli incroci interni del centro, a scacchiera (uno sì e uno no lungo ogni strada),
+ * tranne le rotatorie. Negli altri incroci interni la strada nord-sud ha lo STOP e quella est-ovest la precedenza.
  */
 /** Ciclo dei semafori (secondi): verde e giallo per ogni asse, poi tocca all'altro. */
 const LIGHT_GREEN = 14, LIGHT_YELLOW = 3, LIGHT_CYCLE = 2 * (LIGHT_GREEN + LIGHT_YELLOW);
 export function isSignalized(i, j) {
-  return i >= 1 && i <= GRID - 1 && j >= 1 && j <= GRID - 1 && (i + j) % 2 === 0;
+  return i >= 1 && i <= GRID - 1 && j >= 1 && j <= GRID - 1 && (i + j) % 2 === 0 && !isRoundabout(i, j);
 }
 
 /** Cimitero: a est della città, in campagna, collegato alla strada est-ovest z = CEMETERY.roadZ. */
@@ -142,7 +157,7 @@ export function terrainHeight(x, z) {
   const r = Math.max(Math.abs(x), Math.abs(z));
   if (r > PLAY_EDGE - 20) h += THREE.MathUtils.smoothstep(r, PLAY_EDGE - 20, PLAY_EDGE + 500) * (90 + 220 * terrainNoise(x * 0.6 + 300, z * 0.6 - 200));
   // Piazza del Monumento e strada d'accesso in piano
-  if (r < PLAY_EDGE) h *= 1 - Math.max(plazaMask(x, z), sportsMask(x, z), cemeteryMask(x, z), circuitMask(x, z), fuelMask(x, z));
+  if (r < PLAY_EDGE) h *= 1 - Math.max(plazaMask(x, z), sportsMask(x, z), cemeteryMask(x, z), circuitMask(x, z), fuelMask(x, z), dmvMask(x, z));
   // Riviera: spiaggia in piano e fondale marino, anche oltre il confine (si vede il mare aperto)
   const rm = rivieraMask(x, z);
   if (rm > 0) h = THREE.MathUtils.lerp(h, rivieraHeight(z), rm);
@@ -177,11 +192,13 @@ const SPAWN_COL = 3;
 /** Edifici accessibili con [E]. */
 export const BUILDING_TYPES = {
   home: { name: 'Casa', sign: null, w: 16, d: 14 },
+  // Casa di un amico nato in questa città (multiplayer): porta su una facciata esistente, creata solo quando serve
+  mphome: { name: 'Casa', sign: null, w: 0, d: 0 },
   hospital: { name: 'Ospedale', sign: null, w: 30, d: 24, h: 22 },
   market: { name: 'Minimarket', sign: 'MINIMARKET', signColor: '#7dff9a', signBg: 'rgba(16,60,36,0.95)', w: 18, d: 12, h: 6, style: 'concrete' },
   bank: { name: 'Banca', sign: 'BANCA', signColor: '#f0c860', signBg: 'rgba(30,22,12,0.95)', w: 20, d: 16, h: 18, style: 'glass' },
   bar: { name: 'Locale "Paradise"', sign: 'PARADISE', signColor: '#ff6fae', signBg: 'rgba(10,6,12,0.95)', w: 14, d: 12, h: 9, style: 'brick' },
-  garage: { name: 'Concessionario', sign: 'CONCESSIONARIO', signColor: '#8fd0ff', signBg: 'rgba(10,20,32,0.95)', w: 24, d: 16, h: 8, style: 'industrial' },
+  garage: { name: 'Concessionario Auto', sign: 'CONCESSIONARIO', signColor: '#8fd0ff', signBg: 'rgba(10,20,32,0.95)', w: 24, d: 16, h: 8, style: 'industrial' },
   weapons: { name: 'Armeria', sign: 'ARMERIA', signColor: '#ff9a4a', signBg: 'rgba(24,14,8,0.95)', w: 14, d: 12, h: 7, style: 'brick' },
   clothing: { name: 'Boutique abbigliamento', sign: 'BOUTIQUE', signColor: '#f5e6ff', signBg: 'rgba(30,18,40,0.95)', w: 18, d: 13, h: 10, style: 'glass' },
   pharmacy: { name: 'Farmacia', sign: '✚ FARMACIA', signColor: '#5dff8a', signBg: 'rgba(6,30,14,0.95)', w: 14, d: 12, h: 9, style: 'concrete' },
@@ -206,11 +223,15 @@ export const BUILDING_TYPES = {
   sansevero: { name: 'Cappella Sansevero', sign: 'CAPPELLA SANSEVERO', signColor: '#f6e7b0', signBg: 'rgba(30,24,14,0.96)', w: 10, d: 16 },
   // Lontano da casa la casa di famiglia diventa un albergo (stessa sagoma: la città non cambia)
   hotel: { name: 'Grand Hotel', sign: 'HOTEL ★★★★', signColor: '#ffd98a', signBg: 'rgba(60,14,20,0.96)', w: 16, d: 14 },
+  // Rivenditori a più piani (showroom.js) e Motorizzazione (dmv.js)
+  motodealer: { name: 'Moto & Vespe', sign: 'MOTO · VESPE', signColor: '#ffb347', signBg: 'rgba(30,16,6,0.95)', w: 14, d: 12 },
+  bikeshop: { name: 'Bici & Monopattini', sign: 'BICI · MONOPATTINI', signColor: '#7dff9a', signBg: 'rgba(8,30,16,0.95)', w: 12, d: 10 },
+  dmv: { name: 'Motorizzazione Civile', sign: 'MOTORIZZAZIONE', signColor: '#9fc4ff', signBg: 'rgba(10,22,56,0.96)', w: 36, d: 20 },
 };
 
 /** Icone/colori per minimappa e mappa grande. */
 export const MAP_ICONS = {
-  home: { color: '#f0b43c', letter: 'C' }, hospital: { color: '#ff5a5a', letter: 'H' }, market: { color: '#7dff9a', letter: 'M' },
+  home: { color: '#f0b43c', letter: 'C' }, mphome: { color: '#ffd98a', letter: 'C' }, hospital: { color: '#ff5a5a', letter: 'H' }, market: { color: '#7dff9a', letter: 'M' },
   bank: { color: '#f0c860', letter: 'B' }, bar: { color: '#ff6fae', letter: 'L' }, garage: { color: '#8fd0ff', letter: 'V' },
   weapons: { color: '#ff9a4a', letter: 'A' }, clothing: { color: '#d9b8ff', letter: 'S' }, pharmacy: { color: '#5dff8a', letter: '+' },
   restaurant: { color: '#ffd27a', letter: 'R' }, pizzeria: { color: '#ff6a4d', letter: 'P' }, church: { color: '#ffffff', letter: '†' },
@@ -226,6 +247,7 @@ export const MAP_ICONS = {
   fountain: { color: '#7fd0ff', letter: '≈' }, madonna: { color: '#9fc4ff', letter: 'M' }, crucifix: { color: '#ffe2b0', letter: '✝' },
   station: { color: '#ff8f6b', letter: '🚆' }, hotel: { color: '#ffd98a', letter: '🛏' },
   circuit: { color: '#e53935', letter: '🏁' }, fuel: { color: '#ffcf3f', letter: '⛽' },
+  motodealer: { color: '#ffb347', letter: '🛵' }, bikeshop: { color: '#7dff9a', letter: '🚲' }, dmv: { color: '#7fa8ff', letter: '🪪' },
 };
 
 function signTexture(text, color, bg) {
@@ -260,6 +282,16 @@ export function districtForRow(row) {
 }
 
 const blockCenter = (i) => -HALF + i * CELL + CELL / 2;
+
+/**
+ * Porta della casa di famiglia (blocco fisso per tipo di famiglia, facciata sud): stesso punto in ogni città.
+ * Serve a capire se un amico, nel suo salvataggio, era a casa sua.
+ */
+export function homeDoorFor(familyId) {
+  const d = BUILDING_TYPES.home.d;
+  const bz = blockCenter(SPAWN_ROW[familyId] ?? 3) + (BLOCK / 2 - 4 - d / 2);
+  return { x: blockCenter(SPAWN_COL), z: bz + d / 2 };
+}
 
 /* ---------- Texture procedurali ---------- */
 function makeCanvas(w, h) {
@@ -840,6 +872,8 @@ export class CityWorld {
     this.buildShopFront('tobacco', 104);
     const tools = { signTexture, makeCanvas, asphaltTextures, seededRandom, terrainHeight };
     this.tools = tools;
+    // Rotatorie con l'opera al centro al posto di cinque semafori (nessun uso del generatore della città)
+    this.roundabouts = buildRoundabouts(this, tools, ROUNDABOUT_SPOTS);
     this.spots = []; // punti d'interazione all'aperto ([E]): street food, stazione, autodromo…
     this.cemetery = buildCemetery(this, tools);
     this.riviera = seaCity ? buildRiviera(this, tools) : null;
@@ -847,6 +881,11 @@ export class CityWorld {
       this.buildShopFront('sansevero', 116);
       this.mural = buildMaradonaQuarter(this, tools);
     }
+    // Rivenditori di moto/Vespe e di bici/monopattini (dopo tutti gli altri negozi: le loro porte non si spostano)
+    this.buildShopFront('motodealer', 60);
+    this.buildShopFront('bikeshop', 40);
+    // Facciate a più piani dei tre rivenditori (vetrate, solai, insegne): nessun generatore casuale
+    this.buildDealerFacades();
     // Street food: furgoncini in piazza, fuori dallo stadio e sul lungomare (stazione e autodromo li aggiungono i loro piazzali)
     this.buildStreetFood();
     // Stazione ferroviaria a ovest (generatore separato: la città e i salvataggi non cambiano)
@@ -857,8 +896,13 @@ export class CityWorld {
     this.circuitDistrict = { ...DISTRICTS.circuit, name: this.circuit.name };
     // Due distributori di benzina appena fuori dalla circonvallazione (est e ovest), senza usare il generatore
     this.fuel = buildFuelStations(this, tools);
+    // Motorizzazione Civile con il piazzale d'esame, appena fuori dalla circonvallazione est (senza generatore)
+    this.dmv = buildDmvSite(this, { ...tools, buildingTypes: BUILDING_TYPES });
     this.pickDealerSpots();
     this.buildSacredSites();
+    // Case degli amici (multiplayer): facciate calcolate ora, a città finita; le porte nascono quando un amico ne riceve una
+    this.guestHomes = [];
+    this.guestHomeSpots();
   }
 
   /* ---------- Chiese decorate, alberi, fontane, Madonna e crocifisso in città ---------- */
@@ -1141,12 +1185,179 @@ export class CityWorld {
       if (edge - face < 1 || edge - face > 7.5) continue; // facciata sul marciapiede sud
       if (this.doors.some((d) => Math.hypot(d.x - b.x, d.z - face) < 14)) continue;
       if (this.atms.some((a) => Math.hypot(a.mx - b.x, a.mz - face) < 4)) continue;
+      // Napoli: niente negozi sulla facciata del murales (vale solo per i negozi aggiunti dopo il murales)
+      if (this.mural && Math.hypot(this.mural.x - b.x, this.mural.z - 2.6 - face) < 16) continue;
       const dd = Math.hypot(b.x - home.x, face - home.z);
-      if (dd > minDist && dd < bestD) { bestD = dd; best = { x: b.x, face, w: b.w }; }
+      if (dd > minDist && dd < bestD) { bestD = dd; best = { x: b.x, face, w: b.w, edge }; }
     }
-    if (!best) return;
-    this.addDoor(type, best.x, best.face, BUILDING_TYPES[type], 1.8, 1);
+    if (!best) return null;
+    const door = this.addDoor(type, best.x, best.face, BUILDING_TYPES[type], 1.8, 1);
     if (type === 'music') this.decorateMusicFront(best.x, best.face, best.w);
+    // Punto sulla strada davanti all'ingresso (veicoli consegnati dai rivenditori quando il garage è pieno o lontano)
+    door.spot = { x: best.x + 4, z: best.edge + 2.8, heading: Math.PI / 2 };
+    return door;
+  }
+
+  /**
+   * Multiplayer: facciate per le case degli amici nati in questa città (una per ospite, MP_HOME_SLOTS in tutto), le più
+   * vicine a casa oltre 24 m e lontane da porte, bancomat, edicole e furgoncini. Calcolate una volta sola, a città finita
+   * e senza generatore: host e ospiti, che costruiscono la stessa città, trovano le stesse case.
+   */
+  guestHomeSpots() {
+    if (this._guestSpots) return this._guestSpots;
+    const home = this.mapData.home || this.homeAnchor || { x: 0, z: 0 };
+    const far = (x, z, list, r, kx = 'x', kz = 'z') => !(list || []).some((o) => Math.hypot(o[kx] - x, o[kz] - z) < r);
+    const cands = [];
+    for (const b of this.mapData.buildings) {
+      if (!['rich', 'middle', 'worker', 'poor'].includes(b.district)) continue;
+      if (b.w < 8 || b.d < 7) continue;
+      const row = Math.floor((b.z + HALF) / CELL);
+      const col = Math.floor((b.x + HALF) / CELL);
+      if (row < 0 || row >= GRID || col < 0 || col >= GRID) continue;
+      const edge = -HALF + row * CELL + CELL / 2 + BLOCK / 2;
+      const face = b.z + b.d / 2;
+      if (edge - face < 1 || edge - face > 7.5) continue; // facciata sul marciapiede sud
+      if (!far(b.x, face, this.doors, 14) || !far(b.x, face, this.atms, 4, 'mx', 'mz')) continue;
+      if (!far(b.x, face + 2, this.shrines, 6, 'px', 'pz') || !far(b.x, face + 2, this.spots, 8)) continue;
+      if (!far(b.x, face, this.dealerSpots, 10)) continue;
+      if (this.mural && Math.hypot(this.mural.x - b.x, this.mural.z - 2.6 - face) < 16) continue;
+      const dd = Math.hypot(b.x - home.x, face - home.z);
+      if (dd < 24) continue;
+      cands.push({ x: b.x, face, dd });
+    }
+    cands.sort((a, b) => a.dd - b.dd || a.x - b.x || a.face - b.face);
+    const spots = [];
+    for (const c of cands) {
+      if (spots.some((s) => Math.hypot(s.x - c.x, s.face - c.face) < 14)) continue;
+      spots.push(c);
+      if (spots.length >= MP_HOME_SLOTS) break;
+    }
+    this._guestSpots = spots;
+    return spots;
+  }
+
+  /**
+   * Casa dell'amico nella casella slot (info = { owner, name, familyId } oppure null se libera). La porta nasce la prima
+   * volta che serve; una casa libera resta una porta chiusa, senza anello e senza icona sulla mappa.
+   * Ritorna true se qualcosa è cambiato (la minimappa va ridisegnata).
+   */
+  setGuestHome(slot, info) {
+    const spot = this.guestHomeSpots()[slot];
+    if (!spot) return false;
+    let door = this.guestHomes[slot];
+    if (!door) {
+      if (!info) return false;
+      door = this.addDoor('mphome', spot.x, spot.face, BUILDING_TYPES.mphome, 1.8, 1);
+      door.slot = slot;
+      door.ring = this.doorRings[this.doorRings.length - 1];
+      door.active = false;
+      door.key = '';
+      this.guestHomes[slot] = door;
+    }
+    const key = info ? `${info.owner}|${info.name}|${info.familyId}|${info.mine ? 1 : 0}` : '';
+    if (door.key === key) return false;
+    door.key = key;
+    door.active = !!info;
+    door.mine = !!(info && info.mine); // la tua casa (sei ospite nella tua città natale)
+    door.owner = info ? info.owner : null;
+    door.ownerName = info ? info.name : '';
+    door.familyId = (info && info.familyId) || 'middle';
+    door.name = !info ? BUILDING_TYPES.mphome.name : door.mine ? BUILDING_TYPES.home.name : `Casa di ${info.name}`;
+    door.icon = door.mine ? 'home' : 'mphome';
+    door.ring.visible = !!info;
+    return true;
+  }
+
+  /**
+   * Punto libero vicino a (x, z): se cade dentro un palazzo della città viene spinto fuori dal lato più vicino
+   * (un amico con un altro seme ha palazzi diversi nello stesso isolato). null se non si trova.
+   */
+  freeGroundPoint(x, z) {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
+    let px = x, pz = z;
+    for (let i = 0; i < 5; i++) {
+      const b = this.mapData.buildings.find((o) => Math.abs(px - o.x) < o.w / 2 + 0.5 && Math.abs(pz - o.z) < o.d / 2 + 0.5);
+      if (!b) return { x: px, z: pz };
+      const dx = px - b.x, dz = pz - b.z;
+      if (b.w / 2 - Math.abs(dx) < b.d / 2 - Math.abs(dz)) px = b.x + (dx < 0 ? -1 : 1) * (b.w / 2 + 1.2);
+      else pz = b.z + (dz < 0 ? -1 : 1) * (b.d / 2 + 1.2);
+    }
+    return null;
+  }
+
+  /**
+   * Facciate dei rivenditori a più piani (interni in showroom.js), dopo la città e senza generatore casuale.
+   * Il Concessionario Auto (capannone alto 8 m) sale a tre piani con un volume superiore dotato di collider;
+   * Moto & Vespe e Bici & Monopattini, ricavati in palazzi esistenti, ricevono vetrine al piano terra e una
+   * fascia vetrata alta quanto i piani espositivi. Solai a vista, montanti d'alluminio e insegna del salone;
+   * di notte le vetrate si accendono con le altre finestre (windowMaterials).
+   */
+  buildDealerFacades() {
+    const FL = 4.5; // altezza di un piano (come in showroom.js)
+    const B = new Batch();
+    const glass = new THREE.MeshStandardMaterial({ color: 0x182430, emissive: 0x7f9bb4, emissiveIntensity: 0, roughness: 0.06, metalness: 0.6 }); // di notte: luce del salone attraverso il vetro fumé
+    this.windowMaterials.push(glass);
+    const alu = new THREE.MeshStandardMaterial({ color: 0xc3cad1, metalness: 0.8, roughness: 0.3 });
+    const clad = new THREE.MeshStandardMaterial({ color: 0x2b323b, metalness: 0.3, roughness: 0.6 });
+    const DEALERS = {
+      garage: { floors: 3, title: 'PARADISE MOTORS', color: '#8fd0ff', bg: 'rgba(10,20,32,0.95)' },
+      motodealer: { floors: 3, title: 'PARADISE MOTO', color: '#ffb347', bg: 'rgba(30,16,6,0.95)' },
+      bikeshop: { floors: 2, title: 'PARADISE BIKE', color: '#7dff9a', bg: 'rgba(8,30,16,0.95)' },
+    };
+    for (const [type, D] of Object.entries(DEALERS)) {
+      const door = this.doors.find((d) => d.type === type);
+      if (!door) continue;
+      const nz = door.nz < 0 ? -1 : 1;
+      const cx = door.x, fz = door.z;
+      const y0 = SIDEWALK_H;
+      // Palazzo che ospita il salone (stessa x della porta, facciata sulla porta): misure e altezza del suo volume
+      const info = this.mapData.buildings.find((b) => Math.abs(b.x - cx) < 0.05 && Math.abs(b.z + nz * b.d / 2 - fz) < 0.2);
+      const host = info ? this.collidables.find((m) => m.isMesh && Math.abs(m.position.x - info.x) < 0.01 && Math.abs(m.position.z - info.z) < 0.01) : null;
+      const hb = host ? (host.position.y - y0) * 2 : FL * D.floors;
+      const bw = info ? info.w : 12, bd = info ? info.d : 10;
+      let top = FL * D.floors + 0.3; // sommità della vetrata
+      if (type === 'garage') {
+        // Volume dei piani superiori sopra il capannone, con il suo corpo statico
+        const hUp = top + 0.5 - hb;
+        if (hUp > 0.2) {
+          B.box(clad, bw, hUp, bd, cx, y0 + hb + hUp / 2, fz - nz * bd / 2);
+          this.addStaticBox(cx, y0 + hb + hUp / 2, fz - nz * bd / 2, bw / 2, hUp / 2, bd / 2);
+          const capMesh = new THREE.Mesh(new THREE.BoxGeometry(bw, hUp, bd));
+          capMesh.position.set(cx, y0 + hb + hUp / 2, fz - nz * bd / 2);
+          capMesh.visible = false;
+          capMesh.updateMatrixWorld(true);
+          this.collidables.push(capMesh); // la telecamera non entra nel volume
+        }
+      } else top = Math.min(top, hb - 0.4);
+      const zf = fz + nz * 0.05; // davanti alla facciata
+      const half = type === 'garage' ? bw / 2 - 0.5 : Math.min(4.2, bw / 2 - 0.6);
+      // Vetrate dei piani espositivi (dal primo piano alla cima) con solai a vista e montanti
+      const g0 = FL + 0.55;
+      if (top > g0 + 1) {
+        B.box(glass, half * 2, top - g0, 0.06, cx, y0 + (g0 + top) / 2, zf);
+        // Solai sottili e appena davanti al vetro: l'insegna della porta (a 12 cm dal muro) resta sempre davanti
+        for (let f = 1; f < D.floors && f * FL < top; f++) B.box(clad, half * 2 + 0.3, 0.5, 0.1, cx, y0 + f * FL + 0.3, zf + nz * 0.01);
+        B.box(clad, half * 2 + 0.3, 0.4, 0.1, cx, y0 + top + 0.2, zf + nz * 0.01);
+        const n = Math.max(2, Math.round((half * 2) / 2.2));
+        for (let i = 0; i <= n; i++) B.box(alu, 0.09, top - g0, 0.12, cx - half + (i * half * 2) / n, y0 + (g0 + top) / 2, zf + nz * 0.06);
+      }
+      // Vetrine del piano terra ai lati dell'ingresso (il Concessionario ha la serranda sulla sinistra)
+      const gap = (type === 'garage' ? 1.3 : 0.9) + 0.95; // metà porta + stipite + lampada
+      const shop = [[gap, half]];
+      if (type !== 'garage') shop.push([-half, -gap]);
+      for (const [a, b] of shop) {
+        if (b - a < 1.2) continue;
+        B.box(glass, b - a, 2.9, 0.06, cx + (a + b) / 2, y0 + 1.75, zf);
+        B.box(alu, b - a + 0.16, 0.12, 0.12, cx + (a + b) / 2, y0 + 3.26, zf + nz * 0.04);
+      }
+      // Insegna del salone sull'ultimo piano espositivo
+      const sw = Math.min(10, half * 2 - 1);
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(sw, sw / 4), new THREE.MeshBasicMaterial({ map: signTexture(D.title, D.color, D.bg), toneMapped: false }));
+      sign.position.set(cx, y0 + Math.max(g0 + sw / 8 + 0.2, top - sw / 8 - 0.5), zf + nz * 0.1);
+      if (nz < 0) sign.rotation.y = Math.PI;
+      this.root.add(sign);
+    }
+    B.build(this.root, true);
   }
 
   /**
@@ -1736,6 +1947,7 @@ export class CityWorld {
     for (let i = 1; i < GRID; i++) {
       for (let j = 1; j < GRID; j++) {
         const ix = lines[i], iz = lines[j];
+        if (isRoundabout(i, j)) continue; // rotatoria: segnaletica propria (roundabouts.js)
         if (!isSignalized(i, j)) {
           // Cartello alla destra di chi arriva da nord (verso +Z) e da sud (verso −Z), oltre le strisce pedonali
           innerStops.push([ix - ROAD / 2 - 0.6, iz - ROAD / 2 - 3.5, Math.PI], [ix + ROAD / 2 + 0.6, iz + ROAD / 2 + 3.5, 0]);
@@ -2141,8 +2353,8 @@ export class CityWorld {
       const s = 0.8 + rng() * 0.6;
       p.set(x, y - 0.2, z);
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rng() * Math.PI * 2);
-      // Niente alberi su stazione, autodromo e distributori (stesse estrazioni: il generatore non cambia)
-      const onStation = stationMask(x, z) > 0.01 || circuitMask(x, z) > 0.01 || fuelMask(x, z) > 0.01;
+      // Niente alberi su stazione, autodromo, distributori e Motorizzazione (stesse estrazioni: il generatore non cambia)
+      const onStation = stationMask(x, z) > 0.01 || circuitMask(x, z) > 0.01 || fuelMask(x, z) > 0.01 || dmvMask(x, z) > 0.01;
       sc.setScalar(onStation ? 0 : s);
       m4.compose(p, q, sc);
       trunks.setMatrixAt(i, m4);
@@ -2270,7 +2482,7 @@ export class CityWorld {
 
       if (type === 'church') this.buildChurch(cx, bz, w, d, h, nz);
       else this.addBuilding(cx, bz, w, d, h, style, dist.id);
-      this.addDoor(type, cx, faceZ, def, type === 'church' || type === 'garage' ? 2.6 : 1.8, nz);
+      const fdoor = this.addDoor(type, cx, faceZ, def, type === 'church' || type === 'garage' ? 2.6 : 1.8, nz);
 
       if (type === 'market' || type === 'clothing' || type === 'pharmacy' || type === 'restaurant' || type === 'pizzeria') {
         // Vetrine illuminate ai lati dell'ingresso
@@ -2297,6 +2509,7 @@ export class CityWorld {
         this.root.add(shutter);
         // Piazzale dove compaiono i veicoli acquistati (sulla strada davanti al concessionario)
         this.dealerSpot = { x: cx + 6, z: faceZ + nz * 6.8, heading: Math.PI / 2 };
+        fdoor.spot = this.dealerSpot;
       }
       if (type === 'home') {
         this.mapData.home = { x: cx, z: faceZ };
@@ -2490,12 +2703,14 @@ export class CityWorld {
     // Strade di città + quartieri residenziali
     for (let i = -RINGS; i <= GRID + RINGS; i++) lines.push(-HALF + i * CELL);
     const nearIntersection = (v) => lines.some((l) => Math.abs(v - l) < ROAD / 2 + 4.5);
+    // Bracci delle rotatorie: niente mezzeria tratteggiata fino alla fine della zebratura davanti alle isole
+    const ringArm = (x, z) => ROUNDABOUT_SPOTS.some((c) => (Math.abs(c.x - x) < 0.5 && Math.abs(c.z - z) < RB.reach + 1.6) || (Math.abs(c.z - z) < 0.5 && Math.abs(c.x - x) < RB.reach + 1.6));
     for (const l of lines) {
       for (let s = -URBAN_HALF; s <= URBAN_HALF; s += dashLen + gap) {
         const mid = s + dashLen / 2;
         if (nearIntersection(mid)) continue;
-        positions.push([l, mid, 0]); // linea lungo Z
-        positions.push([mid, l, 1]); // linea lungo X
+        if (!ringArm(l, mid)) positions.push([l, mid, 0]); // linea lungo Z
+        if (!ringArm(mid, l)) positions.push([mid, l, 1]); // linea lungo X
       }
     }
     const geo = new THREE.PlaneGeometry(0.18, dashLen);
@@ -2525,6 +2740,13 @@ export class CityWorld {
       const roadZ = -HALF + i * CELL;
       const bx = blockCenter(j);
       for (const side of [-1, 1]) zebra.push([bx + side * (BLOCK / 2 - 2), roadZ, 1]);
+    }
+    // Bracci delle rotatorie: strisce arretrate (tra le strisce e l'anello c'è posto per un'auto ferma)
+    for (const zb of zebra) {
+      for (const c of ROUNDABOUT_SPOTS) {
+        if (zb[2] === 0 && Math.abs(zb[0] - c.x) < 0.5 && Math.abs(zb[1] - c.z) < CELL / 2) zb[1] = c.z + Math.sign(zb[1] - c.z) * RB.zebra;
+        if (zb[2] === 1 && Math.abs(zb[1] - c.z) < 0.5 && Math.abs(zb[0] - c.x) < CELL / 2) zb[0] = c.x + Math.sign(zb[0] - c.x) * RB.zebra;
+      }
     }
     // Ogni striscia è parallela al senso di marcia; le strisce si susseguono attraverso la carreggiata.
     const zGeo = new THREE.PlaneGeometry(0.55, 3);
@@ -2639,6 +2861,7 @@ export class CityWorld {
     }
     carSpots.length = 0;
     carSpots.push(...decor);
+    this.clearRoundaboutArms([...this.parkingSpots, ...carSpots]);
     const bodyGeo = new THREE.BoxGeometry(1.85, 0.75, 4.3);
     bodyGeo.translate(0, 0.7, 0);
     const cabinGeo = new THREE.BoxGeometry(1.6, 0.6, 2.2);
@@ -2691,6 +2914,33 @@ export class CityWorld {
       g.position.set(x, SIDEWALK_H, z);
       g.rotation.y = rot;
       this.root.add(g);
+    }
+  }
+
+  /**
+   * Auto parcheggiate vicino alle rotatorie: spostate lungo il marciapiede oltre le strisce pedonali arretrate
+   * (cambia solo la posizione: numero e ordine dei posti, e quindi i salvataggi, restano gli stessi).
+   */
+  clearRoundaboutArms(spots) {
+    const minD = RB.zebra + 1.5 + 2.15 + 0.4; // strisce + metà auto + margine
+    for (const s of spots) {
+      const alongX = Math.abs(Math.sin(s[2])) > 0.5;
+      for (const c of ROUNDABOUT_SPOTS) {
+        const lat = alongX ? s[1] - c.z : s[0] - c.x;
+        const d = alongX ? s[0] - c.x : s[1] - c.z;
+        if (Math.abs(lat) > ROAD / 2 || Math.abs(d) >= minD) continue;
+        const dir = d >= 0 ? 1 : -1;
+        let v = (alongX ? c.x : c.z) + dir * minD;
+        // Niente sovrapposizioni con un'altra auto dello stesso lato della strada
+        for (let k = 0; k < 4; k++) {
+          const hit = spots.some((o) => o !== s && (Math.abs(Math.sin(o[2])) > 0.5) === alongX
+            && Math.abs((alongX ? o[1] : o[0]) - (alongX ? s[1] : s[0])) < 1 && Math.abs((alongX ? o[0] : o[1]) - v) < 4.8);
+          if (!hit) break;
+          v += dir * 4.8;
+        }
+        if (alongX) s[0] = v;
+        else s[1] = v;
+      }
     }
   }
 
@@ -2810,10 +3060,10 @@ export class CityWorld {
           if (sale) {
             forSale++;
             const kind = villas ? 'villetta' : 'casa';
-            // Prezzi ribassati del 35%: case ~€ 105.000-215.000, villette ~€ 255.000-580.000
+            // Prezzi ribassati del 35% (a Napoli): case ~€ 105.000-215.000, villette ~€ 255.000-580.000
             // (una sola estrazione dal generatore, come prima: la città e i salvataggi non cambiano)
             const listPrice = villas ? (390 + rng() * 500) * 1000 : (165 + rng() * 165) * 1000;
-            const price = Math.round((listPrice * 0.65) / 5000) * 5000;
+            const price = Math.round((listPrice * 0.65 * priceMult(this.city)) / 5000) * 5000; // prestigio della città
             // Città visitate in viaggio: id con il prefisso della città (le case comprate a casa restano distinte)
             const id = this.abroad ? `${this.city.id}:h${gj}_${gi}_${nz}_${k}` : `h${gj}_${gi}_${nz}_${k}`;
             const name = villas ? 'Villetta in vendita' : 'Casa in vendita';
@@ -2973,6 +3223,7 @@ export class CityWorld {
     let best = null;
     let bestD = maxDist;
     for (const d of this.doors) {
+      if (d.active === false) continue; // casa di un amico non assegnata: porta chiusa
       const px = d.x + d.nx * 0.9;
       const pz = d.z + d.nz * 0.9;
       const dist = Math.hypot(x - px, z - pz);
@@ -3000,6 +3251,8 @@ export class CityWorld {
     if (this.cemetery) this.cemetery.update(t, this.night || 0);
     if (this.circuit) this.circuit.update(t, focus);
     if (this.fuel) this.fuel.update(t, this.night || 0);
+    if (this.dmv) this.dmv.update(t, this.night || 0);
+    if (this.roundabouts) this.roundabouts.update(t);
     for (let i = 0; i < this.doorRings.length; i++) {
       const r = this.doorRings[i];
       r.material.opacity = 0.32 + Math.sin(t * 2.6 + i) * 0.16;
@@ -3120,6 +3373,11 @@ export class DayCycle {
     };
     this._top = new THREE.Color();
     this._bottom = new THREE.Color();
+    this._white = new THREE.Color(0xffffff);
+    this._pdir = new THREE.Vector3();
+    this._saved = null; // luce salvata durante un passaggio-portale (finestre del Grand Hotel)
+    this.portalEnvDay = -1;
+    this.portalEnvDusk = -1;
     this.indoor = false;
     this.shadowsEnabled = true;
     this.pmrem = null;
@@ -3159,11 +3417,31 @@ export class DayCycle {
     }
     this.lastEnvDay = day;
     this.lastEnvDusk = dusk;
+    this.portalEnvDay = day;
+    this.portalEnvDusk = dusk;
     this.envGround.material.color.setScalar(0.04 + day * 0.22);
     const rt = this.pmrem.fromScene(this.envScene, 0.03);
     if (this.envTarget) this.envTarget.dispose();
     this.envTarget = rt;
     this.scene.environment = rt.texture;
+  }
+
+  /** Riflessi dell'aperto visti dalla hall del Grand Hotel: envTarget rigenerata anche al chiuso, se la luce cambia. */
+  portalEnv(hour) {
+    if (!this.pmrem) return;
+    const L = this.skyAt(hour);
+    if (this.envTarget && Math.abs(L.day - this.portalEnvDay) < 0.05 && Math.abs(L.dusk - this.portalEnvDusk) < 0.08) return;
+    this.portalEnvDay = L.day;
+    this.portalEnvDusk = L.dusk;
+    const sky = this.world.skyUniforms;
+    sky.top.value.copy(this._top);
+    sky.bottom.value.copy(this._bottom);
+    sky.sunDir.value.copy(this._dir);
+    sky.sunColor.value.setRGB(1, 0.85 + L.day * 0.1, 0.7 + L.day * 0.2).multiplyScalar(L.day > 0.02 ? 1 : 0);
+    this.envGround.material.color.setScalar(0.04 + L.day * 0.22);
+    const rt = this.pmrem.fromScene(this.envScene, 0.03);
+    if (this.envTarget) this.envTarget.dispose();
+    this.envTarget = rt;
   }
 
   /** hour: 0..24 */
@@ -3181,27 +3459,9 @@ export class DayCycle {
       return { day: 1, night: 0 };
     }
     this.sun.castShadow = this.shadowsEnabled;
-    const angle = ((hour - 6) / 24) * Math.PI * 2; // 6:00 alba, 12:00 zenit, 18:00 tramonto
-    const elev = Math.sin(angle);
-    this._dir.set(Math.cos(angle) * 0.8, elev, 0.45).normalize();
-    const day = THREE.MathUtils.smoothstep(elev, -0.12, 0.25);
-    const dusk = Math.max(0, 1 - Math.abs(elev) / 0.3) * (elev > -0.2 ? 1 : 0);
-
-    const p = this.palette;
-    this._top.copy(p.nightTop).lerp(p.dayTop, day).lerp(p.dawnTop, dusk * 0.5);
-    this._bottom.copy(p.nightBottom).lerp(p.dayBottom, day).lerp(p.dawnBottom, dusk * 0.7);
-    const sky = this.world.skyUniforms;
-    sky.top.value.copy(this._top);
-    sky.bottom.value.copy(this._bottom);
-    sky.sunDir.value.copy(this._dir);
-    sky.sunColor.value.setRGB(1, 0.85 + day * 0.1, 0.7 + day * 0.2).multiplyScalar(day > 0.02 ? 1 : 0);
-    this.fog.color.copy(this._bottom);
-    this.fog.near = 90;
-    this.fog.far = 750 + day * 950;
-
-    // Il cielo (con le stelle) è centrato sul giocatore: niente bordi visibili ai margini della mappa
-    this.world.sky.position.set(focus.x, 0, focus.z);
-    this.starMat.opacity = THREE.MathUtils.clamp((0.45 - day) * 2.2, 0, 0.9);
+    const L = this.skyAt(hour);
+    const { elev, day, dusk } = L;
+    const exposure = this.applySky(L, focus);
 
     // Sole (o luna) che segue il giocatore per le ombre. Il centro della shadow camera viene agganciato
     // alla griglia dei texel della shadow map nello spazio della luce: le ombre non "tremolano" camminando.
@@ -3217,23 +3477,141 @@ export class DayCycle {
     this.sun.position.set(this._snap.x + lightDir.x * 150, this._snap.y + lightDir.y * 150, this._snap.z + lightDir.z * 150);
     this.sun.target.position.copy(this._snap);
     this.sun.target.updateMatrixWorld();
+    this.updateEnvironment(day, dusk);
+    const night = 1 - day;
+    this.updateLampLights(focus, night);
+    this.exposure = exposure;
+    return { day, night };
+  }
+
+  /** Direzione del sole (this._dir) e colori del cielo (this._top, this._bottom) all'ora data (0..24). */
+  skyAt(hour) {
+    const angle = ((hour - 6) / 24) * Math.PI * 2; // 6:00 alba, 12:00 zenit, 18:00 tramonto
+    const elev = Math.sin(angle);
+    this._dir.set(Math.cos(angle) * 0.8, elev, 0.45).normalize();
+    const day = THREE.MathUtils.smoothstep(elev, -0.12, 0.25);
+    const dusk = Math.max(0, 1 - Math.abs(elev) / 0.3) * (elev > -0.2 ? 1 : 0);
+    const p = this.palette;
+    this._top.copy(p.nightTop).lerp(p.dayTop, day).lerp(p.dawnTop, dusk * 0.5);
+    this._bottom.copy(p.nightBottom).lerp(p.dayBottom, day).lerp(p.dawnBottom, dusk * 0.7);
+    return { elev, day, dusk };
+  }
+
+  /**
+   * Luce all'aperto di skyAt: cielo e stelle centrati su focus, nebbia, colore e intensità di sole e luce
+   * emisferica, finestre e lampioni accesi di sera. Ritorna l'esposizione (un filo più alta di notte, più bassa
+   * a mezzogiorno pieno). Solo valori: nessuno shader da ricompilare.
+   */
+  applySky(L, focus) {
+    const { elev, day, dusk } = L;
+    const sky = this.world.skyUniforms;
+    sky.top.value.copy(this._top);
+    sky.bottom.value.copy(this._bottom);
+    sky.sunDir.value.copy(this._dir);
+    sky.sunColor.value.setRGB(1, 0.85 + day * 0.1, 0.7 + day * 0.2).multiplyScalar(day > 0.02 ? 1 : 0);
+    this.fog.color.copy(this._bottom);
+    this.fog.near = 90;
+    this.fog.far = 750 + day * 950;
+    // Il cielo (con le stelle) è centrato sul giocatore: niente bordi visibili ai margini della mappa
+    this.world.sky.position.set(focus.x, 0, focus.z);
+    this.starMat.opacity = THREE.MathUtils.clamp((0.45 - day) * 2.2, 0, 0.9);
+    const sunUp = elev > -0.05;
     this.sun.intensity = sunUp ? 0.4 + day * 2.4 : 0.35;
     this.sun.color.setRGB(1, 0.75 + day * 0.2, 0.55 + day * 0.35);
     if (!sunUp) this.sun.color.set(0x8fa6d8);
     // Con la mappa d'ambiente attiva la luce emisferica serve meno
     this.hemi.intensity = this.pmrem ? 0.18 + day * 0.5 : 0.35 + day * 0.85;
-    this.hemi.color.copy(this._top).lerp(new THREE.Color(0xffffff), 0.4);
-    this.updateEnvironment(day, dusk);
-
+    this.hemi.color.copy(this._top).lerp(this._white, 0.4);
     // Finestre e lampioni accesi di sera
     const night = 1 - day;
     for (const m of this.world.windowMaterials) m.emissiveIntensity = night * 0.55;
     if (this.world.lampHeadMat) this.world.lampHeadMat.emissiveIntensity = night * 2.2;
     if (this.world.doorLampMat) this.world.doorLampMat.emissiveIntensity = 0.4 + night * 1.8;
-    this.updateLampLights(focus, night);
-    // Esposizione: un filo più alta di notte (l'occhio si adatta), più bassa a mezzogiorno pieno
-    this.exposure = 0.92 + night * 0.16 + dusk * 0.06;
-    return { day, night };
+    return 0.92 + night * 0.16 + dusk * 0.06;
+  }
+
+  /* ---------- Finestre-portale del Grand Hotel (portal.js): la luce dell'altro lato per un passaggio ---------- */
+  portalSave() {
+    const s = this._saved || (this._saved = {
+      sunC: new THREE.Color(), sunP: new THREE.Vector3(), sunT: new THREE.Vector3(),
+      hemiC: new THREE.Color(), hemiG: new THREE.Color(), fogC: new THREE.Color(),
+      lamps: this.lampLights.map(() => ({ p: new THREE.Vector3(), i: 0 })),
+    });
+    this.lampLights.forEach((l, i) => { s.lamps[i].p.copy(l.position); s.lamps[i].i = l.intensity; });
+    s.sunI = this.sun.intensity;
+    s.sunC.copy(this.sun.color);
+    s.sunP.copy(this.sun.position);
+    s.sunT.copy(this.sun.target.position);
+    s.hemiI = this.hemi.intensity;
+    s.hemiC.copy(this.hemi.color);
+    s.hemiG.copy(this.hemi.groundColor);
+    s.fogC.copy(this.fog.color);
+    s.fogN = this.fog.near;
+    s.fogF = this.fog.far;
+    s.env = this.scene.environment;
+  }
+
+  /**
+   * Dalla hall verso la strada: luce all'aperto dell'ora data attorno al punto `at` (senza ombre) e, di sera,
+   * i lampioni `lamps` accesi (le stesse 6 luci, spostate). Ritorna l'esposizione.
+   */
+  portalOutdoor(hour, at, lamps = null) {
+    this.portalSave();
+    const L = this.skyAt(hour);
+    const exposure = this.applySky(L, at);
+    const night = 1 - L.day;
+    const k = night > 0.35 ? 38 * Math.min(1, (night - 0.35) * 2.5) : 0;
+    this.lampLights.forEach((l, i) => {
+      const p = lamps && lamps[i];
+      if (p) l.position.copy(p);
+      l.intensity = p ? k : 0;
+    });
+    const dir = L.elev > -0.05 ? this._dir : this._pdir.copy(this._dir).negate().setY(Math.abs(this._dir.y) + 0.3).normalize();
+    this.sun.target.position.copy(at);
+    this.sun.position.copy(at).addScaledVector(dir, 150);
+    this.portalMatrices();
+    if (this.envTarget) this.scene.environment = this.envTarget.texture;
+    return exposure;
+  }
+
+  /** Matrici di sole, bersaglio, lampioni e cielo spostati (i passaggi di portal.js non aggiornano tutta la scena). */
+  portalMatrices() {
+    this.sun.updateMatrixWorld();
+    this.sun.target.updateMatrixWorld();
+    for (const l of this.lampLights) l.updateMatrixWorld();
+    this.world.sky.updateMatrixWorld();
+  }
+
+  /** Dalla strada verso la hall: luce calda d'interno, niente sole. Ritorna l'esposizione. */
+  portalIndoor() {
+    this.portalSave();
+    this.sun.intensity = 0;
+    this.hemi.intensity = 1.1;
+    this.hemi.color.set(0xfff1dc);
+    this.hemi.groundColor.set(0x4a3c30);
+    this.fog.near = 400;
+    this.fog.far = 2000;
+    if (this.indoorEnv) this.scene.environment = this.indoorEnv.texture;
+    return 1;
+  }
+
+  /** Rimette la luce salvata da portalOutdoor / portalIndoor. */
+  portalRestore() {
+    const s = this._saved;
+    if (!s) return;
+    this.sun.intensity = s.sunI;
+    this.sun.color.copy(s.sunC);
+    this.sun.position.copy(s.sunP);
+    this.sun.target.position.copy(s.sunT);
+    this.hemi.intensity = s.hemiI;
+    this.hemi.color.copy(s.hemiC);
+    this.hemi.groundColor.copy(s.hemiG);
+    this.fog.color.copy(s.fogC);
+    this.fog.near = s.fogN;
+    this.fog.far = s.fogF;
+    this.scene.environment = s.env;
+    this.lampLights.forEach((l, i) => { l.position.copy(s.lamps[i].p); l.intensity = s.lamps[i].i; });
+    this.portalMatrices();
   }
 
   /** Accende luci reali sui lampioni più vicini al giocatore (illuminano strada, auto e personaggi). */

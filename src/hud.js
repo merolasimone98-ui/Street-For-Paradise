@@ -2,6 +2,7 @@
 import { $ } from './ui.js';
 import { formatMoney } from './birthdata.js';
 import { MAP_ICONS, WORLD_EXT, URBAN_HALF } from './world.js';
+import { NAV_COLOR } from './navigator.js';
 
 const MAP_PPM = 1.2; // pixel per metro nell'immagine di sfondo
 const EXT = WORLD_EXT;
@@ -30,6 +31,7 @@ export class HUD {
       happyBox: $('hud-happy'), happyBar: $('hud-happy-bar'), happyV: $('hud-happy-v'), happyIco: $('hud-happy-ico'),
       speedUnit: $('hud-speed-unit'), gear: $('hud-gear'), gearV: $('hud-gear-v'), gearMode: $('hud-gear-mode'), rpm: $('hud-rpm'),
       balance: $('hud-balance'), balanceLabel: $('hud-balance-label'), balanceNeedle: $('hud-balance-needle'), beam: $('hud-beam'),
+      blink: $('hud-blink'),
     };
     this.wantedKey = '';
     this.levelTimer = null;
@@ -60,6 +62,18 @@ export class HUD {
     for (const b of this.world.mapData.buildings) {
       g.fillStyle = DISTRICT_COLORS[b.district] || '#888';
       g.fillRect(tx(b.x - b.w / 2), tx(b.z - b.d / 2), b.w * MAP_PPM, b.d * MAP_PPM);
+    }
+    // Rotatorie: anello chiaro e isola verde al centro dell'incrocio
+    for (const r of this.world.mapData.roundabouts || []) {
+      g.strokeStyle = '#3a3e44';
+      g.lineWidth = Math.max(1, 0.6 * MAP_PPM);
+      g.beginPath();
+      g.arc(tx(r.x), tx(r.z), r.ring * MAP_PPM, 0, Math.PI * 2);
+      g.stroke();
+      g.fillStyle = '#4f7a3f';
+      g.beginPath();
+      g.arc(tx(r.x), tx(r.z), Math.max(1.5, r.r * MAP_PPM), 0, Math.PI * 2);
+      g.fill();
     }
     const plaza = this.world.mapData.plaza;
     if (plaza) {
@@ -108,7 +122,7 @@ export class HUD {
       g.fillText(ic.letter, tx(x), tx(z) + 1);
     };
     for (const a of this.world.atms) icon(a.mx, a.mz, 'atm', 6);
-    for (const d of this.world.mapData.doors) icon(d.x, d.z + d.nz * 3, d.type, d.type === 'home' ? 11 : 9);
+    for (const d of this.world.mapData.doors) if (d.active !== false) icon(d.x, d.z + d.nz * 3, d.icon || d.type, (d.icon || d.type) === 'home' ? 11 : 9);
     for (const l of this.world.mapData.landmarks || []) icon(l.x, l.z, l.type, 14);
     this.mapImage = c;
   }
@@ -269,6 +283,12 @@ export class HUD {
       [...this.el.wanted.children].forEach((c, i) => c.classList.toggle('on', i < (s.stars || 0)));
     }
     this.el.crosshair.classList.toggle('hidden', !s.crosshair);
+    if (s.crosshair) {
+      // Mirino a quattro tacche: si apre con movimento e rinculo, rosso per un attimo quando colpisci
+      const gap = Math.round(4 + (s.crossSpread || 0) * 14);
+      if (gap !== this.crossGap) { this.crossGap = gap; this.el.crosshair.style.setProperty('--gap', `${gap}px`); }
+      this.el.crosshair.classList.toggle('hit', !!s.crossHit);
+    }
     // Equilibrio in impennata / stoppie (la lancetta va tenuta nella zona verde)
     const bal = s.balance;
     const balOn = !!(bal && (bal.wheelie > 0.03 || bal.stoppie > 0.03));
@@ -281,6 +301,18 @@ export class HUD {
       this.el.balance.classList.toggle('danger', k > 0.82);
     }
     this.el.beam.classList.toggle('hidden', !s.highBeam);
+    // Frecce: spie verdi lampeggianti accanto al tachimetro (quattro frecce = entrambe)
+    const bk = s.blink;
+    const bkKey = bk ? `${bk.mode}:${bk.l ? 1 : 0}${bk.r ? 1 : 0}` : '';
+    if (bkKey !== this.last.blink) {
+      this.last.blink = bkKey;
+      this.el.blink.classList.toggle('hidden', !bk);
+      if (bk) {
+        this.el.blink.classList.toggle('l', !!bk.l);
+        this.el.blink.classList.toggle('r', !!bk.r);
+        this.el.blink.classList.toggle('hz', bk.mode === 2);
+      }
+    }
     // Felicità (sopra la minimappa)
     const hap = Math.max(0, Math.min(100, s.happiness ?? 60));
     this.el.happyBar.style.transform = `scaleX(${hap / 100})`;
@@ -342,11 +374,14 @@ export class HUD {
         this.el.date.classList.toggle('red', !!s.redDay);
       }
     }
-    this.drawMinimap(s.x, s.z, s.facing, s.camYaw, s.police || [], s.friends || []);
+    this.drawMinimap(s.x, s.z, s.facing, s.camYaw, s.police || [], s.friends || [], s.nav || null);
   }
 
-  /** friends: amici della stanza multiplayer { x, z, color } (punti colorati, sul bordo se sono lontani). */
-  drawMinimap(x, z, facing, camYaw, police = [], friends = []) {
+  /**
+   * friends: amici della stanza multiplayer { x, z, color } (punti colorati, sul bordo se sono lontani).
+   * nav: navigatore attivo { route: [[x, z], …], dest: { x, z } } (percorso rosa e meta, sul bordo se è lontana).
+   */
+  drawMinimap(x, z, facing, camYaw, police = [], friends = [], nav = null) {
     const ctx = this.ctx;
     const W = this.canvas.width, H = this.canvas.height;
     const scale = 0.84 * (2 / MAP_PPM) / 2;
@@ -358,6 +393,37 @@ export class HUD {
     ctx.save();
     ctx.scale(scale, scale);
     ctx.drawImage(this.mapImage, -(x + EXT) * MAP_PPM, -(z + EXT) * MAP_PPM);
+    const R = (Math.min(W, H) / 2 - 9) / scale;
+    // Navigatore: percorso da seguire (bordo scuro + linea rosa) e meta
+    if (nav && nav.route && nav.route.length > 1) {
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      nav.route.forEach(([px, pz], i) => (i ? ctx.lineTo((px - x) * MAP_PPM, (pz - z) * MAP_PPM) : ctx.moveTo((px - x) * MAP_PPM, (pz - z) * MAP_PPM)));
+      ctx.strokeStyle = 'rgba(20,6,16,0.75)';
+      ctx.lineWidth = 7.5 / scale;
+      ctx.stroke();
+      ctx.strokeStyle = NAV_COLOR;
+      ctx.lineWidth = 4.5 / scale;
+      ctx.stroke();
+    }
+    if (nav && nav.dest) {
+      let dx = (nav.dest.x - x) * MAP_PPM, dz = (nav.dest.z - z) * MAP_PPM;
+      const d = Math.hypot(dx, dz);
+      if (d > R) { dx *= R / d; dz *= R / d; }
+      ctx.save();
+      ctx.translate(dx, dz);
+      ctx.rotate(-camYaw);
+      ctx.scale(1 / scale, 1 / scale);
+      ctx.fillStyle = NAV_COLOR;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, -11); ctx.lineTo(7, -2); ctx.lineTo(0, 8); ctx.lineTo(-7, -2); ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
     // Volanti della polizia: punti rossi/blu lampeggianti
     const blink = Math.floor(performance.now() / 250) % 2;
     for (const p of police) {
@@ -367,7 +433,6 @@ export class HUD {
       ctx.fill();
     }
     // Amici (multiplayer): punto del loro colore; chi è fuori dalla minimappa resta sul bordo, nella sua direzione
-    const R = (Math.min(W, H) / 2 - 9) / scale;
     for (const f of friends) {
       let fx = (f.x - x) * MAP_PPM, fz = (f.z - z) * MAP_PPM;
       const d = Math.hypot(fx, fz);

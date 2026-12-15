@@ -154,7 +154,7 @@ export class PrayerReader {
       <div class="pr-kicker">${heading}</div>
       <div class="pr-title" id="pr-title"></div>
       <div class="pr-text" id="pr-text" data-notr></div>
-      <div class="pr-foot"><span class="pr-hint" id="pr-hint"></span><button class="btn-ghost small" type="button" id="pr-stop">Interrompi [Esc]</button></div>
+      <div class="pr-foot"><span class="pr-hint" id="pr-hint"></span><button class="btn-ghost small" type="button" id="pr-stop">Interrompi<span class="kb-only"> [Esc]</span></button></div>
     </div>`;
     document.body.appendChild(root);
     this.root = root;

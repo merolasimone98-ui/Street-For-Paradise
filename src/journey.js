@@ -14,6 +14,7 @@ import {
 import { PLANE_X, Landscape, CARRIAGE } from './carriage.js';
 import { CITIES, getCity, formatMoney } from './birthdata.js';
 import { PENALTIES, VEHICLE_MODELS, SERVICE_PRICES } from './items.js';
+import { licenseFor, LICENSES } from './licenses.js';
 import { audio } from './audio.js';
 import { fadeTo, toast } from './ui.js';
 import { multiplayer } from './multiplayer.js';
@@ -343,16 +344,72 @@ export class RailwayService {
     st.addItem('chiave_hotel', 1);
   }
 
-  /** Check-out automatico alle 12:00 del giorno dopo l'ultima notte: la chiave torna alla reception. */
-  checkHotel() {
+  /** Notti prenotate non ancora godute: quelle future e stanotte, se non ci hai ancora dormito. */
+  hotelUnused(h) {
+    const n = this.hotelNight();
+    let k = 0;
+    for (let night = h.from; night < h.from + h.nights; night++) if (night > n || (night === n && h.slept !== n)) k++;
+    return k;
+  }
+
+  /**
+   * Valigia lasciata sul portavaligie della camera (state.hotel.bag): torna con te al check-out, quando parti in
+   * treno o in aereo dalla città e quando lasci la città dell'amico. Ritorna true se l'hai ripresa.
+   */
+  collectHotelBag(say = true) {
     const g = this.game, st = g.state, h = st.hotel;
-    if (!h || !h.room || this.hotelValid(h)) return;
-    const room = h.room;
+    if (!h || !h.bag) return false;
+    h.bag = false;
+    if (!st.has('valigia')) st.addItem('valigia', 1);
+    g.player.setLuggage(true);
+    if (g.hotelSvc) g.hotelSvc.syncBag();
+    if (say) g.toast('🧳 Hai ripreso la valigia dalla camera dell\'hotel.', 3400);
+    return true;
+  }
+
+  /**
+   * Riconsegna della chiave alla reception = check-out. Con il soggiorno ancora in corso le notti non godute
+   * tornano indietro con lo stesso mezzo di pagamento della prenotazione. Ritorna il rimborso.
+   */
+  returnHotelKey() {
+    const g = this.game, st = g.state, h = st.hotel;
+    if (!h || !h.room) return 0;
+    let refund = 0;
+    if (h.city === this.cityId && this.hotelValid(h)) {
+      const unused = this.hotelUnused(h);
+      refund = unused * (h.price || hotelPrice(g.city));
+      st.stats.hotelNights = Math.max(0, (st.stats.hotelNights || 0) - unused);
+    }
+    if (refund > 0) {
+      if (h.pay === 'card' && st.bank.account) st.bank.balance += refund;
+      else st.cash += refund;
+    }
+    this.bagBack = this.collectHotelBag();
     st.hotel = { city: null, room: null, from: -1, nights: 0, slept: -1 };
     const n = st.count('chiave_hotel');
     if (n > 0) st.removeItem('chiave_hotel', n);
     g.player.updateHeld(st.equipped);
     if (g.hotelSvc) g.hotelSvc.refreshRoom();
+    return refund;
+  }
+
+  /**
+   * Fine del soggiorno (12:00 del giorno dopo l'ultima notte): la camera non si apre più. Se sei in città con la
+   * chiave in tasca, la riconsegni tu alla reception (un avviso, una volta sola); altrimenti torna da sola.
+   */
+  checkHotel() {
+    const g = this.game, st = g.state, h = st.hotel;
+    if (!h || !h.room || this.hotelValid(h)) return;
+    if (h.city === this.cityId && st.count('chiave_hotel') > 0) {
+      if (!h.over) {
+        h.over = true;
+        if (g.hotelSvc) g.hotelSvc.refreshRoom();
+        g.toast(`🛎️ Il soggiorno al Grand Hotel è finito: riconsegna la chiave della camera ${h.room} alla reception.`, 5200);
+      }
+      return;
+    }
+    const room = h.room;
+    this.returnHotelKey();
     g.toast(`🛎️ Check-out del Grand Hotel: hai riconsegnato la chiave della camera ${room}.`, 4200);
   }
 
@@ -360,10 +417,20 @@ export class RailwayService {
     const g = this.game, d = g.dialogs, st = g.state;
     const price = hotelPrice(g.city);
     if (!this.deskNights) this.deskNights = 1;
+    this.deskConfirm = false;
     const nightsWord = (k) => (k === 1 ? 'notte' : 'notti');
     const render = (msg = '') => {
       const stay = this.hotelStay();
       const n = this.deskNights;
+      // Soggiorno finito con la chiave ancora in tasca: si riconsegna qui
+      const old = st.hotel;
+      const overKey = !stay && old && old.room && old.city === this.cityId && st.has('chiave_hotel');
+      const keyBack = overKey
+        ? `<div class="hotel-card hotel-return">
+            <p>Il tuo soggiorno nella camera ${esc(old.room)} è finito: riconsegna qui la chiave.</p>
+            <button class="btn-solid" data-act="returnkey">🔑 Riconsegna la chiave</button>
+          </div>`
+        : '';
       const chips = [1, 2, 3, 4, 5, 6, 7].map((k) => `<button class="chip${k === n ? ' on' : ''}" data-act="nights" data-n="${k}">${k}</button>`).join('');
       let body;
       if (stay) {
@@ -371,6 +438,16 @@ export class RailwayService {
         const left = stay.from + stay.nights - g.day;
         const out = left <= 0 ? 'Check-out oggi alle 12:00.' : left === 1 ? 'Check-out domani alle 12:00.' : `Check-out tra ${left} giorni alle 12:00.`;
         const hasKey = st.has('chiave_hotel');
+        const unused = this.hotelUnused(stay), back = unused * (stay.price || price);
+        const outBox = this.deskConfirm
+          ? `<div class="hotel-out">
+              <p>${back > 0 ? (unused === 1 ? `Confermi il check-out? Ti rimborsiamo 1 notte non goduta: ${formatMoney(back)}.` : `Confermi il check-out? Ti rimborsiamo ${unused} notti non godute: ${formatMoney(back)}.`) : 'Confermi il check-out? Le notti prenotate sono già godute: nessun rimborso.'}</p>
+              <div class="hotel-out-btns">
+                <button class="btn-solid" data-act="checkout">Sì, check-out</button>
+                <button class="btn-ghost" data-act="nocheckout">Annulla</button>
+              </div>
+            </div>`
+          : `<button class="btn-ghost" data-act="askout">${hasKey ? '🔑 Riconsegna la chiave · check-out' : 'Check-out'}</button>`;
         body = `<div class="hotel-card">
             <p>La tua camera è la ${esc(stay.room)} (${esc(floorName(r ? r.f : 1))}): prendi l'ascensore o le scale e apri la porta impugnando la chiave.</p>
             <p class="muted">${out}</p>
@@ -379,10 +456,11 @@ export class RailwayService {
             ${d.payToggleHtml()}
             <button class="btn-solid" data-act="extend">Aggiungi ${n} ${nightsWord(n)} · ${formatMoney(price * n)}</button>
             ${hasKey ? '' : `<button class="btn-ghost" data-act="dupkey">Duplicato della chiave · ${formatMoney(HOTEL_KEY_COPY)}</button>`}
+            ${outBox}
             ${msg ? `<p class="dlg-msg">${esc(msg)}</p>` : ''}
           </div>`;
       } else {
-        body = `<div class="hotel-card">
+        body = `${keyBack}<div class="hotel-card">
             <p>Suite con bagno privato, salotto, letto matrimoniale e colazione inclusa · ${formatMoney(price)} a notte.</p>
             <p class="muted">Quante notti vuoi restare?</p>
             <div class="hotel-nights">${chips}</div>
@@ -404,7 +482,7 @@ export class RailwayService {
             const k = this.deskNights, cost = price * k;
             if (!st.payWith(cost, d.payMethod)) { audio.error(); render(d.payMethod === 'card' ? 'Saldo del conto insufficiente.' : 'Non hai abbastanza contanti.'); return; }
             const room = HOTEL_ROOMS[Math.floor(Math.random() * HOTEL_ROOMS.length)].number;
-            st.hotel = { city: this.cityId, room, from: this.hotelNight(), nights: k, slept: -1 };
+            st.hotel = { city: this.cityId, room, from: this.hotelNight(), nights: k, slept: -1, price, pay: d.payMethod === 'card' ? 'card' : 'cash' };
             st.stats.hotelNights = (st.stats.hotelNights || 0) + k;
             this.giveHotelKey();
             g.player.updateHeld(st.equipped);
@@ -422,6 +500,27 @@ export class RailwayService {
             st.stats.hotelNights = (st.stats.hotelNights || 0) + k;
             audio.cash();
             render(k === 1 ? 'Soggiorno prolungato di una notte.' : `Soggiorno prolungato di ${k} notti.`);
+          },
+          askout: () => { this.deskConfirm = true; render(); },
+          nocheckout: () => { this.deskConfirm = false; render(); },
+          checkout: () => {
+            this.deskConfirm = false;
+            const s0 = this.hotelStay();
+            if (!s0) { render(); return; }
+            const room = s0.room;
+            const refund = this.returnHotelKey();
+            audio.click();
+            g.toast(this.bagBack ? '🛎️ Grazie per aver soggiornato al Grand Hotel! Il facchino ti riporta la valigia.' : '🛎️ Grazie per aver soggiornato al Grand Hotel!', 3600);
+            render(refund > 0 ? `Check-out della camera ${room}: ti abbiamo rimborsato ${formatMoney(refund)}. Arrivederci!` : `Check-out della camera ${room}: chiave riconsegnata. Arrivederci!`);
+          },
+          returnkey: () => {
+            const h0 = st.hotel;
+            if (!h0 || !h0.room || this.hotelStay()) { render(); return; }
+            const room = h0.room;
+            this.returnHotelKey();
+            audio.click();
+            g.toast(this.bagBack ? '🛎️ Grazie per aver soggiornato al Grand Hotel! Il facchino ti riporta la valigia.' : '🛎️ Grazie per aver soggiornato al Grand Hotel!', 3600);
+            render(`Chiave della camera ${room} riconsegnata. Arrivederci!`);
           },
           dupkey: () => {
             if (!this.hotelStay() || st.has('chiave_hotel')) return;
@@ -472,7 +571,7 @@ export class RailwayService {
         const price = rentalDayPrice(r, g.city);
         return `<div class="shop-row">
           <div class="shop-icon">${r.icon}</div>
-          <div class="shop-info"><b>${esc(def.name)}</b><span>${KIND_NAMES[def.kind] || 'Veicolo'}${def.cc ? ` · ${def.cc} cc` : ''} · casco e assicurazione inclusi</span></div>
+          <div class="shop-info"><b>${esc(def.name)}</b><span>${KIND_NAMES[def.kind] || 'Veicolo'}${def.cc ? ` · ${def.cc} cc` : ''} · casco e assicurazione inclusi</span>${licenseFor(st.licenses.held, r.model).ok ? '' : `<span class="warn">Serve la ${esc(LICENSES[licenseFor(st.licenses.held, r.model).need].name)}</span>`}</div>
           <button class="btn-solid small" data-act="rent" data-m="${r.model}" ${mine.length >= 2 ? 'disabled' : ''}>Noleggia · ${formatMoney(price)}/giorno</button>
         </div>`;
       }).join('');
@@ -505,6 +604,9 @@ export class RailwayService {
             const def = r && VEHICLE_MODELS[r.model];
             if (!def) return;
             if (this.rentals().length >= 2) { render('Puoi noleggiare al massimo due veicoli alla volta.'); return; }
+            // Il noleggio controlla la patente (bici e monopattini esclusi)
+            const lic = licenseFor(st.licenses.held, r.model);
+            if (!lic.ok) { audio.error(); render(`Per noleggiare ${def.name} serve la ${LICENSES[lic.need].name}: prenota l'esame in Motorizzazione.`); return; }
             const bay = this.freeBay();
             if (!bay) { render('Gli stalli del noleggio sono occupati: libera un posto e riprova.'); return; }
             const price = rentalDayPrice(r, g.city);
@@ -578,10 +680,12 @@ export class RailwayService {
       st.ticket = null;
       this.syncTicketItem();
     }
-    if (n || back) {
+    const bag = !!(st.hotel && st.hotel.city === this.cityId) && this.collectHotelBag(false);
+    if (n || back || bag) {
       const parts = [];
       if (n) parts.push(n === 1 ? 'veicolo a noleggio restituito' : `${n} veicoli a noleggio restituiti`);
       if (back) parts.push(`biglietto del treno rimborsato (${formatMoney(back)})`);
+      if (bag) parts.push('valigia ripresa dalla camera dell\'hotel');
       setTimeout(() => toast(`🔑 Lasci la città dell'amico: ${parts.join(' · ')}.`, 4200), 1500);
     }
   }
@@ -612,6 +716,8 @@ export class RailwayService {
       return;
     }
     const st = g.state;
+    // La valigia lasciata in camera parte con te
+    if (st.hotel && st.hotel.bag && st.hotel.city === this.cityId) this.collectHotelBag();
     const ticket = this.ticketValidFor(info);
     const route = routeInfo(this.cityId, info.dest);
     const cls = ticket ? ticket.cls : 2;

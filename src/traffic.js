@@ -1,11 +1,13 @@
 // Traffico NPC: auto, scooter, Vespe e moto che circolano sulla griglia stradale (corsia di destra),
-// rispettano i semafori del centro, gli STOP dei quartieri e le precedenze, mantengono la distanza
+// rispettano i semafori del centro, gli STOP dei quartieri e le precedenze, girano nelle rotatorie in senso
+// antiorario dando la precedenza a chi è già sull'anello, mantengono la distanza
 // dal veicolo davanti (e da te), accendono i fari di notte, frenano con le luci di stop e suonano il clacson.
 // Ogni mezzo è un Vehicle con corpo Cannon-es CINEMATICO: mesh e corpo coincidono e ti bloccano se ti urtano.
 import * as THREE from 'three';
 import { Vehicle } from './vehicle.js';
 import { makePerson, HumanAnimator, randomLook } from './characters.js';
-import { HALF, CELL, RINGS, GRID, ROAD, isSignalized } from './world.js';
+import { HALF, CELL, RINGS, GRID, ROAD, isSignalized, isRoundabout } from './world.js';
+import { RB, ringPath } from './roundabouts.js';
 import { audio } from './audio.js';
 import { disposeObject3D } from './ui.js';
 import { MOBILE } from './settings.js';
@@ -14,12 +16,19 @@ const MIN = -RINGS, MAX = GRID + RINGS;
 const LANE = 3.4; // distanza della corsia dalla mezzeria
 const EDGE = ROAD / 2 + 1.2; // linea d'arresto prima dell'incrocio
 const DIRS = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+const TAU = Math.PI * 2;
 const CARS = ['utilitaria', 'berlina', 'suv', 'utilitaria', 'berlina', 'sportiva', 'berlina', 'utilitaria', 'suv', 'berlina', 'utilitaria', 'berlina'];
 const TWO = ['motorino', 'vespa_primavera', 'vespa_special', 'moto_naked', 'scooter125'];
 const CAR_COLORS = [0xb3121d, 0x1d3f8f, 0xe8e8e8, 0x222222, 0x8a8f96, 0x2f6b3f, 0xd9a62b, 0x5b2a6e, 0x9ed9c9];
 
 const lineAt = (k) => -HALF + k * CELL;
 const rightOf = (d) => [-d[1], d[0]];
+/** Freccia per la svolta da din a dout: 0 dritto o rotatoria, 1 destra, −1 sinistra (anche l'inversione). */
+const signalFor = (din, dout) => {
+  if (dout[0] === din[0] && dout[1] === din[1]) return 0;
+  const r = rightOf(din);
+  return dout[0] === r[0] && dout[1] === r[1] ? 1 : -1;
+};
 const inRange = (i, j) => i >= MIN && i <= MAX && j >= MIN && j <= MAX;
 
 function lerpAngle(a, b, t) {
@@ -65,22 +74,24 @@ export class TrafficManager {
     const mesh = makePerson(look);
     mesh.traverse((o) => { if (o.isMesh) o.castShadow = true; });
     const s = v.spec;
+    let fit = null;
     if (isTwo) {
       mesh.position.set(0, s.seatY - mesh.userData.hipHeight, s.seatZ);
+      v.mesh.add(mesh);
     } else {
-      // Posto di guida (sinistra = +X), sedile alla stessa quota dell'abitacolo in prima persona
-      const k = s.h / 1.45;
-      const gFront = s.len / 2 - (v.kind === 'sport' ? 1.55 : 1.25);
-      mesh.position.set(s.wid / 2 - 0.5, 0.57 * k - mesh.userData.hipHeight + 0.05, gFront - 0.32 - 1.2);
+      // Posto di guida (sinistra = +X) regolato sul conducente; figlio della scocca (beccheggio e rollio)
+      fit = v.fitDriver(mesh);
+      v.seatDriver(fit);
+      mesh.position.copy(fit.meshPos);
+      v.cabin.add(mesh);
       // Vetri un po' più chiari: il guidatore si vede da fuori
       v.mesh.traverse((o) => {
         if (o.isMesh && o.material && o.material.userData && o.material.userData.glass) o.material.opacity = 0.55;
       });
     }
-    v.mesh.add(mesh);
     const anim = new HumanAnimator(mesh);
-    car.rider = { mesh, anim, two: isTwo, animT: 0 };
-    anim.update(1 / 60, isTwo ? { speed: 0, state: 'ride', lean: 0 } : { speed: 0, state: 'sit' });
+    car.rider = { mesh, anim, two: isTwo, animT: 0, fit };
+    anim.update(1 / 60, isTwo ? { speed: 0, state: 'ride', lean: 0 } : { speed: 0, state: 'drive', drive: v.driverPose(fit) });
     return car;
   }
 
@@ -92,13 +103,15 @@ export class TrafficManager {
   laneEntry(i, j, d) {
     const [cx, cz] = this.center(i, j);
     const r = rightOf(d);
-    return [cx - d[0] * EDGE + r[0] * LANE, cz - d[1] * EDGE + r[1] * LANE];
+    const k = isRoundabout(i, j) ? RB.hold : EDGE; // rotatoria: ci si ferma alla linea di dare precedenza
+    return [cx - d[0] * k + r[0] * LANE, cz - d[1] * k + r[1] * LANE];
   }
 
   laneExit(i, j, d) {
     const [cx, cz] = this.center(i, j);
     const r = rightOf(d);
-    return [cx + d[0] * EDGE + r[0] * LANE, cz + d[1] * EDGE + r[1] * LANE];
+    const k = isRoundabout(i, j) ? RB.hold : EDGE;
+    return [cx + d[0] * k + r[0] * LANE, cz + d[1] * k + r[1] * LANE];
   }
 
   /** Sceglie la prossima direzione all'incrocio (dritto più probabile, niente inversioni se evitabili). */
@@ -118,7 +131,9 @@ export class TrafficManager {
 
   /** Nuovo tratto: curva dentro l'incrocio (i,j) e rettilineo fino alla linea d'arresto del prossimo. */
   plan(car, i, j, din) {
-    const dout = this.chooseDir(i, j, din);
+    // Direzione già decisa (le frecce si accendono prima dell'incrocio), altrimenti si sceglie ora
+    const pre = car.nextOut;
+    const dout = pre && inRange(i + pre[0], j + pre[1]) && !(pre[0] === -din[0] && pre[1] === -din[1]) ? pre : this.chooseDir(i, j, din);
     const entry = this.laneEntry(i, j, din);
     const exit = this.laneExit(i, j, dout);
     const [cx, cz] = this.center(i, j);
@@ -126,7 +141,13 @@ export class TrafficManager {
     const straight = dout[0] === din[0] && dout[1] === din[1];
     const uturn = dout[0] === -din[0] && dout[1] === -din[1];
     const pts = [];
-    if (uturn) {
+    car.ring = null;
+    car.ringGo = false;
+    if (isRoundabout(i, j)) {
+      // Rotatoria: giro attorno all'isola in senso antiorario, dalla linea d'attesa alla corsia d'uscita
+      pts.push(...ringPath(cx, cz, din, dout, LANE));
+      car.ring = { i, j, x: cx, z: cz, end: 0 };
+    } else if (uturn) {
       pts.push(entry, [cx + din[0] * 2, cz + din[1] * 2], exit);
     } else {
       const ctrl = straight ? [(entry[0] + exit[0]) / 2, (entry[1] + exit[1]) / 2] : [cx + (rin[0] + rout[0]) * LANE, cz + (rin[1] + rout[1]) * LANE];
@@ -141,10 +162,16 @@ export class TrafficManager {
     car.cum = [0];
     for (let k = 1; k < pts.length; k++) car.cum.push(car.cum[k - 1] + Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]));
     car.len = car.cum[car.cum.length - 1];
+    if (car.ring) car.ring.end = car.cum[car.cum.length - 2]; // fine del tratto sull'anello
     car.node = [ni, nj];
     car.dir = dout;
     car.stopDone = false;
     car.waitT = 0;
+    // Frecce: quella della svolta in corso (fino all'uscita dalla curva) e quella del prossimo incrocio
+    car.turnSig = car.ring ? 0 : signalFor(din, dout);
+    car.turnEnd = car.ring ? 0 : car.cum[uturn ? 2 : straight ? 0 : 8];
+    car.nextOut = this.chooseDir(ni, nj, dout);
+    car.nextSig = isRoundabout(ni, nj) ? 0 : signalFor(dout, car.nextOut);
   }
 
   /** Posizione e direzione lungo il percorso alla distanza s. */
@@ -181,8 +208,11 @@ export class TrafficManager {
       if (d < minD || d > maxD) continue;
       // Mai "comparire" davanti agli occhi del giocatore (tranne come ultima risorsa)
       if (tries < 45 && this.inView(cx, cz)) continue;
+      car.nextOut = null;
       this.plan(car, i, j, din);
-      car.s = car.cum[Math.min(car.cum.length - 2, 9)] + this.rng() * Math.max(1, car.len - car.cum[Math.min(car.cum.length - 2, 9)] - 8);
+      // Si riparte dopo l'incrocio (o dopo l'anello della rotatoria), sul rettilineo
+      const s0 = car.cum[car.cum.length - 2];
+      car.s = s0 + this.rng() * Math.max(1, car.len - s0 - 8);
       const q = this.sample(car, car.s);
       if (this.cars.some((o) => o !== car && o.pts.length && Math.hypot(o.v.body.position.x - q.x, o.v.body.position.z - q.z) < 9)) continue;
       car.heading = q.h;
@@ -209,7 +239,7 @@ export class TrafficManager {
   /** STOP: incroci dei quartieri e, in centro, incroci senza semaforo per chi viaggia lungo l'asse nord-sud. */
   isStop(i, j, dir = null) {
     const inner = i >= 1 && i <= GRID - 1 && j >= 1 && j <= GRID - 1;
-    if (inner) return !isSignalized(i, j) && !!dir && dir[0] === 0;
+    if (inner) return !isSignalized(i, j) && !isRoundabout(i, j) && !!dir && dir[0] === 0;
     const city = i >= 0 && i <= GRID && j >= 0 && j <= GRID;
     if (city) return false;
     return i > MIN && i < MAX && j > MIN && j < MAX;
@@ -238,11 +268,36 @@ export class TrafficManager {
       const v = gap < 1.2 ? 0 : Math.max(0, (gap - 2.2) * 1.15);
       if (v < limit) { limit = v; byPlayer = player; }
     };
-    for (const o of this.cars) if (o !== car && o.pts.length) check(o.v.body.position.x, o.v.body.position.z, o.v.spec.len / 2, false);
+    // Sull'anello della rotatoria non si aspetta chi è fermo alla linea di dare precedenza
+    const ring = car.ring && car.s < car.ring.end ? car.ring : null;
+    for (const o of this.cars) {
+      if (o === car || !o.pts.length) continue;
+      if (ring && o.node && o.node[0] === ring.i && o.node[1] === ring.j && o.len - o.s < 14) continue;
+      check(o.v.body.position.x, o.v.body.position.z, o.v.spec.len / 2, false);
+    }
     for (const c of ctx.police) check(c.body.position.x, c.body.position.z, c.spec.len / 2, false);
     if (ctx.vehicle) check(ctx.vehicle.body.position.x, ctx.vehicle.body.position.z, ctx.vehicle.spec.len / 2, true);
     else if (ctx.onFoot) check(ctx.onFoot.x, ctx.onFoot.z, 0.4, true);
     return { limit, byPlayer };
+  }
+
+  /**
+   * Rotatoria (i, j): qualcuno sull'anello sta arrivando da sinistra (angolo maggiore, il giro è antiorario)
+   * o passa davanti alla linea d'attesa? Contano gli altri mezzi, le volanti e il tuo veicolo.
+   */
+  ringBusy(car, i, j, ctx) {
+    const [cx, cz] = this.center(i, j);
+    const p = car.v.body.position;
+    const my = Math.atan2(p.z - cz, p.x - cx);
+    const test = (x, z) => {
+      const r = Math.hypot(x - cx, z - cz);
+      if (r < RB.apron - 0.8 || r > RB.outer + 0.6) return false;
+      const d = ((((Math.atan2(z - cz, x - cx) - my + Math.PI) % TAU) + TAU) % TAU) - Math.PI;
+      return d > -0.5 && d < 2.1;
+    };
+    for (const o of this.cars) if (o !== car && o.pts.length && test(o.v.body.position.x, o.v.body.position.z)) return true;
+    for (const c of ctx.police) if (test(c.body.position.x, c.body.position.z)) return true;
+    return !!ctx.vehicle && test(ctx.vehicle.body.position.x, ctx.vehicle.body.position.z);
   }
 
   /** L'incrocio è libero da altri mezzi? (per ripartire dopo lo STOP) */
@@ -275,6 +330,16 @@ export class TrafficManager {
         }
       }
       if (car.stopDone && dEnd < 3) target = Math.max(target, 4);
+      // Rotatoria: rallenta, dai la precedenza a chi è già sull'anello e poi entra
+      if (isRoundabout(ni, nj) && !car.ringGo) {
+        if (dEnd < 9 && this.ringBusy(car, ni, nj, ctx)) target = Math.min(target, Math.sqrt(2 * 4 * Math.max(0, dEnd - 0.3)));
+        else {
+          target = Math.min(target, 4.5 + Math.sqrt(2 * 2.5 * Math.max(0, dEnd)));
+          if (dEnd < 1.5) car.ringGo = true;
+        }
+      }
+      // Sull'anello si gira piano
+      if (car.ring && car.s < car.ring.end) target = Math.min(target, 5.2);
       // Precedenza ai confini del centro: rallenta
       if (this.isYield(ni, nj) && dEnd < 12) target = Math.min(target, 5.5);
       // Curve più lente
@@ -322,7 +387,13 @@ export class TrafficManager {
       car.v.steer += (THREE.MathUtils.clamp(dh / dt / 1.2, -1, 1) - car.v.steer) * Math.min(1, dt * 6);
       // Luci: anabbaglianti di notte, stop in frenata, lampeggio degli abbaglianti se abbagliato
       const braking = car.speed < car.prevSpeed - 1.2 * dt || (target < 0.5 && car.speed < 1);
+      // Pedali del conducente (piede sul freno o sull'acceleratore)
+      car.v.pedalIn.brake = braking;
+      car.v.pedalIn.gas = !braking && car.speed > car.prevSpeed - 0.2 * dt && car.speed > 0.5;
       car.prevSpeed = car.speed;
+      // Frecce: accese ~30 m prima della svolta e durante la curva
+      const sig = car.s < (car.turnEnd || 0) ? car.turnSig : dEnd < 30 ? car.nextSig || 0 : 0;
+      if (sig !== car.v.indicator) car.v.setIndicator(sig);
       if (car.flashT > 0) {
         car.flashT -= dt;
         car.v.setLights(Math.floor(car.flashT * 6) % 2 ? 2 : (night > 0.3 ? 1 : 0), braking);
@@ -362,7 +433,7 @@ export class TrafficManager {
       const step = r.animT;
       r.animT = 0;
       if (r.two) r.anim.update(step, { speed: 0, state: 'ride', lean: car.v.lean });
-      else r.anim.update(step, { speed: 0, state: 'sit', look: THREE.MathUtils.clamp(-car.v.steer * 0.5, -0.4, 0.4) });
+      else r.anim.update(step, { speed: 0, state: 'drive', drive: car.v.driverPose(r.fit), look: THREE.MathUtils.clamp(-car.v.steer * 0.5, -0.4, 0.4) });
     }
   }
 

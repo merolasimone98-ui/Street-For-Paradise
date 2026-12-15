@@ -1,5 +1,7 @@
 // Cataloghi di gioco: oggetti, vestiti, veicoli, menù di ristoranti e negozi.
-// Prezzi in Euro allineati ai listini reali (2026): cibo, cure, oggetti, veicoli e case.
+// Prezzi in Euro allineati ai listini reali (2026): cibo, cure, oggetti, veicoli e case. I valori qui sono quelli di
+// Napoli: applyCityPrices (in fondo) li adegua al prestigio della città in cui ti trovi.
+import { priceMult } from './birthdata.js';
 
 /* ---------- Oggetti generici (inventario) ---------- */
 export const ITEMS = {
@@ -8,7 +10,7 @@ export const ITEMS = {
   // Viaggi: chiave della camera d'albergo e biglietto del treno (non si regalano)
   chiave_hotel: { name: 'Chiave della camera', cat: 'varie', price: 0, icon: '🔑', hold: 'hotelkey', noGift: true, desc: 'Chiave d\'ottone del Grand Hotel: impugnala per aprire la porta della tua camera. Si riconsegna al check-out.' },
   biglietto_treno: { name: 'Biglietto del treno', cat: 'documenti', price: 0, icon: '🎫', hold: 'ticket', noGift: true, desc: 'Biglietto Street Rail con treno, binario, carrozza e posto. Il capotreno lo ritira durante il controllo a bordo.' },
-  valigia: { name: 'Valigia', cat: 'varie', price: 0, icon: '🧳', luggage: true, noGift: true, desc: 'Bagaglio a mano: lo porti nella mano sinistra. Sul treno lo sistemi sulla cappelliera sopra il tuo posto e scendendo lo riprendi. Si lascia a casa.' },
+  valigia: { name: 'Valigia', cat: 'varie', price: 0, icon: '🧳', luggage: true, noGift: true, desc: 'Bagaglio a mano: lo porti nella mano sinistra. Sul treno lo sistemi sulla cappelliera sopra il tuo posto e scendendo lo riprendi. Si lascia a casa o sul portavaligie della tua camera d\'albergo.' },
   // Cibo e bevande
   panino: { name: 'Panino', cat: 'cibo', price: 7, heal: 12, icon: '🥪', desc: 'Prosciutto e formaggio.' },
   pizza_trancio: { name: 'Trancio di pizza', cat: 'cibo', price: 5, heal: 10, icon: '🍕', desc: 'Margherita, appena sfornata.' },
@@ -76,6 +78,10 @@ export const ITEMS = {
   acido: { name: 'Acido (francobollo)', cat: 'illegali', price: 320, icon: '🟪', desc: 'Il più pesante: il mondo si capovolge. Al volante il burrone arriva quasi subito.', high: 170, power: 1.6, wobble: 1.0, cliff: 2.5 },
   // Documenti
   carta_credito: { name: 'Carta di credito', cat: 'documenti', price: 0, icon: '💳', desc: 'Usala agli ATM con il tuo PIN.' },
+  // Sempre in tasca: la reception dei concessionari la controlla prima di ogni acquisto
+  carta_identita: { name: 'Carta d\'identità', cat: 'documenti', price: 0, icon: '🪪', noGift: true, desc: 'Documento d\'identità con foto. La reception dei concessionari la controlla prima di venderti un veicolo.' },
+  // Patente di guida: compare dopo il primo esame superato in Motorizzazione (categorie nella scheda)
+  patente: { name: 'Patente di guida', cat: 'documenti', price: 0, icon: '🚘', noGift: true, desc: 'Rilasciata dalla Motorizzazione. Mostrala ai posti di blocco della polizia e alla reception dei concessionari.' },
 };
 
 /* ---------- Vestiti e accessori ---------- */
@@ -123,6 +129,11 @@ export const DEFAULT_OUTFIT = {
 export const VEHICLE_MODELS = {
   bici: { name: 'Bicicletta urbana', kind: 'bike', price: 450, colors: [0x2b6cb0, 0x1d1d1f, 0xc53030] },
   mtb: { name: 'Mountain bike', kind: 'bike', price: 1100, colors: [0x2f855a, 0xdd6b20] },
+  // Pedalata assistita: motore nel mozzo e batteria sul telaio (più spunto e più veloce, nessuna benzina)
+  ebike: { name: 'Bici elettrica', kind: 'bike', style: 'ebike', sound: 'electric', electric: true, price: 1900, colors: [0x1d1d1f, 0xe9e9e6, 0x2c7a7b], spec: { maxSpeed: 9.8, accel: 5.4, mass: 105 } },
+  // Monopattini: si guidano in piedi; quello classico si spinge con il piede, quello elettrico arriva a 25 km/h
+  monopattino: { name: 'Monopattino', kind: 'kick', sound: 'bike', price: 180, colors: [0xc53030, 0x2b6cb0, 0x1d1d1f] },
+  monopattino_el: { name: 'Monopattino elettrico', kind: 'kick', sound: 'electric', electric: true, price: 650, colors: [0x1d1d1f, 0xe9e9e6, 0x3a7d44], spec: { maxSpeed: 6.95, accel: 2.8, mass: 82 } },
   // Prestazioni coerenti con la cilindrata (cc): 50 cc ≈ 45 km/h, 125 cc ≈ 90 km/h
   motorino: { name: 'Motorino 50cc', cc: 50, kind: 'scooter', price: 2700, colors: [0xe9e9e6, 0x9b2c2c, 0x2c5282], spec: { maxSpeed: 12.5, accel: 3.8 } },
   scooter125: { name: 'Scooter 125cc', cc: 125, kind: 'scooter', price: 4500, colors: [0x1a1a1c, 0xb7b7b2], spec: { maxSpeed: 25, accel: 5.2 } },
@@ -136,6 +147,8 @@ export const VEHICLE_MODELS = {
   moto_sport: { name: 'Moto sportiva 1000', cc: 1000, kind: 'moto', style: 'sport', price: 21500, colors: [0x2b6cb0, 0xe9e9e6], spec: { maxSpeed: 52, accel: 12.5 } },
   // Hypersport da pista con compressore: velocità altissima, prezzo da collezione
   ninja_h2r: { name: 'Kawasaki Ninja H2R', cc: 998, kind: 'moto', style: 'hyper', price: 62000, colors: [0x1b1d20, 0x3fbf3f], spec: { maxSpeed: 95, accel: 24, brake: 17, mass: 216, steer: 1.9 } },
+  // Quadriciclo 125cc a variatore (patente B1 o B): quattro ruote, niente piega
+  quad125: { name: 'Quad 125cc', cc: 125, kind: 'quad', sound: 'scooter', price: 6400, colors: [0xc53030, 0x2f855a, 0x1d1d1f, 0xd69e2e] },
   utilitaria: { name: 'Utilitaria 3 porte', cc: 1200, kind: 'car_small', price: 16900, colors: [0xe9e9e6, 0x9b2c2c, 0x2c7a7b, 0x4a5568] },
   berlina: { name: 'Berlina familiare', cc: 1600, kind: 'car', price: 33500, colors: [0x1a202c, 0x718096, 0x2a4365, 0xe2e8f0] },
   suv: { name: 'SUV 4x4', cc: 2200, kind: 'suv', price: 56000, colors: [0x1a1a1c, 0xe9e9e6, 0x4a5240] },
@@ -157,9 +170,6 @@ export const VEHICLE_MODELS = {
 /** Casco da gara dato dalla squadra all'Autodromo (non è un oggetto dell'inventario). */
 export const RACE_HELMET = { name: 'Casco da gara', type: 'integrale', color: 0xf0b43c, accent: 0x14161a };
 
-/** Consegna a domicilio dei veicoli ordinati al telefono. */
-export const VEHICLE_DELIVERY_FEE = 250;
-
 /* ---------- Prezzi dei servizi ---------- */
 export const SERVICE_PRICES = {
   hospital: 380, // visita e cure complete in ospedale
@@ -170,12 +180,14 @@ export const SERVICE_PRICES = {
   unpaidHospitalFine: 900, // multa se non puoi pagare le cure (va in debito)
   zeroAuraPenalty: 1000, // addebito giornaliero con Aura a zero
   fuelPerLiter: 1.89, // benzina al distributore (servito dal benzinaio), al litro
+  towCall: 120, // uscita del carro attrezzi chiamato dal telefono (la riparazione si paga a parte in officina)
+  seizedRelease: 350, // dissequestro di un veicolo fermato al posto di blocco (ritiro in officina con la patente)
 };
 
 /* ---------- Reati e infrazioni ---------- */
 export const PENALTIES = {
   theftAura: 10, // qualsiasi furto: veicoli (auto, moto, bici), oggetti, cibo e bevande non pagati
-  redLightFine: 500, // passaggio con il semaforo rosso
+  redLightFine: 100, // passaggio con il semaforo rosso (mai in bici o in monopattino)
   redLightAura: 1, // Aura persa passando con il rosso (oltre alla multa)
   statuePrayerAura: 3, // Ave Maria davanti alla Madonna o Padre Nostro davanti al Crocifisso (città e chiese)
   statuePrayersPerDay: 2, // per ciascuna delle due statue
@@ -191,6 +203,9 @@ export const PENALTIES = {
   offeringAura: 1, // offerta in chiesa (max 5 al giorno, come le candele)
   atmRobbery: 3000, // contanti presi rompendo un bancomat
   atmRobberyAura: 10,
+  noLicenseFine: 2000, // posto di blocco senza la patente giusta (più sequestro del veicolo e una notte in carcere)
+  noLicenseAura: 10,
+  checkpointStars: 2, // stelle se forzi un posto di blocco senza fermarti
 };
 
 /* ---------- Officina: recupero del veicolo distrutto dopo un incidente con ricovero ---------- */
@@ -318,4 +333,88 @@ export function itemInfo(id) {
   if (ITEMS[id]) return { id, ...ITEMS[id] };
   if (CLOTHES[id]) return { id, ...CLOTHES[id], cat: 'vestiti', icon: '👕' };
   return { id, name: id, cat: 'varie', price: 0, icon: '📦', desc: '' };
+}
+
+/* =====================================================================
+   Prezzi secondo il prestigio della città
+   ===================================================================== */
+/**
+ * Tutti i listini sono scritti al livello di Napoli (prestigio 45, priceMult = 1). applyCityPrices(city), chiamata dal
+ * costruttore di Game prima di costruire il mondo, li porta al livello della città in cui ti trovi (priceMult di
+ * birthdata.js): oggetti e cibo dei negozi, street food, vestiti, caschi, veicoli e consegna, menù di ristorante,
+ * pizzeria e bar, servizi (ospedale, pizza a domicilio, candele, benzina, taxi, carro attrezzi), tuning, barbiere e i
+ * prezzi registrati dagli altri moduli (registerPrices / onCityPrices). Multe, rapine, premi e paghe restano uguali
+ * ovunque. I valori base restano in memoria: a ogni città si ricalcola da zero, senza accumulare arrotondamenti.
+ */
+export let PRICE_MULT = 1;
+const BASE = new Map(); // oggetto → { chiave: valore base }
+const REGISTERED = []; // [oggetto, chiavi, arrotondamento] dagli altri moduli
+const HOOKS = []; // funzioni (price) => void dagli altri moduli
+// Servizi con prezzo variabile; bustedFine, unpaidHospitalFine e zeroAuraPenalty sono multe e non cambiano
+const SERVICE_KEYS = ['hospital', 'faintBill', 'pizzaDelivery', 'candle', 'towCall', 'seizedRelease'];
+
+/** Prezzo arrotondato "da listino": euro interi sotto € 100, poi a 5, 50 e 100 euro. */
+export function roundPrice(v) {
+  if (!(v > 0)) return v;
+  if (v < 100) return Math.max(1, Math.round(v));
+  if (v < 2000) return Math.round(v / 5) * 5;
+  if (v < 20000) return Math.round(v / 50) * 50;
+  return Math.round(v / 100) * 100;
+}
+const cents = (v) => Math.round(v * 100) / 100;
+const mills = (v) => Math.round(v * 1000) / 1000;
+
+/** Prezzo base (livello di Napoli) portato alla città in cui ti trovi. */
+export const cityPrice = (base) => roundPrice(base * PRICE_MULT);
+
+/** Prezzo base di un listino già adeguato (es. il valore di un veicolo per calcolare il tuning). */
+export function basePrice(obj, key = 'price') {
+  const b = obj && BASE.get(obj);
+  return b && key in b ? b[key] : obj ? obj[key] : 0;
+}
+
+function scale(obj, keys, round = roundPrice) {
+  if (!obj) return;
+  let base = BASE.get(obj);
+  if (!base) BASE.set(obj, (base = {}));
+  for (const k of keys) {
+    if (!(k in base)) {
+      if (typeof obj[k] !== 'number') continue;
+      base[k] = obj[k];
+    }
+    obj[k] = round(base[k] * PRICE_MULT);
+  }
+}
+
+/** Un modulo registra un oggetto con prezzi base (chiavi indicate): si adegua subito e a ogni cambio di città. */
+export function registerPrices(obj, keys, round = roundPrice) {
+  REGISTERED.push([obj, keys, round]);
+  scale(obj, keys, round);
+}
+
+/** Un modulo registra una funzione che riceve price(base) per i prezzi che tiene in variabili proprie. */
+export function onCityPrices(fn) {
+  HOOKS.push(fn);
+  fn(cityPrice);
+}
+
+/** Porta tutti i listini al livello della città (oggetto città o id). Ritorna il moltiplicatore usato. */
+export function applyCityPrices(city) {
+  PRICE_MULT = priceMult(city);
+  for (const it of Object.values(ITEMS)) scale(it, ['price']);
+  for (const c of Object.values(CLOTHES)) scale(c, ['price']);
+  for (const h of Object.values(HELMETS)) scale(h, ['price']);
+  for (const v of Object.values(VEHICLE_MODELS)) scale(v, ['price']);
+  for (const m of Object.values(MENUS)) for (const it of m.items) scale(it, ['price']);
+  for (const d of DRINKS) scale(d, ['price']);
+  scale(SERVICE_PRICES, SERVICE_KEYS);
+  scale(SERVICE_PRICES, ['fuelPerLiter'], mills);
+  scale(TAXI_FARE, ['base', 'max']);
+  scale(TAXI_FARE, ['perMeter'], cents);
+  scale(TOW_REPAIR, ['min', 'max']);
+  scale(BARBER.prices, Object.keys(BARBER.prices));
+  scale(TUNING.cost, Object.keys(TUNING.cost));
+  for (const [obj, keys, round] of REGISTERED) scale(obj, keys, round);
+  for (const fn of HOOKS) fn(cityPrice);
+  return PRICE_MULT;
 }

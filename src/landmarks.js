@@ -4,6 +4,11 @@
 //   e non invade più case e strade dei quartieri.
 // - Gli elementi naturali (vulcano, colline, mare, skyline) restano come sfondo oltre il confine giocabile.
 import * as THREE from 'three';
+import { BASILICAS } from './basilicadata.js';
+import { skinMonument } from './monumentskin.js';
+import { PbrBatch } from './pbrtex.js';
+import { statue, STATUE_SET } from './sacredart.js';
+import { monumentDetail } from './monumentdetail.js';
 
 const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0, ...o });
 
@@ -239,7 +244,14 @@ function windows(b, mat, w, d, y0, rows, cols, rowH, cx = 0, cz = 0, ww = 1.6, w
 }
 
 /** Piccola statua stilizzata (bronzo o marmo): corpo, testa e braccia, alta circa h. */
+let rich = false; // monumento vero: statue drappeggiate; miniature e souvenir: sagome semplici
 function figure(b, mat, x, y, z, h = 3) {
+  if (rich) {
+    const k = Math.abs(Math.round(x * 7 + z * 3 + h * 5)) % STATUE_SET.length, g = statue(k, { ...STATUE_SET[k], lite: true });
+    g.scale(h * 0.92, h * 0.92, h * 0.92);
+    b.add(mat, g, x, y + h * 0.032, z);
+    return;
+  }
   b.add(mat, new THREE.CylinderGeometry(h * 0.1, h * 0.17, h * 0.62, 8), x, y + h * 0.31, z);
   b.add(mat, new THREE.SphereGeometry(h * 0.1, 8, 6), x, y + h * 0.72, z);
   b.add(mat, new THREE.BoxGeometry(h * 0.5, h * 0.07, h * 0.07), x, y + h * 0.52, z);
@@ -297,8 +309,11 @@ function lattice(g, height, baseW, mat, legR = 1.1) {
   g.add(tip);
 }
 
-/** Monumento al centro della piazza (coordinate locali: piazza centrata in 0,0). */
-function buildMonument(style) {
+/**
+ * Monumento al centro della piazza (coordinate locali: piazza centrata in 0,0). front = la facciata la costruisce
+ * churchfront.js (portali, rosoni, colonne): qui restano le masse, senza le porte e le finestre semplici del davanti.
+ */
+function buildMonument(style, front = false) {
   const g = new THREE.Group();
   const stone = std(0xc9bda6, { roughness: 0.9 });
   const concrete = std(0xa9adb2);
@@ -311,9 +326,9 @@ function buildMonument(style) {
       s1.position.y = 180;
       const s2 = new THREE.Mesh(new THREE.BoxGeometry(16, 26, 16), std(0xa5a7ab));
       s2.position.y = 213;
-      const crown = new THREE.Mesh(new THREE.ConeGeometry(9, 22, 4), std(0xc8cbd0, { metalness: 0.8, roughness: 0.3 }));
+      const crown = new THREE.Mesh(new THREE.ConeGeometry(rich ? 6 : 9, rich ? 30 : 22, 4), std(0xc8cbd0, { metalness: 0.8, roughness: 0.3 }));
       crown.rotation.y = Math.PI / 4;
-      crown.position.y = 237;
+      crown.position.y = rich ? 241 : 237;
       const needle = cyl(0.5, 2.2, 45, 8, std(0xc8cbd0, { metalness: 0.8, roughness: 0.3 }));
       needle.position.y = 270;
       const lobby = solid(new THREE.Mesh(new THREE.BoxGeometry(44, 12, 44), std(0x6f7176, { roughness: 0.6 })));
@@ -347,7 +362,7 @@ function buildMonument(style) {
       head.position.y = 34;
       const steps = solid(new THREE.Mesh(new THREE.CylinderGeometry(14, 16, 1.5, 32), stone));
       steps.position.y = 0.75;
-      g.add(steps, ped, body, arms, head);
+      if (rich) { body.visible = false; body.userData.ghost = true; g.add(steps, ped, body); } else g.add(steps, ped, body, arms, head);
       break;
     }
     case 'castle': {
@@ -368,7 +383,7 @@ function buildMonument(style) {
       arch.position.set(0, 18, 20);
       const gate = new THREE.Mesh(new THREE.TorusGeometry(4.5, 0.8, 8, 18, Math.PI), std(0xd8d0c0));
       gate.position.set(0, 9, 22.4);
-      g.add(arch, gate);
+      if (!rich) g.add(arch, gate);
       break;
     }
     case 'tvtower': {
@@ -389,40 +404,46 @@ function buildMonument(style) {
         p.position.set(sx * 17, 20, 0);
         const dome = new THREE.Mesh(new THREE.SphereGeometry(5, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), stone);
         dome.position.set(sx * 17, 52, 0);
-        g.add(p, dome);
+        g.add(p);
+        if (!rich) g.add(dome);
       }
       const top = new THREE.Mesh(new THREE.BoxGeometry(48, 12, 15), stone);
       top.position.y = 46;
       const arch = new THREE.Mesh(new THREE.TorusGeometry(10, 3, 8, 20, Math.PI), stone);
       arch.position.y = 34;
-      g.add(top, arch);
+      g.add(top);
+      if (!rich) g.add(arch);
       break;
     }
     case 'column': {
       const base = solid(cyl(12, 14, 10, 16, stone));
       base.position.y = 5;
-      const col = solid(cyl(2.6, 3.2, 60, 16, stone));
+      const col = solid(cyl(2.6, rich ? 2.7 : 3.2, 60, 16, stone));
       col.position.y = 40;
       const angel = new THREE.Mesh(new THREE.ConeGeometry(2.6, 8, 8), std(P.figure || 0xd6a73a, { metalness: 0.9, roughness: 0.3 }));
       angel.position.y = 74;
-      g.add(base, col, angel);
+      g.add(base, col);
+      if (!rich) g.add(angel);
       break;
     }
     case 'domes': {
       const colors = [0xd23b2b, 0x2f8f5a, 0xe0b23a, 0x2f6fb0, 0xd23b2b];
-      const hall = solid(new THREE.Mesh(new THREE.BoxGeometry(110, 16, 26), std(0xc9a27b)));
+      const hall = solid(new THREE.Mesh(new THREE.BoxGeometry(110, 16, 26), std(front ? 0xa5432d : 0xc9a27b)));
       hall.position.y = 8;
       g.add(hall);
       colors.forEach((c, i) => {
         const x = -48 + i * 24;
-        const tower = solid(cyl(7, 8, 34 + i * 6, 12, std(0xc9a27b)));
-        tower.position.set(x, (34 + i * 6) / 2, 0);
+        const th = front ? [36, 46, 60, 46, 36][i] : 34 + i * 6;
+        const tower = solid(cyl(7, front ? 7.4 : 8, th, front ? 28 : 12, std(front ? 0xa5432d : 0xc9a27b)));
+        tower.position.set(x, th / 2, 0);
+        g.add(tower);
+        if (front) return; // le cupole a cipolla dipinte le fa churchfront.js
         const dome = new THREE.Mesh(new THREE.SphereGeometry(9.5, 16, 12), std(c, { roughness: 0.4 }));
         dome.scale.y = 1.3;
         dome.position.set(x, 34 + i * 6 + 8, 0);
         const tip = new THREE.Mesh(new THREE.ConeGeometry(3.5, 12, 10), std(c));
         tip.position.set(x, 34 + i * 6 + 24, 0);
-        g.add(tower, dome, tip);
+        g.add(dome, tip);
       });
       break;
     }
@@ -589,16 +610,17 @@ function buildMonument(style) {
       gable(g, nw, 14, 70, 0, 30, -12, roof);
       gable(g, nw, 16, 3, 0, 30, 23.5, m);
       const glass = std(0x34477a, { emissive: 0x1e2a4f, emissiveIntensity: 0.6, roughness: 0.2 });
-      const rose = new THREE.Mesh(new THREE.CircleGeometry(5, 24), glass);
-      rose.position.set(0, towers.length ? 24 : 21, 23.3);
-      g.add(rose);
+      if (!front) {
+        const rose = new THREE.Mesh(new THREE.CircleGeometry(5, 24), glass);
+        rose.position.set(0, towers.length ? 24 : 21, 23.3);
+        g.add(rose);
+      }
       const b = new Batch();
-      for (const x of [-nw / 3, 0, nw / 3]) b.add(dark, new THREE.BoxGeometry(x === 0 ? 5 : 3.6, x === 0 ? 11 : 8, 0.6), x, x === 0 ? 5.5 : 4, 23.2);
-      for (let i = 0; i < 7; i++) for (const s of [-1, 1]) b.add(glass, new THREE.BoxGeometry(0.4, 12, 3), s * (nw / 2 + 0.1), 16, -40 + i * 8);
+      if (!front) for (const x of [-nw / 3, 0, nw / 3]) b.add(dark, new THREE.BoxGeometry(x === 0 ? 5 : 3.6, x === 0 ? 11 : 8, 0.6), x, x === 0 ? 5.5 : 4, 23.2);
+      if (!front) for (let i = 0; i < 7; i++) for (const s of [-1, 1]) b.add(glass, new THREE.BoxGeometry(0.4, 12, 3), s * (nw / 2 + 0.1), 16, -40 + i * 8);
       for (const x of towers) {
         box(g, 11, 66, 11, x, 33, 20, m, true);
-        b.add(dark, new THREE.BoxGeometry(2.4, 8, 0.4), x, 56, 25.6);
-        b.add(dark, new THREE.BoxGeometry(2.4, 8, 0.4), x, 40, 25.6);
+        if (!front) for (const y of [56, 40]) b.add(dark, new THREE.BoxGeometry(2.4, 8, 0.4), x, y, 25.6);
         const sh = P.single ? 62 : 38;
         const sp = new THREE.Mesh(new THREE.ConeGeometry(P.single ? 7.2 : 6.6, sh, P.single ? 8 : 4), roof);
         sp.rotation.y = Math.PI / 4;
@@ -609,13 +631,13 @@ function buildMonument(style) {
       }
       if (!towers.length) {
         // Duomo di Milano: guglie su fianchi e facciata, tiburio e guglia maggiore con la Madonnina d'oro
-        for (let i = 0; i < 9; i++) for (const s of [-1, 1]) {
+        if (!front) for (let i = 0; i < 9; i++) for (const s of [-1, 1]) {
           const z = -44 + i * 8;
           b.add(m, new THREE.CylinderGeometry(0.5, 0.9, 10, 6), s * (nw / 2 - 1), 35, z);
           b.add(m, new THREE.ConeGeometry(0.9, 4, 6), s * (nw / 2 - 1), 42, z);
           figure(b, m, s * (nw / 2 - 1), 44, z, 1.6);
         }
-        for (let i = 0; i < 6; i++) {
+        if (!front) for (let i = 0; i < 6; i++) {
           const x = -nw / 2 + 2 + i * ((nw - 4) / 5);
           b.add(m, new THREE.CylinderGeometry(0.6, 1, 14, 6), x, 37, 23.5);
           b.add(m, new THREE.ConeGeometry(1, 5, 6), x, 46.5, 23.5);
@@ -767,17 +789,17 @@ function buildMonument(style) {
       const b = new Batch();
       box(g, 34, 26, 64, 0, 13, 6, marble, true);
       gable(g, 34, 9, 64, 0, 26, 6, terra);
-      for (let i = 0; i < 8; i++) for (const s of [-1, 1]) b.add(green, new THREE.BoxGeometry(0.4, 24, 0.9), s * 17.1, 12, -22 + i * 8);
-      for (const y of [8, 17, 25.5]) for (const s of [-1, 1]) b.add(green, new THREE.BoxGeometry(0.4, 0.7, 64), s * 17.1, y, 6);
+      if (!front) for (let i = 0; i < 8; i++) for (const s of [-1, 1]) b.add(green, new THREE.BoxGeometry(0.4, 24, 0.9), s * 17.1, 12, -22 + i * 8);
+      if (!front) for (const y of [8, 17, 25.5]) for (const s of [-1, 1]) b.add(green, new THREE.BoxGeometry(0.4, 0.7, 64), s * 17.1, y, 6);
       gable(g, 34, 12, 2, 0, 26, 39, marble);
-      for (const y of [6, 13, 20]) b.add(pink, new THREE.BoxGeometry(32, 0.8, 0.4), 0, y, 38.15);
-      for (const x of [-12, 0, 12]) b.add(dark, new THREE.BoxGeometry(x ? 3.4 : 4.6, x ? 7 : 9, 0.4), x, x ? 3.5 : 4.5, 38.15);
-      b.add(std(0x34477a, { emissive: 0x1e2a4f, emissiveIntensity: 0.6, roughness: 0.2 }), new THREE.CylinderGeometry(3.6, 3.6, 0.3, 24), 0, 22, 38.15, Math.PI / 2, 0, 0);
+      if (!front) for (const y of [6, 13, 20]) b.add(pink, new THREE.BoxGeometry(32, 0.8, 0.4), 0, y, 38.15);
+      if (!front) for (const x of [-12, 0, 12]) b.add(dark, new THREE.BoxGeometry(x ? 3.4 : 4.6, x ? 7 : 9, 0.4), x, x ? 3.5 : 4.5, 38.15);
+      if (!front) b.add(std(0x34477a, { emissive: 0x1e2a4f, emissiveIntensity: 0.6, roughness: 0.2 }), new THREE.CylinderGeometry(3.6, 3.6, 0.3, 24), 0, 22, 38.15, Math.PI / 2, 0, 0);
       box(g, 56, 22, 26, 0, 11, -36, marble, true);
       const drum = cyl(20, 20, 12, 8, marble);
       drum.position.set(0, 28, -36);
       g.add(drum);
-      for (let k = 0; k < 8; k++) {
+      if (!front) for (let k = 0; k < 8; k++) {
         const a = (k / 8) * Math.PI * 2 + Math.PI / 8;
         b.add(dark, new THREE.CylinderGeometry(1.6, 1.6, 0.3, 14), Math.sin(a) * 18.6, 28, -36 + Math.cos(a) * 18.6, Math.PI / 2, a, 0, 1, 1, 1);
       }
@@ -794,8 +816,8 @@ function buildMonument(style) {
       ball.position.set(0, 75.8, -36);
       g.add(lan, lc, ball);
       box(g, 12, 82, 12, 26, 41, 32, marble, true);
-      for (const y of [14, 28, 44, 60, 76]) b.add(green, new THREE.BoxGeometry(12.3, 0.8, 12.3), 26, y, 32);
-      for (const y of [21, 36, 52, 68]) for (const s of [-1, 1]) {
+      if (!front) for (const y of [14, 28, 44, 60, 76]) b.add(green, new THREE.BoxGeometry(12.3, 0.8, 12.3), 26, y, 32);
+      if (!front) for (const y of [21, 36, 52, 68]) for (const s of [-1, 1]) {
         b.add(pink, new THREE.BoxGeometry(7, 4, 0.3), 26, y, 32 + s * 6.1);
         b.add(pink, new THREE.BoxGeometry(0.3, 4, 7), 26 + s * 6.1, y, 32);
       }
@@ -889,7 +911,10 @@ function buildMonument(style) {
           const T = tiers[k];
           b.add(tr, new THREE.BoxGeometry(1.9, T.h, 2.8), x, T.y0 + T.h / 2, z, 0, ry, 0);
           b.add(tr, new THREE.CylinderGeometry(0.55, 0.6, T.h - 1, 8), x * 1.025, T.y0 + (T.h - 1) / 2 + 0.5, z * 1.03);
-          b.add(tr, new THREE.BoxGeometry(L - 1.9, 1.8, 2.8), xm, T.y0 + T.h - 0.9, zm, 0, rym, 0);
+          // Arcata a tutto sesto tra un pilastro e l'altro, con la ghiera sporgente
+          const hw = (L - 1.9) / 2 + 0.06, sp = T.h - hw - 0.9, arc = new THREE.Shape(); arc.moveTo(-hw, sp); arc.lineTo(-hw, T.h); arc.lineTo(hw, T.h); arc.lineTo(hw, sp); arc.absarc(0, sp, hw - 0.06, 0, Math.PI, false);
+          const arch = new THREE.ExtrudeGeometry(arc, { depth: 2.6, bevelEnabled: false, curveSegments: 9 }); arch.translate(0, 0, -1.3);
+          b.add(tr, arch, xm, T.y0, zm, 0, rym, 0);
           b.add(tr, new THREE.BoxGeometry(L + 0.15, 1, 3.4), xm, T.y0 + T.h + 0.5, zm, 0, rym, 0);
         }
         if (!broken) {
@@ -927,18 +952,20 @@ function buildMonument(style) {
       apse.position.set(0, 9, -40);
       g.add(apse);
       const b = new Batch();
-      b.add(dark, new THREE.BoxGeometry(5, 9, 0.5), 0, 4.5, 26.6);
-      b.add(m, new THREE.TorusGeometry(3.1, 0.5, 6, 14, Math.PI), 0, 9, 26.7);
-      for (const x of [-11, 11]) b.add(dark, new THREE.BoxGeometry(3, 6, 0.5), x, 3, 26.6);
-      const rose = new THREE.Mesh(new THREE.CircleGeometry(3.4, 20), std(0x34477a, { emissive: 0x1e2a4f, emissiveIntensity: 0.6, roughness: 0.2 }));
-      rose.position.set(0, 19, 26.7);
-      g.add(rose);
-      for (let i = 0; i < 14; i++) {
-        const x = -16 + i * (32 / 13);
-        const y = 26 + (1 - Math.abs(x) / 18) * 11 - 0.9;
-        b.add(m, new THREE.BoxGeometry(1.1, 0.8, 0.6), x, y, 26.6);
+      if (!front) {
+        b.add(dark, new THREE.BoxGeometry(5, 9, 0.5), 0, 4.5, 26.6);
+        b.add(m, new THREE.TorusGeometry(3.1, 0.5, 6, 14, Math.PI), 0, 9, 26.7);
+        for (const x of [-11, 11]) b.add(dark, new THREE.BoxGeometry(3, 6, 0.5), x, 3, 26.6);
+        const rose = new THREE.Mesh(new THREE.CircleGeometry(3.4, 20), std(0x34477a, { emissive: 0x1e2a4f, emissiveIntensity: 0.6, roughness: 0.2 }));
+        rose.position.set(0, 19, 26.7);
+        g.add(rose);
+        for (let i = 0; i < 14; i++) {
+          const x = -16 + i * (32 / 13);
+          const y = 26 + (1 - Math.abs(x) / 18) * 11 - 0.9;
+          b.add(m, new THREE.BoxGeometry(1.1, 0.8, 0.6), x, y, 26.6);
+        }
       }
-      for (let i = 0; i < 6; i++) for (const s of [-1, 1]) b.add(dark, new THREE.BoxGeometry(0.3, 4.4, 1.6), s * 17.05, 14, -34 + i * 9);
+      if (!front) for (let i = 0; i < 6; i++) for (const s of [-1, 1]) b.add(dark, new THREE.BoxGeometry(0.3, 4.4, 1.6), s * 17.05, 14, -34 + i * 9);
       if (P.towers !== false) {
         box(g, 9, 34, 9, -21, 17, 21, m, true);
         box(g, 9, 30, 9, 21, 15, 21, m, true);
@@ -947,7 +974,7 @@ function buildMonument(style) {
           c.rotation.y = Math.PI / 4;
           c.position.set(x, h + 3, 21);
           g.add(c);
-          for (const y of [h - 6, h - 13]) b.add(dark, new THREE.BoxGeometry(1.4, 3.4, 0.3), x, y, 25.6);
+          if (!front) for (const y of [h - 6, h - 13]) b.add(dark, new THREE.BoxGeometry(1.4, 3.4, 0.3), x, y, 25.6);
         }
       }
       if (P.statue) figure(b, std(0x8a7e6c, { roughness: 0.6 }), 0, 37, 25, 4);
@@ -961,13 +988,13 @@ function buildMonument(style) {
       const dark = std(0x2a2b2f, { roughness: 0.5 });
       const b = new Batch();
       box(g, 44, 24, 44, 0, 12, -6, m, true);
-      windows(b, dark, 44, 44, 6, 2, 6, 10, 0, -6, 2, 4);
+      if (!front) windows(b, dark, 44, 44, 6, 2, 6, 10, 0, -6, 2, 4);
       box(g, 40, 4, 14, 0, 2, 22, m, true);
       for (let k = 0; k < 5; k++) box(g, 40, 0.8 * (k + 1), 1.4 * (5 - k), 0, 0.4 * (k + 1), 29 + 0.7 * (5 - k), m);
       for (let i = 0; i < 6; i++) {
         const x = -15 + i * 6;
-        b.add(m, new THREE.CylinderGeometry(1.4, 1.6, 18, 16), x, 13, 26);
-        b.add(m, new THREE.BoxGeometry(3.4, 0.8, 3.4), x, 22.4, 26);
+        if (!front) b.add(m, new THREE.CylinderGeometry(1.4, 1.6, 18, 16), x, 13, 26);
+        if (!front) b.add(m, new THREE.BoxGeometry(3.4, 0.8, 3.4), x, 22.4, 26);
         ghost(g, 3, 18, 3, x, 13, 26);
       }
       box(g, 38, 3, 12, 0, 24.3, 22, m);
@@ -992,7 +1019,7 @@ function buildMonument(style) {
         b.add(domeM, new THREE.SphereGeometry(3.6, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), x, 28, z);
         b.add(std(0xd9b24a, { metalness: 0.9, roughness: 0.3 }), new THREE.BoxGeometry(0.2, 1.8, 0.2), x, 32.5, z);
       }
-      if (P.statues) for (const x of [-18, 18]) figure(b, std(0x6e6450, { metalness: 0.7, roughness: 0.45 }), x, 4, 30, 4.5);
+      if (P.statues && !front) for (const x of [-18, 18]) figure(b, std(0x6e6450, { metalness: 0.7, roughness: 0.45 }), x, 4, 30, 4.5);
       b.build(g);
       break;
     }
@@ -1186,8 +1213,9 @@ function buildMonument(style) {
         for (const s of [-1, 1]) b.add(c, new THREE.BoxGeometry(3, h, 12 - k * 0.6), s * (8.5 + k * 3), h / 2, -k * 0.3);
       }
       ghost(g, 48, 46, 12, 0, 23, 0);
-      for (const x of [-3.2, 0, 3.2]) b.add(dark, new THREE.BoxGeometry(1, x ? 22 : 28, 0.3), x, x ? 30 : 31, 6.1);
-      b.add(dark, new THREE.BoxGeometry(4, 7, 0.3), 0, 3.5, 6.1);
+      ghost(g, 56, 8.8, 8.4, 0, 4.4, -1.8);
+      if (!front) for (const x of [-3.2, 0, 3.2]) b.add(dark, new THREE.BoxGeometry(1, x ? 22 : 28, 0.3), x, x ? 30 : 31, 6.1);
+      if (!front) b.add(dark, new THREE.BoxGeometry(4, 7, 0.3), 0, 3.5, 6.1);
       b.add(std(0xf2ecd8, { emissive: 0x6a5a30, emissiveIntensity: 0.3 }), new THREE.CylinderGeometry(2.2, 2.2, 0.3, 20), 0, 50, 6.1, Math.PI / 2, 0, 0);
       b.add(c, new THREE.BoxGeometry(0.4, 4, 0.4), 0, 76, 0);
       b.add(c, new THREE.BoxGeometry(2, 0.4, 0.4), 0, 76.6, 0);
@@ -1333,12 +1361,12 @@ function buildMonument(style) {
         b.add(gold, new THREE.BoxGeometry(0.25, 2.4, 0.25), x, ty + 1.2, z);
         b.add(gold, new THREE.BoxGeometry(1.3, 0.25, 0.25), x, ty + 1.7, z);
       }
-      b.add(dark, new THREE.BoxGeometry(5, 9, 0.4), 0, 4.5, 26.1);
-      b.add(m, new THREE.TorusGeometry(3, 0.5, 6, 14, Math.PI), 0, 9, 26.2);
-      for (const s of [-1, 1]) for (let i = 0; i < 3; i++) b.add(dark, new THREE.BoxGeometry(1.4, 5, 0.3), s * (20 + i * 5), 12, 9.1);
+      if (!front) b.add(dark, new THREE.BoxGeometry(5, 9, 0.4), 0, 4.5, 26.1);
+      if (!front) b.add(m, new THREE.TorusGeometry(3, 0.5, 6, 14, Math.PI), 0, 9, 26.2);
+      if (!front) for (const s of [-1, 1]) for (let i = 0; i < 3; i++) b.add(dark, new THREE.BoxGeometry(1.4, 5, 0.3), s * (20 + i * 5), 12, 9.1);
       if (P.tower) {
         box(g, 10, 46, 10, 40, 23, 18, m, true);
-        b.add(dark, new THREE.BoxGeometry(2.6, 6, 0.3), 40, 38, 23.1);
+        if (!front) b.add(dark, new THREE.BoxGeometry(2.6, 6, 0.3), 40, 38, 23.1);
         b.add(domeM, onionGeo(5, 10), 40, 46, 18);
         b.add(gold, new THREE.BoxGeometry(0.3, 2.6, 0.3), 40, 57.3, 18);
       }
@@ -1353,12 +1381,12 @@ function buildMonument(style) {
       box(g, 80, 38, 52, 0, 19, -58, trav, true);
       box(g, 96, 40, 8, 0, 20, -28, trav, true);
       box(g, 96, 6, 8, 0, 43, -28, trav);
-      for (let i = 0; i < 13; i++) figure(b, trav, -36 + i * 6, 46, -26, 4);
-      for (let i = 0; i < 8; i++) b.add(trav, new THREE.CylinderGeometry(1.5, 1.6, 32, 14), -31.5 + i * 9, 16, -23.4);
+      if (!front) for (let i = 0; i < 13; i++) figure(b, trav, -36 + i * 6, 46, -26, 4);
+      if (!front) for (let i = 0; i < 8; i++) b.add(trav, new THREE.CylinderGeometry(1.5, 1.6, 32, 14), -31.5 + i * 9, 16, -23.4);
       box(g, 98, 3, 9.6, 0, 33.5, -27.6, trav);
       gable(g, 28, 5, 1.4, 0, 35, -23.4, trav);
-      for (const x of [-22.5, -13.5, 0, 13.5, 22.5]) b.add(dark, new THREE.BoxGeometry(x ? 3.6 : 4.4, x ? 8 : 10, 0.3), x, x ? 4 : 5, -23.8);
-      for (let r = 0; r < 2; r++) for (const x of [-36, -27, -18, 18, 27, 36]) b.add(dark, new THREE.BoxGeometry(2.6, 4, 0.3), x, 15 + r * 11, -23.8);
+      if (!front) for (const x of [-22.5, -13.5, 0, 13.5, 22.5]) b.add(dark, new THREE.BoxGeometry(x ? 3.6 : 4.4, x ? 8 : 10, 0.3), x, x ? 4 : 5, -23.8);
+      if (!front) for (let r = 0; r < 2; r++) for (const x of [-36, -27, -18, 18, 27, 36]) b.add(dark, new THREE.BoxGeometry(2.6, 4, 0.3), x, 15 + r * 11, -23.8);
       const drum = cyl(18, 18, 14, 32, trav);
       drum.position.set(0, 45, -62);
       g.add(drum);
@@ -1507,7 +1535,14 @@ function buildScenery(style, edge) {
 export function buildLandmark(cityId, plaza) {
   const style = CITY_STYLE[cityId] || CITY_STYLE.newyork;
   const group = new THREE.Group();
-  const monument = buildMonument(style);
+  rich = true;
+  const monument = skinMonument(buildMonument(style, !!BASILICAS[cityId]));
+  rich = false;
+  const extra = monumentDetail(style, cityId);
+  if (extra) {
+    monument.add(extra.group);
+    for (const s of extra.solids) ghost(monument, ...s);
+  }
   monument.position.set(plaza.x, 0.05, plaza.z);
   group.add(monument, buildScenery(style, plaza.edge));
   group.updateMatrixWorld(true);
@@ -1524,7 +1559,22 @@ export function buildLandmark(cityId, plaza) {
     colliders.push({ x: c.x, y: c.y, z: c.z, hx: s.x / 2, hy: s.y / 2, hz: s.z / 2 });
     solids.push(o);
   });
+  mergeParts(monument, solids);
   return { group, style, colliders, solids };
+}
+
+/** Una mesh sola per materiale: le parti solide restano in scena invisibili (servono alla telecamera), le altre si tolgono. */
+function mergeParts(root, solids) {
+  const B = new PbrBatch(), back = root.matrixWorld.clone().invert(), M = new THREE.Matrix4(), gone = [];
+  root.updateMatrixWorld(true);
+  root.traverse((o) => {
+    if (!o.isMesh || o.isInstancedMesh || !o.visible || o.userData.ghost || Array.isArray(o.material)) return;
+    const g = o.geometry.clone();
+    B.add(o.material, g.applyMatrix4(M.multiplyMatrices(back, o.matrixWorld)), 0, 0, 0, 0, 0, 0, { uv: 'keep' });
+    gone.push(o);
+  });
+  for (const o of gone) { if (solids.includes(o)) o.visible = false; else { o.removeFromParent(); o.geometry.dispose(); } }
+  B.build(root);
 }
 
 /**

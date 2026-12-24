@@ -332,6 +332,17 @@
       </div>
       <div class="bp-coords" id="bp-coords">0.00° N · 0.00° E</div>
     </header>
+    <div class="bp-odds" id="bp-odds" data-tone="common">
+      <div class="bpo-main">
+        <div class="bpo-pct"><div class="bpo-num"><b id="bpo-pct">—</b><i>%</i></div><small>probabilità di uscire</small></div>
+        <div class="bpo-info">
+          <div class="bpo-rarity" id="bpo-rarity">—</div>
+          <div class="bpo-band"><span>Fascia di partenza</span> <b id="bpo-band">—</b> <em id="bpo-range"></em></div>
+        </div>
+      </div>
+      <div class="bpo-ladder" id="bpo-ladder" aria-hidden="true"></div>
+      <div class="bpo-summary" id="bpo-summary"></div>
+    </div>
     <div class="bp-body" id="bp-body">
       <div class="bp-section">
         <div class="bp-label">Paese · Città</div>
@@ -357,8 +368,8 @@
       </div>
     </div>
     <footer class="bp-actions">
-      <button id="btn-reroll" class="btn-ghost" type="button">RIFIUTA E CERCA SUCCESSIVA</button>
-      <button id="btn-confirm-birth" class="btn-solid" type="button">CONFERMA NASCITA</button>
+      <button id="btn-reroll" class="btn-ghost" type="button">PASSA AVANTI</button>
+      <button id="btn-confirm-birth" class="btn-solid" type="button">ACCETTA E NASCI QUI</button>
     </footer>
   </section>
 
@@ -388,6 +399,8 @@
   </div>
 
   <!-- HUD GAMEPLAY -->
+  <!-- Misuratore FPS (Impostazioni › Grafica › Mostra FPS): fotogrammi, millisecondi, draw call, preset -->
+  <div id="fps-meter" class="fps-meter hidden" aria-hidden="true"></div>
   <section id="hud" class="hidden">
     <div class="hud-top-left">
       <!-- Aura e Livello Aura (1-100) -->
@@ -422,6 +435,10 @@
       <div class="hud-save" id="hud-save">Salvataggio…</div>
       <!-- Testimoni di un reato: chi ti ha visto sta chiamando la polizia -->
       <div class="hud-witness hidden" id="hud-witness" aria-live="polite"><i aria-hidden="true">👁</i><span id="hud-witness-t"></span><b class="hw-bar"><u id="hud-witness-bar"></u></b></div>
+      <!-- Pattuglia o posto di blocco: fermati (con il tempo che resta) o aspetta l'agente (patrols.js) -->
+      <div class="hud-patrol hidden" id="hud-patrol" aria-live="polite"><i aria-hidden="true"></i><span id="hud-patrol-t"></span><b class="hw-bar"><u id="hud-patrol-bar"></u></b></div>
+      <!-- Numero preso al Comune: persone davanti e sportello che chiama -->
+      <div class="hud-queue hidden" id="hud-queue" aria-live="polite"><b id="hud-queue-n" data-notr></b><span id="hud-queue-t"></span><b class="hw-bar"><u id="hud-queue-bar"></u></b></div>
     </div>
     <!-- Felicità (sopra la minimappa) -->
     <div class="hud-happy" id="hud-happy">

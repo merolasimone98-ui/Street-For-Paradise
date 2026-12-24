@@ -7,7 +7,8 @@ import { Game } from './game.js';
 import { tweens } from './tween.js';
 import { $, fadeTo, setFade, toast } from './ui.js';
 import { audio } from './audio.js';
-import { loadSettings, pixelRatioFor, MOBILE } from './settings.js';
+import { loadSettings, onSettingsChange, pixelRatioFor, MOBILE } from './settings.js';
+import { GraphicsPipeline, FpsMeter, detectPreset, graphicsOf, PRESET_LABELS } from './graphics-quality.js';
 import { models } from './models.js';
 import { initI18n } from './i18n.js';
 import { SaveSystem } from './save.js';
@@ -46,7 +47,10 @@ try {
   showBootError('WebGL non è disponibile su questo browser o dispositivo.');
   throw e;
 }
-renderer.setPixelRatio(pixelRatioFor(loadSettings().quality));
+renderer.localClippingEnabled = true; // morsi del cibo in mano: piani di taglio dei materiali (handfood.js)
+// Preset «Automatico»: si sceglie dal dispositivo (GPU, memoria, mobile) prima di fissare la risoluzione
+detectPreset(renderer);
+renderer.setPixelRatio(pixelRatioFor(graphicsOf(loadSettings()).quality));
 renderer.setSize(window.innerWidth, window.innerHeight, false);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -56,6 +60,26 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = MOBILE ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 // Smartphone e tablet: interfaccia dedicata (testi per il touch, impostazioni solo da telefono, layout compatto)
 document.documentElement.classList.toggle('mobile', MOBILE);
+// Draw call contate per tutto il fotogramma (composer, passaggi delle finestre), azzerate a ogni giro del loop
+renderer.info.autoReset = false;
+
+/* ---------- Qualità grafica: post-processing unificato e misuratore FPS (graphics-quality.js) ---------- */
+const pipeline = new GraphicsPipeline(renderer);
+const fpsMeter = new FpsMeter($('fps-meter'));
+function applyGraphics() {
+  const s = loadSettings();
+  const g = graphicsOf(s);
+  pipeline.apply(g);
+  fpsMeter.setVisible(s.showFps, PRESET_LABELS[g.preset] || '');
+  // Risoluzione anche nel menu e nell'intro (la partita la regola di nuovo in applyAllSettings)
+  const pr = pixelRatioFor(g.quality);
+  if (Math.abs(renderer.getPixelRatio() - pr) > 0.01) {
+    renderer.setPixelRatio(pr);
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+  }
+}
+applyGraphics();
+onSettingsChange(applyGraphics);
 
 const space = new SpaceScene(renderer);
 
@@ -278,7 +302,7 @@ async function travel(save) {
     app.game = null;
   }
   await enterGame({ character: null, save });
-  if (leftHost) setTimeout(() => toast(`Sei partito in treno: hai lasciato la stanza di ${leftHost}.`, 4200), 1200);
+  if (leftHost) setTimeout(() => toast(`Sei partito: hai lasciato la stanza di ${leftHost}.`, 4200), 1200);
 }
 
 async function backToMenu() {
@@ -321,6 +345,8 @@ renderer.domElement.addEventListener('webglcontextrestored', () => {
 let last = performance.now();
 function frame() {
   const now = performance.now();
+  const realDt = Math.max(0, (now - last) / 1000); // per il misuratore FPS (non limitato)
+  renderer.info.reset();
   // Delta in secondi, limitato: niente valori negativi né salti enormi dopo una scheda nascosta
   const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
   last = now;
@@ -331,7 +357,7 @@ function frame() {
     case 'intro':
       if (app.intro) {
         app.intro.update(dt);
-        renderer.render(app.intro.scene, app.intro.camera);
+        pipeline.render(app.intro.scene, app.intro.camera);
       }
       break;
     case 'game':
@@ -343,8 +369,9 @@ function frame() {
       break;
     default:
       space.update(dt);
-      renderer.render(space.scene, space.camera);
+      pipeline.render(space.scene, space.camera);
   }
+  fpsMeter.tick(realDt, renderer.info.render.calls, pipeline.usedPost);
 }
 renderer.setAnimationLoop(frame);
 // Ripresa dopo una scheda nascosta: il prossimo delta parte da adesso

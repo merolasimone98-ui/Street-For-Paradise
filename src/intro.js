@@ -3,7 +3,8 @@
 // dito sullo schermo (anello che si riempie in basso; i pulsanti delle scelte restano cliccabili).
 import { tweens } from './tween.js';
 import { $, fadeTo } from './ui.js';
-import { generateBirth, formatMoney, formatCoords, priceDeltaText } from './birthdata.js';
+import { generateBirth, formatMoney, formatCoords, priceDeltaText, birthOdds } from './birthdata.js';
+import { getLocale } from './i18n.js';
 import { PlacentaView } from './placenta.js';
 import { LifeStory } from './lifestory.js';
 
@@ -54,6 +55,13 @@ export class Intro {
       familyDesc: $('bp-family-desc'),
       money: $('bp-money'),
       meta: $('bp-meta'),
+      odds: $('bp-odds'),
+      oddsPct: $('bpo-pct'),
+      oddsRarity: $('bpo-rarity'),
+      oddsBand: $('bpo-band'),
+      oddsRange: $('bpo-range'),
+      oddsLadder: $('bpo-ladder'),
+      oddsSummary: $('bpo-summary'),
       geneRes: $('gene-res'), geneResV: $('gene-res-v'),
       geneCar: $('gene-car'), geneCarV: $('gene-car-v'),
       geneRif: $('gene-rif'), geneRifV: $('gene-rif-v'),
@@ -209,12 +217,16 @@ export class Intro {
     this.prevCityId = birth.cityId;
     this.birth = birth;
 
-    if (!first) this.el.body.classList.add('switching');
+    if (!first) {
+      this.el.body.classList.add('switching');
+      this.el.odds.classList.add('switching');
+    }
     const focus = this.space.focusOn(birth.city.lat, birth.city.lon, first ? 1.8 : 1.5);
     const placentaDone = this.placenta.regenerate(birth, !first);
     await tweens.wait(first ? 0.05 : 0.38, 'intro');
     this.fillPanel(birth);
     this.el.body.classList.remove('switching');
+    this.el.odds.classList.remove('switching');
     await Promise.all([focus, placentaDone]);
 
     this.busy = false;
@@ -249,6 +261,7 @@ export class Intro {
     e.family.textContent = b.family.label;
     e.familyDesc.textContent = b.family.desc;
     e.money.textContent = `${formatMoney(b.moneyRange[0])} – ${formatMoney(b.moneyRange[1])}`;
+    this.fillOdds(b);
     e.meta.innerHTML = `Peso previsto ${b.weightKg.toFixed(2).replace('.', ',')} kg<br>Gruppo ${b.blood} · Battito ${b.bpm} bpm`;
     const g = b.genetics;
     e.geneRes.style.width = g.resistenza + '%';
@@ -257,6 +270,58 @@ export class Intro {
     e.geneResV.textContent = g.resistenza;
     e.geneCarV.textContent = g.carisma;
     e.geneRifV.textContent = g.riflessi;
+  }
+
+  /**
+   * Rarità in cima alla scheda: probabilità che esca questa fascia di partenza, rarità, scala di tutte le fasce
+   * (dalla più comune alla più rara, larghe quanto la loro probabilità) e riassunto città · famiglia · soldi.
+   */
+  fillOdds(b) {
+    const e = this.el;
+    const o = birthOdds(b);
+    const pct = (p) => new Intl.NumberFormat(getLocale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(p * 100);
+    const range = (x) => (x.max == null ? ['oltre', formatMoney(x.min)] : x.min <= 0 ? ['fino a', formatMoney(x.max)] : [null, `${formatMoney(x.min)} – ${formatMoney(x.max)}`]);
+    e.odds.dataset.tone = o.rarity.id;
+    e.oddsPct.textContent = pct(o.p);
+    e.oddsRarity.textContent = o.rarity.label;
+    e.oddsBand.textContent = o.band.label;
+    // «oltre» / «fino a» in un elemento a parte: si traduce la parola, la cifra resta com'è
+    const [word, money] = range(o.bands.find((x) => x.current));
+    e.oddsRange.textContent = '';
+    if (word) {
+      const w = document.createElement('span');
+      w.textContent = word;
+      e.oddsRange.append(w, ' ');
+    }
+    e.oddsRange.append(money);
+    e.oddsLadder.innerHTML = '';
+    for (const x of o.bands) {
+      const seg = document.createElement('i');
+      seg.style.flexGrow = String(x.p);
+      if (x.current) seg.className = 'on';
+      seg.title = `${x.label} · ${pct(x.p)}%`;
+      e.oddsLadder.appendChild(seg);
+    }
+    // Il Cairo · Famiglia Operaia · € 1.125 – € 3.150 appena esci di casa (ogni pezzo nel suo elemento per le traduzioni)
+    e.oddsSummary.innerHTML = '';
+    const part = (tag, text, cls) => {
+      const el = document.createElement(tag);
+      el.textContent = text;
+      if (cls) el.className = cls;
+      e.oddsSummary.appendChild(el);
+    };
+    part('b', b.city.city);
+    part('span', '·', 'sep');
+    part('span', b.family.label);
+    part('span', '·', 'sep');
+    part('strong', `${formatMoney(b.moneyRange[0])} – ${formatMoney(b.moneyRange[1])}`);
+    part('span', 'appena esci di casa', 'when');
+    // Un solo lampo quando esce una nascita rara (ricomincia a ogni estrazione)
+    e.odds.classList.remove('flash');
+    if (o.rarity.id !== 'common') {
+      void e.odds.offsetWidth;
+      e.odds.classList.add('flash');
+    }
   }
 
   /* ---------- Fase 3: tuffo e nascita ---------- */

@@ -259,6 +259,13 @@ class AudioEngine {
     if (S.ring) this.tone({ type: 'triangle', freq: S.ring * rand(0.95, 1.05), dur: surface === 'wood' ? 0.06 : 0.035, gain: g * 0.25, reverb: S.rev });
   }
   jump() { this.burst({ dur: 0.22, gain: 0.07, type: 'bandpass', freq: 600, freqEnd: 1800, q: 1.2 }); }
+  /** Urto di un corpo contro un mezzo (investimento): tonfo sordo e colpo secco sulla carrozzeria. */
+  bodyHit(power = 1) {
+    const p = Math.max(0.2, Math.min(1.5, power));
+    this.burst({ dur: 0.22, gain: Math.min(0.45, 0.3 * p), type: 'lowpass', freq: 700, freqEnd: 180, brown: true });
+    this.tone({ type: 'sine', freq: 92, freqEnd: 40, dur: 0.2, gain: Math.min(0.5, 0.38 * p) });
+    this.tone({ type: 'triangle', freq: 220, freqEnd: 120, start: 0.005, dur: 0.06, gain: 0.1 * p });
+  }
   land(intensity = 1) {
     this.burst({ dur: 0.14, gain: Math.min(0.3, 0.12 * intensity), type: 'lowpass', freq: 900, brown: true });
     this.tone({ type: 'sine', freq: 85, freqEnd: 40, dur: 0.15, gain: Math.min(0.35, 0.15 * intensity) });
@@ -276,9 +283,112 @@ class AudioEngine {
       this.burst({ start: i * 0.32 + 0.05, dur: 0.08, gain: 0.03, type: 'bandpass', freq: 900, q: 3 });
     }
   }
-  pills() {
+  /** Morso: scrocchio secco (crisp 1) o morbido (0), con il colpo sordo dei denti. */
+  bite(crisp = 0.3) {
+    const n = crisp > 0.6 ? 5 : 2;
+    for (let i = 0; i < n; i++) this.burst({ start: i * 0.028 + rand(0, 0.012), dur: 0.05, gain: 0.05 + 0.11 * crisp, type: 'bandpass', freq: rand(1500, 2300) + 1500 * crisp, q: 1.4 });
+    this.burst({ dur: 0.09, gain: 0.1, type: 'lowpass', freq: 620, freqEnd: 260, brown: true });
+  }
+  /** Pelle del portafoglio che si apre o si chiude. */
+  leather() {
+    this.burst({ dur: 0.16, gain: 0.1, type: 'lowpass', freq: 900, freqEnd: 320, brown: true });
+    for (let i = 0; i < 4; i++) this.burst({ start: 0.03 + i * 0.05 + rand(0, 0.02), dur: 0.035, gain: 0.035, type: 'bandpass', freq: rand(500, 1300), q: 2.2 });
+  }
+
+  /** Carta o tessera che si sfila. */
+  paper() {
+    this.burst({ dur: 0.13, gain: 0.075, type: 'bandpass', freq: 3100, freqEnd: 5200, q: 0.8, attack: 0.02 });
+    this.burst({ start: 0.1, dur: 0.05, gain: 0.06, type: 'highpass', freq: 3800, q: 0.7 });
+  }
+
+  /** Spruzzo di profumo: due nebulizzazioni brevi. */
+  spray() {
+    for (const start of [0, 0.34]) this.burst({ start, dur: 0.22, gain: 0.07, type: 'highpass', freq: 4200, freqEnd: 7000, q: 0.5, attack: 0.02 });
+  }
+
+  /** Cerniera della valigia: i denti che si aprono (tono che sale) o si chiudono. */
+  zip(open = true) {
+    const n = 20;
+    for (let i = 0; i < n; i++) {
+      const k = open ? i / n : 1 - i / n;
+      this.burst({ start: i * 0.0135, dur: 0.014, gain: 0.05 + rand(0, 0.03), type: 'bandpass', freq: 2300 + 1900 * k + rand(-150, 150), q: 2.2 });
+    }
+    this.burst({ dur: 0.3, gain: 0.03, type: 'highpass', freq: 3200, freqEnd: open ? 5000 : 2600, attack: 0.04 });
+  }
+
+  /** Coperchio della valigia: fruscio della fodera quando si alza, tonfo morbido quando si chiude. */
+  lid(open = true) {
+    this.burst({ dur: 0.3, gain: 0.06, type: 'bandpass', freq: 700, freqEnd: 1300, q: 0.7, attack: 0.08 });
+    if (open) return;
+    this.burst({ start: 0.27, dur: 0.12, gain: 0.2, type: 'lowpass', freq: 420, q: 0.8 });
+    this.burst({ start: 0.29, dur: 0.03, gain: 0.05, type: 'highpass', freq: 2600 });
+  }
+
+  /** Valigia appoggiata a terra: tonfo smorzato e ruote che toccano. */
+  caseDown() {
+    this.burst({ dur: 0.13, gain: 0.24, type: 'lowpass', freq: 360, q: 0.9 });
+    this.tone({ type: 'sine', freq: 112, freqEnd: 66, dur: 0.12, gain: 0.12 });
+    this.burst({ start: 0.02, dur: 0.03, gain: 0.06, type: 'bandpass', freq: 1700, q: 1.6 });
+  }
+
+  /** Cassetto di legno sulle guide: scorrimento e battuta di fine corsa. */
+  drawer(open = true) {
+    this.burst({ dur: open ? 0.4 : 0.27, gain: 0.12, type: 'bandpass', freq: open ? 420 : 560, freqEnd: open ? 640 : 380, q: 0.8, brown: true, attack: 0.05 });
+    for (let i = 0; i < 5; i++) this.burst({ start: 0.03 + i * 0.055 + rand(0, 0.02), dur: 0.03, gain: 0.025, type: 'bandpass', freq: rand(900, 1700), q: 2.5 });
+    const end = open ? 0.4 : 0.26;
+    this.burst({ start: end, dur: 0.07, gain: open ? 0.08 : 0.2, type: 'lowpass', freq: open ? 700 : 430 });
+    if (!open) this.tone({ type: 'sine', freq: 150, freqEnd: 88, start: end, dur: 0.08, gain: 0.1 });
+  }
+
+  /** Oggetto appoggiato nella valigia o nel cassetto: stoffa, metallo, carta o plastica secondo il tipo. */
+  itemDown(id = '') {
+    if (/coperta|sacco|tenda|fondina|rosa|fiori|mazzo|girasol|tulip|gigli|crisantem/.test(id)) {
+      this.burst({ dur: 0.16, gain: 0.11, type: 'lowpass', freq: 900, freqEnd: 400, brown: true, attack: 0.02 });
+    } else if (/cacciavite|coltello|pistola|medaglia|trofeo|motosega|torcia/.test(id)) {
+      this.burst({ dur: 0.05, gain: 0.13, type: 'lowpass', freq: 900 });
+      for (const [f, g] of [[2350, 0.03], [3720, 0.018]]) this.tone({ type: 'triangle', freq: f * rand(0.97, 1.03), dur: 0.1, gain: g });
+    } else if (/patente|carta|sigarette|cerotti|kit|barretta/.test(id)) {
+      this.burst({ dur: 0.06, gain: 0.08, type: 'bandpass', freq: 1900, q: 1 });
+      this.burst({ dur: 0.05, gain: 0.08, type: 'lowpass', freq: 600 });
+    } else {
+      this.burst({ dur: 0.07, gain: 0.14, type: 'lowpass', freq: rand(480, 640) });
+      this.burst({ dur: 0.03, gain: 0.035, type: 'bandpass', freq: 1500, q: 1.5 });
+    }
+  }
+
+  /** Oggetto preso in mano. */
+  itemUp() {
+    this.burst({ dur: 0.07, gain: 0.05, type: 'bandpass', freq: 1200, freqEnd: 2100, q: 0.9, attack: 0.02 });
+    this.burst({ dur: 0.04, gain: 0.06, type: 'lowpass', freq: 520 });
+  }
+
+  /** Masticazione a bocca chiusa per `dur` secondi, sempre più piano. */
+  chew(dur = 1.2) {
+    const n = Math.max(2, Math.round(dur / 0.36));
+    for (let i = 0; i < n; i++) {
+      const g = 0.075 * (1 - (0.55 * i) / n);
+      this.burst({ start: 0.12 + (i * dur) / n + rand(0, 0.03), dur: 0.07, gain: g, type: 'bandpass', freq: rand(900, 1700), q: 1.2 });
+    }
+  }
+  /** Sorso: labbra sul bordo e deglutizione (big = tutto d'un fiato). */
+  sip(big = false) {
+    this.burst({ dur: 0.12, gain: 0.03, type: 'bandpass', freq: 1300, freqEnd: 800, q: 3 });
+    const n = big ? 3 : 2;
+    for (let i = 0; i < n; i++) this.tone({ type: 'sine', freq: rand(190, 225), freqEnd: rand(105, 135), start: 0.06 + i * 0.27, dur: 0.15, gain: big ? 0.16 : 0.13 });
+  }
+  /** Bevanda tirata su con la cannuccia. */
+  sipStraw() {
+    this.burst({ dur: 0.45, gain: 0.035, type: 'bandpass', freq: 700, freqEnd: 1500, q: 4 });
+    this.tone({ type: 'sine', freq: 205, freqEnd: 125, start: 0.48, dur: 0.15, gain: 0.12 });
+  }
+  /** Spaghetti risucchiati. */
+  slurp() {
+    this.burst({ dur: 0.42, gain: 0.06, type: 'bandpass', freq: 900, freqEnd: 2600, q: 3.5 });
+  }
+  /** Compresse che escono dalla confezione (swallow = si mandano giù subito, senza il gesto). */
+  pills(swallow = true) {
     for (let i = 0; i < 3; i++) this.tone({ type: 'triangle', freq: rand(2500, 3500), start: i * 0.07, dur: 0.04, gain: 0.05 });
-    this.drink();
+    if (swallow) this.drink();
   }
 
   /* ---------- Armi e attrezzi ---------- */
@@ -444,7 +554,7 @@ class AudioEngine {
     });
   }
 
-  setLoopLevel(name, level, create) {
+  setLoopLevel(name, level, create, tc = 0.4) {
     if (!this.ready) return;
     let l = this.loops[name];
     if (!l && level > 0.001) {
@@ -452,7 +562,7 @@ class AudioEngine {
       l.gain.gain.value = 0;
       l.gain.connect(this.sfxBus);
     }
-    if (l) l.gain.gain.setTargetAtTime(Math.max(0, Math.min(1, level)) * l.max, this.t, 0.4);
+    if (l) l.gain.gain.setTargetAtTime(Math.max(0, Math.min(1, level)) * l.max, this.t, tc);
   }
 
   /** Uccellini: chiamare ogni frame; i cinguettii sono casuali (solo di giorno all'aperto). */
@@ -648,6 +758,38 @@ class AudioEngine {
     });
   }
 
+  /**
+   * Gomme che strisciano (freno a mano, derapata): stridio acuto che ondeggia, con la sua armonica, più il fruscio
+   * cupo della gomma sull'asfalto. level 0..1; speed in m/s (con la velocità lo stridio sale di tono).
+   */
+  tireSkid(level, speed = 0) {
+    this.setLoopLevel('skid', level, () => {
+      const c = this.ctx;
+      const g = c.createGain();
+      const src = c.createBufferSource(); src.buffer = this.noiseBuf; src.loop = true;
+      const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1900; f.Q.value = 11;
+      const f2 = c.createBiquadFilter(); f2.type = 'bandpass'; f2.frequency.value = 3850; f2.Q.value = 14;
+      const lfo = c.createOscillator(); lfo.frequency.value = 6.5;
+      const lfoG = c.createGain(); lfoG.gain.value = 170;
+      lfo.connect(lfoG).connect(f.frequency);
+      const h2 = c.createGain(); h2.gain.value = 0.35;
+      src.connect(f).connect(g);
+      src.connect(f2).connect(h2).connect(g);
+      const rub = c.createBufferSource(); rub.buffer = this.brownBuf; rub.loop = true;
+      const rf = c.createBiquadFilter(); rf.type = 'lowpass'; rf.frequency.value = 520;
+      const rg = c.createGain(); rg.gain.value = 0.8;
+      rub.connect(rf).connect(rg).connect(g);
+      src.start(); rub.start(); lfo.start();
+      return { nodes: [src, rub, lfo], gain: g, max: 0.24, f, f2 };
+    }, 0.07);
+    const l = this.loops.skid;
+    if (l && l.f) {
+      const pitch = 1650 + Math.min(900, Math.abs(speed) * 28);
+      l.f.frequency.setTargetAtTime(pitch, this.t, 0.15);
+      l.f2.frequency.setTargetAtTime(pitch * 2.02, this.t, 0.15);
+    }
+  }
+
   /** Semaforo di partenza: un bip per ogni luce rossa che si accende, poi (n = 0) lo spegnimento: via! */
   startLight(n) {
     if (!this.ready) return;
@@ -723,7 +865,7 @@ class AudioEngine {
     this.radioStop();
     this.heartMonitor(false);
     if (this.fountainGain) this.fountainGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.1);
-    for (const name of ['crowd', 'city', 'wind', 'train', 'trainCabin', 'planeCabin', 'kerb', 'squeal', 'pcHum']) this.setLoopLevel(name, 0, () => null);
+    for (const name of ['crowd', 'city', 'wind', 'train', 'trainCabin', 'planeCabin', 'kerb', 'squeal', 'skid', 'pcHum']) this.setLoopLevel(name, 0, () => null);
   }
 
   /* ---------- Musica ---------- */
@@ -974,6 +1116,14 @@ class AudioEngine {
     this.burst({ dur: 0.025, gain: 0.12, type: 'highpass', freq: 3500 });
     this.burst({ start: 0.06, dur: 0.03, gain: 0.08, type: 'highpass', freq: 2800 });
     this.tone({ type: 'sine', freq: 2400, freqEnd: 5200, start: 0.1, dur: 0.6, gain: 0.025 });
+  }
+
+  /** Scatto della fotocamera del telefono: le due tendine dell'otturatore, secche e vicine. */
+  phoneShutter() {
+    if (!this.ready) return;
+    this.burst({ dur: 0.022, gain: 0.13, type: 'bandpass', freq: 2600, q: 0.8 });
+    this.tone({ type: 'triangle', freq: 900, freqEnd: 420, start: 0, dur: 0.03, gain: 0.03 });
+    this.burst({ start: 0.075, dur: 0.03, gain: 0.1, type: 'bandpass', freq: 1700, q: 0.8 });
   }
 
   /** Fontana: scroscio d'acqua continuo (volume 0 = spento). Chiamato ogni fotogramma con la distanza. */
@@ -1263,6 +1413,86 @@ class AudioEngine {
     this.tone({ type: 'sine', freq: base, dur: 0.9, gain: 0.08, reverb: 0.4 });
     this.tone({ type: 'sine', freq: base * 1.5, start: 0.08, dur: 0.7, gain: 0.05, reverb: 0.4 });
     this.cheer();
+  }
+
+  /** Applausi del pubblico: battimani sparsi (rumore filtrato, ognuno diverso) su un fondo che si spegne piano. */
+  applause(seconds = 4, gain = 0.05) {
+    if (!this.ready) return;
+    const n = Math.min(140, Math.round(seconds * 22));
+    for (let i = 0; i < n; i++) {
+      const s = Math.random() * seconds;
+      const fade = 1 - Math.max(0, s - seconds * 0.6) / (seconds * 0.5);
+      this.burst({ start: s, dur: 0.03 + Math.random() * 0.03, gain: Math.max(0.0005, gain * (0.45 + Math.random() * 0.55) * fade), type: 'bandpass', freq: 1100 + Math.random() * 2300, q: 1 + Math.random() * 0.9, reverb: 0.15 });
+    }
+    this.burst({ dur: seconds + 0.6, gain: Math.max(0.0005, gain * 0.45), type: 'bandpass', freq: 1900, q: 0.45, attack: 0.3, reverb: 0.2 });
+  }
+
+  /** Coro dei tifosi «Cam-pio-ne!» (voci maschili e femminili un po' stonate, filtrate sulle vocali) e tre battimani. */
+  crowdChant(times = 3, gain = 0.035) {
+    if (!this.ready) return;
+    const c = this.ctx;
+    const out = c.createGain();
+    out.gain.value = gain;
+    out.connect(this.sfxBus);
+    const rv = c.createGain();
+    rv.gain.value = 0.5;
+    out.connect(rv).connect(this.reverbSend);
+    // Sillabe: inizio, durata, semitoni sopra il Sol, formanti della vocale, consonante iniziale
+    const SYL = [
+      { at: 0, dur: 0.24, st: 0, f: [820, 1260], k: 'c' },
+      { at: 0.3, dur: 0.22, st: 0, f: [520, 920], k: 'p' },
+      { at: 0.58, dur: 0.66, st: 4, f: [470, 1880], k: 'n' },
+    ];
+    const BEAT = 1.75;
+    const lead = 0.06;
+    for (let r = 0; r < times; r++) {
+      for (const s of SYL) {
+        const rel = lead + r * BEAT + s.at;
+        const at = this.t + rel;
+        const f0 = 196 * Math.pow(2, s.st / 12);
+        const mix = c.createGain();
+        mix.gain.setValueAtTime(0.0001, at);
+        mix.gain.exponentialRampToValueAtTime(1, at + 0.05);
+        mix.gain.setValueAtTime(1, at + s.dur - 0.06);
+        mix.gain.exponentialRampToValueAtTime(0.0001, at + s.dur + 0.1);
+        for (const [fq, q, g] of [[s.f[0], 5, 1], [s.f[1], 7, 0.5]]) {
+          const bp = c.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.value = fq;
+          bp.Q.value = q;
+          const gg = c.createGain();
+          gg.gain.value = g;
+          mix.connect(bp).connect(gg).connect(out);
+        }
+        for (let v = 0; v < 6; v++) {
+          const o = c.createOscillator();
+          o.type = 'sawtooth';
+          const fv = f0 * (v < 3 ? 1 : 2);
+          o.frequency.setValueAtTime(fv * 0.96, at);
+          o.frequency.linearRampToValueAtTime(fv, at + 0.07);
+          o.detune.value = (Math.random() - 0.5) * 60;
+          o.connect(mix);
+          o.start(at + Math.random() * 0.04);
+          o.stop(at + s.dur + 0.15);
+        }
+        // Consonante: «c» secca, «p» sorda, «n» nasale
+        if (s.k === 'c') this.burst({ start: rel - 0.03, dur: 0.05, gain: gain * 0.9, type: 'highpass', freq: 2600, q: 0.7, reverb: 0.2 });
+        else if (s.k === 'p') this.burst({ start: rel - 0.02, dur: 0.035, gain: gain * 0.7, type: 'lowpass', freq: 900, q: 0.7 });
+        else this.tone({ type: 'triangle', freq: f0, start: rel - 0.06, dur: 0.09, gain: gain * 0.8, attack: 0.01 });
+      }
+      for (let k = 0; k < 3; k++) {
+        for (let j = 0; j < 3; j++) {
+          this.burst({ start: lead + r * BEAT + 1.02 + k * 0.19 + Math.random() * 0.02, dur: 0.05, gain: gain * 1.1, type: 'bandpass', freq: 1500 + j * 700, q: 0.9, reverb: 0.3 });
+        }
+      }
+    }
+  }
+
+  /** Fischio di festa di un tifoso («fiu-fiuu»). */
+  fanWhistle(start = 0) {
+    if (!this.ready) return;
+    this.tone({ type: 'sine', freq: 2200, freqEnd: 2950, start, dur: 0.3, gain: 0.022, attack: 0.03, reverb: 0.25 });
+    this.tone({ type: 'sine', freq: 2950, freqEnd: 2100, start: start + 0.36, dur: 0.5, gain: 0.02, attack: 0.03, reverb: 0.25 });
   }
 
   /** Uscita dedicata agli strumenti (si può interrompere). */
@@ -1668,6 +1898,45 @@ class AudioEngine {
     }
   }
 
+  /** Motori a reazione in pista: livello 0..1 secondo spinta e distanza, spinta 0..1 per il timbro. Ogni fotogramma. */
+  jetNoise(level, thrust = 0) {
+    this.setLoopLevel('jet', level, () => {
+      const c = this.ctx, g = c.createGain();
+      const low = c.createBufferSource(); low.buffer = this.brownBuf; low.loop = true;
+      const lf = c.createBiquadFilter(); lf.type = 'lowpass'; lf.frequency.value = 420;
+      const lg = c.createGain(); lg.gain.value = 1.5;
+      low.connect(lf).connect(lg).connect(g);
+      const roar = c.createBufferSource(); roar.buffer = this.noiseBuf; roar.loop = true;
+      const rf = c.createBiquadFilter(); rf.type = 'bandpass'; rf.frequency.value = 900; rf.Q.value = 0.4;
+      const rg = c.createGain(); rg.gain.value = 0.2;
+      roar.connect(rf).connect(rg).connect(g);
+      // Fischio della ventola: due sinusoidi quasi all'unisono
+      const wg = c.createGain(); wg.gain.value = 0.012;
+      const w1 = c.createOscillator(); w1.type = 'sine'; w1.frequency.value = 1500;
+      const w2 = c.createOscillator(); w2.type = 'triangle'; w2.frequency.value = 1512;
+      w1.connect(wg); w2.connect(wg); wg.connect(g);
+      low.start(); roar.start(); w1.start(); w2.start();
+      return { nodes: [low, roar, w1, w2], gain: g, max: 0.62, jet: { lf, rf, rg, w1, w2, wg } };
+    }, 0.25);
+    const l = this.loops && this.loops.jet;
+    if (l && l.jet && level > 0.001) {
+      const j = l.jet, t = this.t, k = Math.max(0, Math.min(1, thrust));
+      j.lf.frequency.setTargetAtTime(260 + k * 900, t, 0.3);
+      j.rf.frequency.setTargetAtTime(600 + k * 1300, t, 0.3);
+      j.rg.gain.setTargetAtTime(0.06 + k * 0.42, t, 0.3);
+      j.w1.frequency.setTargetAtTime(1250 + k * 1500, t, 0.4);
+      j.w2.frequency.setTargetAtTime(1262 + k * 1514, t, 0.4);
+      j.wg.gain.setTargetAtTime(0.02 * (1 - k * 0.6), t, 0.3);
+    }
+  }
+
+  /** Porta automatica a vetri che scorre. */
+  doorSlide(gain = 0.5) {
+    this.burst({ dur: 0.55, gain: 0.05 * gain, type: 'bandpass', freq: 900, freqEnd: 1500, q: 0.7, attack: 0.12 });
+    this.tone({ type: 'sine', freq: 190, freqEnd: 240, dur: 0.5, gain: 0.018 * gain, attack: 0.1 });
+    this.burst({ start: 0.5, dur: 0.06, gain: 0.07 * gain, type: 'lowpass', freq: 500 });
+  }
+
   /** Treno che passa vicino (stazione): da chiamare ogni fotogramma con livello 0..1 e velocità in m/s. */
   trainRumble(level, speed = 0) { this.railLoop('train', level, speed, { lp: 300, max: 0.55, metal: 900, hissMax: 0.35 }); }
 
@@ -1710,6 +1979,29 @@ class AudioEngine {
     [523, 659, 784].forEach((f, i) => {
       this.note(out, { type: 'sine', freq: f, start: i * 0.38, dur: 1.6, gain: 0.12, attack: 0.005, partials: [[1, 1], [2.01, 0.25], [3, 0.08]] });
     });
+  }
+
+  /** Annuncio dell'aeroporto: quattro note chiare con l'eco della sala. */
+  airportChime() {
+    if (!this.ready) return;
+    const out = this.tempBus(0.8, 0.75, 5);
+    [659, 831, 988, 1319].forEach((f, i) => {
+      this.note(out, { type: 'sine', freq: f, start: i * 0.27, dur: 1.5, gain: 0.085, attack: 0.006, partials: [[1, 1], [2, 0.2], [3.01, 0.06]] });
+    });
+  }
+
+  /** Ruote che toccano la pista: due stridii brevi e il colpo del carrello. */
+  touchdown() {
+    [0, 0.09].forEach((s) => {
+      this.burst({ start: s, dur: 0.28, gain: 0.14, type: 'bandpass', freq: 1900, freqEnd: 900, q: 3 });
+      this.tone({ type: 'sawtooth', freq: 860, freqEnd: 420, start: s, dur: 0.22, gain: 0.035 });
+    });
+    this.burst({ start: 0.05, dur: 0.5, gain: 0.5, type: 'lowpass', freq: 140, freqEnd: 50, brown: true });
+  }
+
+  /** Lettore di documenti o carta d'imbarco: ok = due note, altrimenti un suono basso. */
+  scanBeep(ok = true) {
+    if (ok) { this.tone({ type: 'sine', freq: 1320, dur: 0.09, gain: 0.09 }); this.tone({ type: 'sine', freq: 1760, start: 0.1, dur: 0.16, gain: 0.09 }); } else this.tone({ type: 'square', freq: 220, dur: 0.32, gain: 0.05 });
   }
 
   /** Cabina dell'aereo in volo (loop): soffio dell'aria, rombo dei motori e ronzio elettrico. */

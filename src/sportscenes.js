@@ -9,6 +9,9 @@ import { tr } from './i18n.js';
 import { disposeObject3D } from './ui.js';
 import * as CANNON from 'cannon-es';
 import { Batch } from './railway.js';
+import { friendsHere, beats } from './slots.js';
+import { multiplayer } from './multiplayer.js';
+import { PodiumCrowd, PodiumLights, Glints, makeCup, trophyMetal } from './podiumfx.js';
 
 const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.7, metalness: 0, ...o });
 const lerp = THREE.MathUtils.lerp;
@@ -966,18 +969,26 @@ class Confetti {
 /** Medaglia con nastro (oro/argento/bronzo) appesa al petto di un personaggio. */
 function makeMedal(place) {
   const g = new THREE.Group();
-  const metal = [0xd4a52a, 0xc0c6cc, 0xb0733a][place - 1];
-  const ribbon = std([0x1d4ea0, 0x1d4ea0, 0x1d4ea0][place - 1], { roughness: 0.8 });
+  // Nastro di raso (riflesso «sheen») che scende dal collo e converge sulla medaglia
+  const ribbon = new THREE.MeshPhysicalMaterial({ color: 0x1d4ea0, roughness: 0.5, sheen: 1, sheenRoughness: 0.3, sheenColor: new THREE.Color(0x9ec0ff) });
   for (const s of [-1, 1]) {
     const r = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.25, 0.01), ribbon);
     r.position.set(s * 0.055, 0.39, 0.13);
-    r.rotation.z = s * 0.28;
+    r.rotation.z = -s * 0.28;
     g.add(r);
   }
-  const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.012, 24), new THREE.MeshStandardMaterial({ color: metal, metalness: 0.95, roughness: 0.25 }));
+  // Disco di metallo vero (riflette l'ambiente e le luci del podio) con bordo rialzato e occhiello
+  const metal = trophyMetal(place);
+  const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.01, 32), metal);
   disc.rotation.x = Math.PI / 2;
   disc.position.set(0, 0.26, 0.15);
   g.add(disc);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.054, 0.0045, 8, 40), metal);
+  rim.position.copy(disc.position);
+  g.add(rim);
+  const loop = new THREE.Mesh(new THREE.TorusGeometry(0.011, 0.0028, 6, 16), metal);
+  loop.position.set(0, 0.322, 0.15);
+  g.add(loop);
   return g;
 }
 
@@ -1003,56 +1014,118 @@ export function playerLook(game, over = {}) {
 /* =====================================================================
    NUOTO: 50 m stile libero (andata e ritorno in vasca da 25 m), 10 corsie
    ===================================================================== */
+/** Colore della cuffia per corsia (0-9). */
+export const SWIM_CAPS = [0xd8202a, 0x2b62c4, 0xf0c020, 0x3fa34d, 0xffffff, 0x111111, 0xff7a1a, 0x9b4dca, 0x16b6a8, 0xe84a8a];
+/** Ordine in cui si assegnano le corsie libere: prima le centrali. */
+export const LANE_ORDER = [4, 5, 3, 6, 2, 7, 1, 8, 0, 9];
+
+/** Nuotatore: costume, cuffia della corsia e occhialini, dentro un contenitore (posizione e verso in vasca). */
+export function makeSwimmer(base, lane, me = false) {
+  const look = { ...base, shirt: base.skin, sleeves: 'short', pants: me ? 0x111a33 : [0x111a33, 0x1d1d22, 0x7a1e2e, 0x0b4a2a][lane % 4], shoes: base.skin, cap: null, glasses: null, hairStyle: 'buzz', beard: false };
+  const person = makePerson(look);
+  person.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  // Cuffia da nuoto colorata (una per corsia) e occhialini
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.128, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), std(SWIM_CAPS[lane % 10], { roughness: 0.35 }));
+  cap.position.set(0, 0.1, -0.005);
+  cap.scale.set(1.04, 1.1, 1.08);
+  person.userData.head.add(cap);
+  const goggles = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.035, 0.03), std(0x111111, { roughness: 0.2, metalness: 0.5 }));
+  goggles.position.set(0, 0.09, 0.115);
+  person.userData.head.add(goggles);
+  const cont = new THREE.Group();
+  cont.add(person);
+  return { person, cont, u: person.userData };
+}
+
+/** Bracciata a stile libero (gambe a battuta, respirazione ogni 3 bracciate) nella fase `phase`. */
+export function swimStroke(u, phase) {
+  u.armL.rotation.x = -phase;
+  u.armR.rotation.x = -phase - Math.PI;
+  u.armL.rotation.z = -0.12; u.armR.rotation.z = 0.12;
+  u.foreArmL.rotation.x = -0.2; u.foreArmR.rotation.x = -0.2;
+  u.legL.rotation.x = Math.sin(phase * 3) * 0.28;
+  u.legR.rotation.x = -Math.sin(phase * 3) * 0.28;
+  u.shinL.rotation.x = 0.1; u.shinR.rotation.x = 0.1;
+  u.head.rotation.y = Math.max(0, Math.sin(phase / 1.5)) * 0.9 - 0.1;
+}
+
+/** Posizione in vasca dai metri percorsi (0-50): andata verso −Z, virata, ritorno verso +Z. */
+export function swimSpot(P, p) {
+  const L = P.z0 - P.z1;
+  return p > L ? { z: P.z1 + Math.min(L, p - L), dir: 1 } : { z: P.z0 - Math.max(0, p), dir: -1 };
+}
+
+/** Corsie occupate dagli amici che nuotano nella stessa piscina. */
+export function friendLanes(game) {
+  const lanes = new Set();
+  for (const f of friendsHere(game)) if (f.s.sg && f.s.sg.k === 'sw') lanes.add(f.s.sg.l);
+  return lanes;
+}
+
+/**
+ * true se l'amico `f` (con il suo `sg`) ha la precedenza su di te per lo stesso posto di gara: chi è in sfida vince
+ * su chi si allena o fa il torneo da solo; a parità decide l'ordine della stanza (l'host, poi gli ospiti).
+ */
+function yieldsTo(f, inDuel) {
+  const du = !!f.s.sg.du;
+  if (du !== inDuel) return du;
+  return beats(f.id, multiplayer.selfId);
+}
+
 export class SwimRace extends SceneBase {
-  constructor(game, interior, { skill, names }) {
+  /**
+   * lane = corsia del giocatore; avoid = corsie degli amici che stanno nuotando (lì niente bot); duel = DuelService
+   * della sfida in corso: solo tu e l'amico (nella corsia rivalLane), partenza quando siete pronti tutti e due,
+   * tempi scambiati e classifica uguale per entrambi.
+   */
+  constructor(game, interior, { skill, names, lane = 4, avoid = [], duel = null, rivalLane = 5 }) {
     super(game, interior);
     const P = interior.pool;
     this.P = P;
     this.skill = skill;
+    this.duel = duel;
     this.phase = 'ready';
     this.count = 0;
     this.lastTap = -1;
     this.pace = 0;
     this.taps = 0;
-    const meLane = 4;
+    this.escT = 0;
+    this.flashT = 0;
+    this.ready = false;
+    this.lanesT = 0;
     this.swimmers = [];
-    const caps = [0xd8202a, 0x2b62c4, 0xf0c020, 0x3fa34d, 0xffffff, 0x111111, 0xff7a1a, 0x9b4dca, 0x16b6a8, 0xe84a8a];
+    const busy = new Set(avoid);
     let k = 0;
-    for (let lane = 0; lane < 10; lane++) {
-      const me = lane === meLane;
-      const base = me ? playerLook(game) : randomLook();
-      const look = { ...base, shirt: base.skin, sleeves: 'short', pants: me ? 0x111a33 : [0x111a33, 0x1d1d22, 0x7a1e2e, 0x0b4a2a][lane % 4], shoes: base.skin, cap: null, glasses: null, hairStyle: 'buzz', beard: false };
-      if (!me) look.height = 1.68 + Math.random() * 0.22;
-      const person = makePerson(look);
-      person.traverse((o) => { if (o.isMesh) o.castShadow = true; });
-      // Cuffia da nuoto colorata (una per corsia) e occhialini
-      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.128, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), std(caps[lane], { roughness: 0.35 }));
-      cap.position.set(0, 0.1, -0.005);
-      cap.scale.set(1.04, 1.1, 1.08);
-      person.userData.head.add(cap);
-      const goggles = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.035, 0.03), std(0x111111, { roughness: 0.2, metalness: 0.5 }));
-      goggles.position.set(0, 0.09, 0.115);
-      person.userData.head.add(goggles);
-      const cont = new THREE.Group();
-      cont.add(person);
-      this.root.add(cont);
-      const x = P.lanesX[lane];
+    for (let ln = 0; ln < 10; ln++) {
+      const me = ln === lane;
+      if (!me && (duel || busy.has(ln))) continue; // corsia di un amico o sfida a due: niente bot
+      const base = me ? playerLook(game) : { ...randomLook(), height: 1.68 + Math.random() * 0.22 };
+      const m = makeSwimmer(base, ln, me);
+      this.root.add(m.cont);
       const sw = {
-        lane, me, name: me ? (game.character.name || 'Tu') : names[k++], person, cont, x, z: P.z0 + 0.45, y: 0.55, dir: -1, state: 'block',
+        lane: ln, me, name: me ? (game.character.name || 'Tu') : (names[k++] || '—'), person: m.person, cont: m.cont, x: P.lanesX[ln], z: P.z0 + 0.45, y: 0.55, dir: -1, state: 'block',
         speed: 0, base: me ? 0 : 2.0 + skill * 1.25 + rand(-0.12, 0.12), phase: rand(0, 6), t: 0, time: null, legs: 0,
-        u: person.userData,
+        u: m.u,
       };
       this.swimmers.push(sw);
       this.placeSwimmer(sw);
     }
-    this.me = this.swimmers[meLane];
+    this.me = this.swimmers.find((s) => s.me);
+    // Sfida: l'amico nuota nella sua corsia (lo disegna SportsFriends dal suo stato): qui servono metri e tempo
+    this.rival = duel ? { lane: rivalLane, remote: true, me: false, name: duel.rivalName, time: null } : null;
     // Giudice di gara a bordo vasca
     this.judge = this.person({ shirt: 0xffffff, pants: 0x1d2a44, shoes: 0xffffff, sex: Math.random() < 0.5 ? 'm' : 'f' }, P.judge.x, P.judge.z, -Math.PI / 2);
     // Il giocatore è sostituito dal nuotatore con il suo aspetto
     game.player.setPhysicsEnabled(false);
     game.player.setPose('hidden', this.W(this.me.x, 0, P.z0 + 2), Math.PI);
+    this.sendState();
     this.drawHud();
     this.setCamera(this.W(this.me.x + 7, 4.2, P.z0 + 5), this.W(this.me.x - 2, 0.3, P.z0 - 4), true);
+  }
+
+  /** Tutti i nuotatori della classifica (in sfida anche l'amico). */
+  all() {
+    return this.rival ? [...this.swimmers, this.rival] : this.swimmers;
   }
 
   placeSwimmer(sw) {
@@ -1061,11 +1134,28 @@ export class SwimRace extends SceneBase {
   }
 
   onKey(e) {
+    if (this.duel && e.code === 'Escape') {
+      // Sfida: ESC due volte = ritiro (vince l'amico)
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat || this.completed) return;
+      if (this.escT > 0) { this.quitDuel(); return; }
+      this.escT = 2;
+      this.flash = tr('Premi di nuovo ESC per ritirarti');
+      this.flashT = 1.8;
+      this.drawHud();
+      return;
+    }
     if (e.code !== 'Space' && e.code !== 'Enter') return;
     e.preventDefault();
     e.stopPropagation();
     if (e.repeat || e.code !== 'Space') return;
-    if (this.phase === 'ready') { this.phase = 'count'; this.count = 0; return; }
+    this.tap();
+  }
+
+  /** SPAZIO o tocco sullo schermo: pronto sul blocco, poi bracciate. */
+  tap() {
+    if (this.phase === 'ready') { this.setReady(); return; }
     if (this.phase !== 'race' || this.me.time != null) return;
     const now = this.t;
     if (this.lastTap >= 0) {
@@ -1076,23 +1166,59 @@ export class SwimRace extends SceneBase {
     this.taps++;
   }
 
-  drawHud() {
-    const order = [...this.swimmers].sort((a, b) => this.progress(b) - this.progress(a));
-    const rows = this.swimmers.map((s) => {
-      const p = clamp(this.progress(s) / 50, 0, 1);
-      const pos = order.indexOf(s) + 1;
-      return `<div class="sw-row ${s.me ? 'me' : ''}"><span>${s.lane + 1}</span><i><u style="width:${(p * 100).toFixed(1)}%"></u></i><b>${s.time != null ? `${s.time.toFixed(2)} s` : `${pos}°`}</b></div>`;
-    }).join('');
-    const msg = this.phase === 'ready' ? `<div class="sp-big">${tr('Premi SPAZIO quando sei pronto')}</div>`
-      : this.phase === 'count' ? `<div class="sp-big count">${esc(this.countLabel || '')}</div>` : '';
-    const meter = this.phase === 'race' && this.me.time == null
-      ? `<div class="sp-meter"><span>${tr('Premi SPAZIO velocemente!')}</span><i><u style="width:${clamp(this.me.speed / 3.35, 0, 1) * 100}%"></u></i><b>${this.me.speed.toFixed(1)} m/s</b></div>` : '';
-    this.hud(`<div class="sp-title">${tr('50 m stile libero')} · ${tr('Corsia')} ${this.me.lane + 1} · ${this.phase === 'race' || this.phase === 'end' ? `${Math.max(0, this.raceT || 0).toFixed(2)} s` : ''}</div>
-      <div class="sw-list">${rows}</div>${msg}${meter}`, 'swim');
+  /** Pronto sul blocco: da solo parte il conto alla rovescia, in sfida si aspetta anche l'amico. */
+  setReady() {
+    if (this.ready) return;
+    this.ready = true;
+    if (this.duel) this.duel.ready();
+    else { this.phase = 'count'; this.count = 0; }
+    this.drawHud();
   }
 
-  /** Metri percorsi (0..50). */
+  quitDuel() {
+    if (this.completed) return;
+    this.completed = true;
+    this.duel.forfeit();
+    this.finish({ duel: { quit: true } });
+  }
+
+  drawHud() {
+    const all = this.all();
+    const order = [...all].sort((a, b) => this.progress(b) - this.progress(a));
+    const rows = all.map((s) => {
+      const p = clamp(this.progress(s) / 50, 0, 1);
+      const pos = order.indexOf(s) + 1;
+      const right = s.time != null ? (Number.isFinite(s.time) ? `${s.time.toFixed(2)} s` : tr('ritirato')) : `${pos}°`;
+      return `<div class="sw-row ${s.me ? 'me' : ''}${s.remote ? ' rival' : ''}"><span>${s.lane + 1}</span><i><u style="width:${(p * 100).toFixed(1)}%"></u></i><b>${right}</b></div>`;
+    }).join('');
+    let msg = '';
+    if (this.phase === 'ready') {
+      msg = this.ready && this.duel
+        ? `<div class="sp-big wait">${tr('In attesa dell\'avversario…')}</div>`
+        : `<div class="sp-big">${tr('Premi SPAZIO quando sei pronto')}</div>`;
+    } else if (this.phase === 'count') msg = `<div class="sp-big count">${esc(this.countLabel || '')}</div>`;
+    else if (this.phase === 'end' && this.duel && this.rival.time == null) msg = `<div class="sp-msg">${tr('In attesa dell\'avversario…')}</div>`;
+    const meter = this.phase === 'race' && this.me.time == null
+      ? `<div class="sp-meter"><span>${tr('Premi SPAZIO velocemente!')}</span><i><u style="width:${clamp(this.me.speed / 3.35, 0, 1) * 100}%"></u></i><b>${this.me.speed.toFixed(1)} m/s</b></div>` : '';
+    const vs = this.duel ? ` · ⚔️ <em data-notr>${esc(this.duel.rivalName)}</em>` : '';
+    const flash = this.flashT > 0 && this.flash ? `<div class="sp-msg">${esc(this.flash)}</div>` : '';
+    const help = this.duel && !this.completed ? `<div class="tv-skip">${tr('ESC ×2 = ritirati')}</div>` : '';
+    this.hud(`<div class="sp-title">${tr('50 m stile libero')} · ${tr('Corsia')} ${this.me.lane + 1}${vs}${this.phase === 'race' || this.phase === 'end' ? ` · ${Math.max(0, this.raceT || 0).toFixed(2)} s` : ''}</div>
+      <div class="sw-list">${rows}</div>${msg}${meter}${flash}${help}`, 'swim');
+    // Comandi touch: un tocco sul riquadro vale come SPAZIO
+    if (!this.overlay.dataset.tap) {
+      this.overlay.dataset.tap = '1';
+      this.overlay.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') this.tap(); });
+    }
+  }
+
+  /** Metri percorsi (0..50); chi è arrivato sta sopra, in ordine di tempo (chi si ritira in fondo). */
   progress(s) {
+    if (s.remote) {
+      if (s.time != null) return Number.isFinite(s.time) ? 50 + (100 - s.time) : -1;
+      const sg = this.duel.rivalSport('sw');
+      return sg ? sg.p : 0;
+    }
     const L = this.P.z0 - this.P.z1;
     if (s.time != null) return 50 + (100 - s.time);
     if (s.dir < 0) return clamp(this.P.z0 - s.z, 0, L);
@@ -1102,6 +1228,10 @@ export class SwimRace extends SceneBase {
   update(dt) {
     super.update(dt);
     const P = this.P;
+    if (this.escT > 0) this.escT -= dt;
+    if (this.flashT > 0) this.flashT -= dt;
+    if (this.duel && !this.completed) this.updateDuel();
+    if ((this.lanesT -= dt) <= 0) { this.lanesT = 0.5; this.yieldLanes(); }
     if (this.phase === 'count') {
       this.count += dt;
       const n = 3 - Math.floor(this.count);
@@ -1118,18 +1248,28 @@ export class SwimRace extends SceneBase {
       // Ritmo del giocatore: scende se smette di premere
       if (this.t - this.lastTap > 0.3) this.pace *= Math.exp(-2.2 * dt);
       // Curva progressiva: se il giocatore conduce, i bot accelerano (fino a +5%, pieno nella vasca di ritorno)
-      if (this.me.time == null) {
-        const best = Math.max(...this.swimmers.filter((s) => !s.me).map((s) => this.progress(s)));
+      const bots = this.swimmers.filter((s) => !s.me);
+      if (this.me.time == null && bots.length) {
+        const best = Math.max(...bots.map((s) => this.progress(s)));
         const lead = this.progress(this.me) - best;
         const target = clamp(lead / 6, 0, 1) * 0.05 * (this.raceT > 8 ? 1 : 0.5);
         this.surge = (this.surge || 0) + (target - (this.surge || 0)) * Math.min(1, dt * 0.8);
       }
       for (const s of this.swimmers) this.stepSwimmer(s, dt);
-      if (this.phase === 'race' && this.me.time != null) { this.phase = 'end'; this.endT = 0; audio.cheer(); }
-      if (this.phase === 'end') {
+      if (this.phase === 'race' && this.me.time != null) {
+        this.phase = 'end';
+        this.endT = 0;
+        audio.cheer();
+        if (this.duel) this.duel.result(Math.round(this.me.time * 100) / 100);
+      }
+      if (this.phase === 'end' && !this.completed) {
         this.endT += dt;
-        const left = this.swimmers.filter((s) => s.time == null);
-        if (!left.length || this.endT > 6) this.complete();
+        if (this.duel) {
+          if (this.rival.time != null || this.endT > 45) this.complete();
+        } else {
+          const left = this.swimmers.filter((s) => s.time == null);
+          if (!left.length || this.endT > 6) this.complete();
+        }
       }
     }
     // Camera: di lato e in alto sulla corsia del giocatore
@@ -1137,6 +1277,83 @@ export class SwimRace extends SceneBase {
     const look = m.state === 'block' ? this.W(m.x - 3, 0.3, P.z0 - 6) : this.W(m.x - 1.5, 0, m.z + m.dir * 3);
     this.setCamera(this.W(m.x + 8, 4.6, m.z - m.dir * 4.5), look);
     if (this.hudT === undefined || (this.hudT += dt) > 0.1) { this.hudT = 0; this.drawHud(); }
+    if (!this.completed) this.sendState();
+  }
+
+  /** Sfida: partenza quando siete pronti tutti e due, tempo dell'amico dalla rete, ritiro o uscita = vittoria. */
+  updateDuel() {
+    const d = this.duel, rv = this.rival;
+    const live = d.rivalSport('sw');
+    if (live) rv.lane = live.l;
+    if (this.phase === 'ready') {
+      if (this.t > 20 && !this.ready) this.setReady(); // dopo 20 s sul blocco si è pronti comunque
+      if (this.ready && d.rivalReady) { this.phase = 'count'; this.count = 0; }
+    }
+    if (rv.time == null) {
+      if (d.rivalValue != null) rv.time = d.rivalValue;
+      else {
+        const sg = d.rivalSport('sw');
+        if (sg && sg.st === 'f' && sg.t > 0) rv.time = sg.t;
+      }
+    }
+    if (d.rivalGone && rv.time == null) {
+      rv.time = Infinity; // si è ritirato o ha lasciato il centro sportivo
+      this.complete();
+    }
+  }
+
+  /**
+   * Una corsia appena presa da un amico: il bot che c'era esce dalla gara (niente nuotatori sovrapposti). Se l'amico
+   * è proprio nella tua corsia e ha la precedenza, prima del via passi tu alla prima corsia libera.
+   */
+  yieldLanes() {
+    const friends = friendsHere(this.game).filter((f) => f.s.sg && f.s.sg.k === 'sw');
+    if (!friends.length) return;
+    const lanes = new Set(friends.map((f) => f.s.sg.l));
+    if ((this.phase === 'ready' || this.phase === 'count') && friends.some((f) => f.s.sg.l === this.me.lane && yieldsTo(f, !!this.duel))) {
+      if (this.rival) lanes.add(this.rival.lane);
+      this.changeLane(lanes);
+    }
+    this.swimmers = this.swimmers.filter((s) => {
+      if (s.me || !lanes.has(s.lane)) return true;
+      this.root.remove(s.cont);
+      disposeObject3D(s.cont);
+      return false;
+    });
+  }
+
+  /** Passi alla prima corsia libera (dagli amici): il tuo nuotatore cambia cuffia e il bot di quella corsia esce. */
+  changeLane(lanes) {
+    const free = LANE_ORDER.find((l) => l !== this.me.lane && !lanes.has(l));
+    if (free == null) return;
+    const me = this.me;
+    this.swimmers = this.swimmers.filter((s) => {
+      if (s.me || s.lane !== free) return true;
+      this.root.remove(s.cont);
+      disposeObject3D(s.cont);
+      return false;
+    });
+    this.root.remove(me.cont);
+    disposeObject3D(me.cont);
+    const m = makeSwimmer(playerLook(this.game), free, true);
+    this.root.add(m.cont);
+    Object.assign(me, { lane: free, person: m.person, cont: m.cont, u: m.u, x: this.P.lanesX[free] });
+    this.placeSwimmer(me);
+    this.game.player.setPose('hidden', this.W(me.x, 0, this.P.z0 + 2), Math.PI);
+    this.flash = `${tr('Corsia occupata da un amico')} · ${tr('Corsia')} ${free + 1}`;
+    this.flashT = 2.4;
+    this.sendState();
+    this.drawHud();
+  }
+
+  /** Stato inviato agli amici: corsia, metri, fase e tempo finale. */
+  sendState() {
+    const m = this.me;
+    const st = m.time != null ? 'f' : (this.phase === 'ready' || this.phase === 'count' ? 'b' : ({ dive: 'd', swim: 's', turn: 't' }[m.state] || 's'));
+    this.game.mpSport = {
+      k: 'sw', l: m.lane, p: Math.round(clamp(this.progress(m), 0, 50) * 10) / 10, st,
+      t: m.time != null ? Math.round(m.time * 100) / 100 : 0, du: this.duel ? 1 : 0,
+    };
   }
 
   stepSwimmer(s, dt) {
@@ -1172,15 +1389,7 @@ export class SwimRace extends SceneBase {
     s.z += s.dir * s.speed * dt;
     // Bracciata a stile libero, gambe a battuta, respirazione ogni 3 bracciate
     s.phase += dt * (1.4 + s.speed * 1.7);
-    u.armL.rotation.x = -s.phase;
-    u.armR.rotation.x = -s.phase - Math.PI;
-    u.armL.rotation.z = -0.12; u.armR.rotation.z = 0.12;
-    u.foreArmL.rotation.x = -0.2; u.foreArmR.rotation.x = -0.2;
-    u.legL.rotation.x = Math.sin(s.phase * 3) * 0.28;
-    u.legR.rotation.x = -Math.sin(s.phase * 3) * 0.28;
-    u.shinL.rotation.x = 0.1; u.shinR.rotation.x = 0.1;
-    u.head.rotation.y = Math.max(0, Math.sin(s.phase / 1.5)) * 0.9 - 0.1;
-    s.cont.rotation.z = Math.sin(s.phase) * 0.22;
+    swimStroke(u, s.phase);
     if (s.dir < 0 && s.z <= P.z1 + 1.3) { s.state = 'turn'; s.t = 0; }
     if (s.dir > 0 && s.z >= P.z0 - 1.1) {
       s.time = this.raceT;
@@ -1194,6 +1403,18 @@ export class SwimRace extends SceneBase {
   complete() {
     if (this.completed) return;
     this.completed = true;
+    if (this.duel) {
+      const me = this.me, rv = this.rival;
+      const forfeit = rv.time === Infinity;
+      if (rv.time == null) {
+        // L'amico è ancora in acqua dopo 45 s: tempo stimato dai metri che mancano
+        const left = 50 - this.progress(rv);
+        rv.time = Math.round((this.raceT + left / 1.2) * 100) / 100;
+      }
+      this.drawHud();
+      setTimeout(() => this.finish({ duel: { my: me.time, rival: forfeit ? null : rv.time, forfeit } }), 700);
+      return;
+    }
     // Chi non è ancora arrivato: tempo stimato in base alla distanza che manca
     for (const s of this.swimmers) {
       if (s.time != null) continue;
@@ -1206,34 +1427,79 @@ export class SwimRace extends SceneBase {
     const podium = order.slice(0, 3).map((s) => ({ name: s.name, player: s.me }));
     setTimeout(() => this.finish({ place, table, podium }), 600);
   }
+
+  dispose() {
+    if (this.game.mpSport && this.game.mpSport.k === 'sw') this.game.mpSport = null;
+    super.dispose();
+  }
 }
 
 /* =====================================================================
    BASKET: gara di tiro, 3 tiri da 5 posizioni (indicatore da fermare al centro)
    ===================================================================== */
+/**
+ * Le 5 postazioni di tiro attorno a un canestro, verso il centro del campo: anello 0 a 5,8 m, anello 1 più lontano
+ * e sfalsato (così due giocatori allo stesso canestro non si sovrappongono mai).
+ */
+export function basketSpots(hoop, ring = 0) {
+  const R = ring ? [7.2, 7.2, 8.2, 7.2, 7.2] : [5.8, 5.8, 5.8, 5.8, 5.8];
+  const A = ring ? [-52.5, -17.5, 0, 17.5, 52.5] : [-70, -35, 0, 35, 70];
+  const dz = -(hoop.side || -1);
+  return A.map((deg, i) => {
+    const a = THREE.MathUtils.degToRad(deg);
+    return { x: hoop.x + Math.sin(a) * R[i], z: hoop.z + dz * Math.cos(a) * R[i] };
+  });
+}
+
+/** Postazioni di tiro [canestro, anello] nell'ordine in cui si assegnano (4 giocatori insieme, mai sovrapposti). */
+export const HOOP_SLOTS = [[0, 0], [1, 0], [0, 1], [1, 1]];
+
+/** Postazioni «canestro:anello» occupate dagli amici che tirano nella stessa sala. */
+export function friendHoops(game) {
+  const used = new Set();
+  for (const f of friendsHere(game)) if (f.s.sg && f.s.sg.k === 'bk') used.add(`${f.s.sg.h}:${f.s.sg.r}`);
+  return used;
+}
+
+/** Pallone da basket con gli spicchi. */
+export function makeBasketBall() {
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(0.12, 18, 14), new THREE.MeshStandardMaterial({
+    color: 0xe2702a, roughness: 0.75,
+    map: canvasTexture(128, 64, (g, W, H) => { g.fillStyle = '#e2702a'; g.fillRect(0, 0, W, H); g.strokeStyle = '#2a1a10'; g.lineWidth = 3; g.beginPath(); g.moveTo(0, H / 2); g.lineTo(W, H / 2); g.moveTo(W / 2, 0); g.lineTo(W / 2, H); g.stroke(); g.beginPath(); g.ellipse(W / 4, H / 2, 10, H / 2, 0, 0, Math.PI * 2); g.ellipse((3 * W) / 4, H / 2, 10, H / 2, 0, 0, Math.PI * 2); g.stroke(); }),
+  }));
+  ball.castShadow = true;
+  return ball;
+}
+
 export class BasketContest extends SceneBase {
-  constructor(game, interior, { skill, names }) {
+  /**
+   * hoop = canestro 0/1, ring = anello delle postazioni 0/1 (scelti liberi dagli amici); duel = DuelService della
+   * sfida: niente bot, 15 tiri a testa, punti dell'amico in diretta dalla rete.
+   */
+  constructor(game, interior, { skill, names, hoop = 0, ring = 0, duel = null }) {
     super(game, interior);
     const C = interior.court;
-    this.hoop = C.hoop;
+    this.hoopNo = C.hoops && C.hoops[hoop] ? hoop : 0;
+    this.hoop = (C.hoops && C.hoops[this.hoopNo]) || C.hoop;
+    this.ring = ring ? 1 : 0;
+    this.duel = duel;
     this.skill = skill;
-    const R = 5.8;
-    this.spots = [-70, -35, 0, 35, 70].map((deg) => {
-      const a = THREE.MathUtils.degToRad(deg);
-      return { x: this.hoop.x + Math.sin(a) * R, z: this.hoop.z + Math.cos(a) * R };
-    });
-    this.bots = names.map((n) => ({ name: n, pts: 0, p: clamp(0.28 + skill * 0.55 + rand(-0.07, 0.07), 0.1, 0.95) }));
+    this.spots = basketSpots(this.hoop, this.ring);
+    this.bots = (duel ? [] : names).map((n) => ({ name: n, pts: 0, p: clamp(0.28 + skill * 0.55 + rand(-0.07, 0.07), 0.1, 0.95) }));
     this.me = { name: game.character.name || 'Tu', pts: 0 };
     this.spot = 0;
     this.shot = 0;
+    this.shots = 0; // tiri fatti: quando cambia, gli amici vedono partire il tuo pallone
+    this.made = 0;
+    this.off = 0;
     this.phase = 'aim';
     this.meter = 0;
     this.meterDir = 1;
-    this.ball = new THREE.Mesh(new THREE.SphereGeometry(0.12, 18, 14), new THREE.MeshStandardMaterial({
-      color: 0xe2702a, roughness: 0.75,
-      map: canvasTexture(128, 64, (g, W, H) => { g.fillStyle = '#e2702a'; g.fillRect(0, 0, W, H); g.strokeStyle = '#2a1a10'; g.lineWidth = 3; g.beginPath(); g.moveTo(0, H / 2); g.lineTo(W, H / 2); g.moveTo(W / 2, 0); g.lineTo(W / 2, H); g.stroke(); g.beginPath(); g.ellipse(W / 4, H / 2, 10, H / 2, 0, 0, Math.PI * 2); g.ellipse((3 * W) / 4, H / 2, 10, H / 2, 0, 0, Math.PI * 2); g.stroke(); }),
-    }));
-    this.ball.castShadow = true;
+    this.escT = 0;
+    this.rpT = 0;
+    this.lastRp = 0;
+    this.hoopT = 0.5;
+    this.ball = makeBasketBall();
     this.root.add(this.ball);
     this.lastMsg = '';
     game.player.setPhysicsEnabled(false);
@@ -1261,10 +1527,35 @@ export class BasketContest extends SceneBase {
   }
 
   onKey(e) {
+    if (this.duel && e.code === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat || this.phase === 'done') return;
+      if (this.escT > 0) { this.quitDuel(); return; }
+      this.escT = 2;
+      this.lastMsg = tr('Premi di nuovo ESC per ritirarti');
+      this.render();
+      return;
+    }
     if (e.code !== 'Space') return;
     e.preventDefault();
     e.stopPropagation();
     if (!e.repeat) this.release();
+  }
+
+  quitDuel() {
+    if (this.phase === 'done') return;
+    this.phase = 'done';
+    this.duel.forfeit();
+    this.finish({ duel: { quit: true } });
+  }
+
+  /** Punti dell'amico nella sfida: il risultato finale se è arrivato, altrimenti quelli in diretta. */
+  rivalPts() {
+    const v = this.duel.rivalValue;
+    if (v != null) return v;
+    const sg = this.duel.rivalSport('bk');
+    return sg ? sg.p : this.lastRp;
   }
 
   release() {
@@ -1275,6 +1566,9 @@ export class BasketContest extends SceneBase {
     else if (q < 0.07) { make = Math.random() < 0.55; label = make ? tr('Canestro sul ferro!') : tr('Ferro!'); }
     else { make = false; label = q > 0.25 ? tr('Air ball!') : tr('Sbagliato!'); }
     this.result = { make, label, off: make ? 0 : (q > 0.25 ? 0.9 : 0.32) * (this.meter < 0.5 ? -1 : 1) };
+    this.shots++;
+    this.made = make ? 1 : 0;
+    this.off = this.result.off;
     this.phase = 'shot';
     this.shotT = 0;
     this.game.player.workState = 'shoot';
@@ -1287,19 +1581,63 @@ export class BasketContest extends SceneBase {
   }
 
   render() {
-    const all = [{ ...this.me, me: true }, ...this.bots].sort((a, b) => b.pts - a.pts);
-    const rows = all.map((p) => `<div class="bk-row ${p.me ? 'me' : ''}"><b>${esc(p.name)}</b><span>${p.pts}</span></div>`).join('');
+    const all = [{ ...this.me, me: true }, ...this.bots];
+    if (this.duel) all.push({ name: this.duel.rivalName, pts: this.rivalPts(), rival: true });
+    all.sort((a, b) => b.pts - a.pts);
+    const rows = all.map((p) => `<div class="bk-row ${p.me ? 'me' : ''}${p.rival ? ' rival' : ''}"><b data-notr>${esc(p.name)}</b><span>${p.pts}</span></div>`).join('');
     const pos = this.meter * 100;
-    this.hud(`<div class="sp-title">${tr('Gara di tiro')} · ${tr('Posizione')} ${Math.min(5, this.spot + 1)}/5 · ${tr('Tiro')} ${Math.min(3, this.shot + 1)}/3</div>
+    const vs = this.duel ? ` · ⚔️ ${tr('Sfida')}` : '';
+    this.hud(`<div class="sp-title">${tr('Gara di tiro')}${vs} · ${tr('Posizione')} ${Math.min(5, this.spot + 1)}/5 · ${tr('Tiro')} ${Math.min(3, this.shot + 1)}/3</div>
       <div class="bk-list">${rows}</div>
       ${this.phase === 'aim' ? `<div class="bk-meter"><i class="z1"></i><i class="z2"></i><u style="left:${pos.toFixed(1)}%"></u></div><div class="bk-help">${tr('Clicca o premi SPAZIO quando l\'indicatore è al centro')}</div>` : ''}
-      ${this.lastMsg ? `<div class="sp-msg">${esc(this.lastMsg)}</div>` : ''}`, 'basket');
+      ${this.lastMsg ? `<div class="sp-msg">${esc(this.lastMsg)}</div>` : ''}
+      ${this.duel && this.phase !== 'done' ? `<div class="tv-skip">${tr('ESC ×2 = ritirati')}</div>` : ''}`, 'basket');
     const meterEl = this.overlay.querySelector('.bk-meter');
     if (meterEl) meterEl.onpointerdown = () => this.release();
   }
 
+  /**
+   * Un amico con la precedenza tira dalle tue stesse postazioni (stesso canestro e anello): passi alle postazioni
+   * libere, alla stessa posizione della serie. Si cambia solo mentre prendi la mira, mai a pallone in volo.
+   */
+  yieldHoop() {
+    const mine = `${this.hoopNo}:${this.ring}`;
+    const used = new Set();
+    let clash = false;
+    for (const f of friendsHere(this.game)) {
+      const sg = f.s.sg;
+      if (!sg || sg.k !== 'bk') continue;
+      const key = `${sg.h}:${sg.r}`;
+      used.add(key);
+      if (key === mine && yieldsTo(f, !!this.duel)) clash = true;
+    }
+    if (!clash) return;
+    const free = HOOP_SLOTS.find(([h, r]) => !used.has(`${h}:${r}`));
+    if (!free) return;
+    const C = this.I.court;
+    this.hoop.net.scale.y = 1;
+    this.hoopNo = C.hoops && C.hoops[free[0]] ? free[0] : 0;
+    this.hoop = (C.hoops && C.hoops[this.hoopNo]) || C.hoop;
+    this.ring = free[1];
+    this.spots = basketSpots(this.hoop, this.ring);
+    this.placePlayer();
+    this.lastMsg = tr('Postazione occupata da un amico: cambi canestro');
+    this.render();
+  }
+
   update(dt) {
     super.update(dt);
+    if (this.escT > 0) this.escT -= dt;
+    if (this.phase === 'aim' && (this.hoopT -= dt) <= 0) { this.hoopT = 0.5; this.yieldHoop(); }
+    if (this.duel && this.phase !== 'done') {
+      // Punti dell'amico in diretta; se si ritira o lascia il centro la sfida finisce subito
+      if ((this.rpT += dt) > 0.3) {
+        this.rpT = 0;
+        const p = this.rivalPts();
+        if (p !== this.lastRp) { this.lastRp = p; this.render(); }
+      }
+      if (this.duel.rivalGone && this.phase !== 'wait') { this.finishDuel(); return; }
+    }
     if (this.phase === 'aim') {
       const sp = 1.0 + this.spot * 0.13 + this.skill * 0.3;
       this.meter += this.meterDir * sp * dt;
@@ -1328,7 +1666,8 @@ export class BasketContest extends SceneBase {
           const out = new THREE.Vector3(this.to.x - this.hoop.x, 0, this.to.z - this.hoop.z);
           if (out.lengthSq() < 0.01) out.set(Math.cos(this.facing), 0, -Math.sin(this.facing));
           out.normalize();
-          this.vel.set(out.x * 2.2, 1.6, out.z * 2.2 + 1.2);
+          // Il pallone rimbalza verso il centro del campo (canestro 0 → +Z, canestro 1 → −Z)
+          this.vel.set(out.x * 2.2, 1.6, out.z * 2.2 - (this.hoop.side || -1) * 1.2);
         }
         this.lastMsg = this.result.label;
         this.render();
@@ -1340,7 +1679,21 @@ export class BasketContest extends SceneBase {
       if (this.ball.position.y < 0.12) { this.ball.position.y = 0.12; this.vel.y = Math.abs(this.vel.y) * 0.6; this.vel.x *= 0.8; this.vel.z *= 0.8; if (Math.abs(this.vel.y) > 0.6) audio.ballBounce(0.5); }
       if (this.result.make && this.afterT < 0.5) this.hoop.net.scale.y = 1 + Math.sin(this.afterT * 30) * 0.12;
       if (this.afterT > 1.4) this.next();
+    } else if (this.phase === 'wait') {
+      // Hai finito i tuoi 15 tiri: si aspetta il risultato dell'amico
+      this.waitT += dt;
+      if (this.duel.rivalValue != null || this.duel.rivalGone || this.waitT > 120) this.finishDuel();
     }
+    this.sendState();
+  }
+
+  /** Stato inviato agli amici: canestro, postazione, punti e ultimo tiro (lo vedono partire e cadere). */
+  sendState() {
+    if (this.phase === 'done') return;
+    this.game.mpSport = {
+      k: 'bk', h: this.hoopNo, r: this.ring, s: Math.min(4, this.spot), p: this.me.pts, n: Math.min(15, this.spot * 3 + this.shot),
+      b: this.shots, m: this.made, o: Math.round(this.off * 100) / 100, du: this.duel ? 1 : 0,
+    };
   }
 
   hallCheer() {
@@ -1355,9 +1708,11 @@ export class BasketContest extends SceneBase {
     if (this.shot >= 3) {
       // Turno dei bot da questa posizione: risultati sul tabellone
       // Curva progressiva: se il giocatore è in testa i bot alzano la concentrazione (fino a +8%)
-      const lead = this.me.pts - Math.max(...this.bots.map((b) => b.pts));
-      const boost = lead > 0 ? Math.min(0.08, lead * 0.03) : 0;
-      for (const b of this.bots) for (let i = 0; i < 3; i++) if (Math.random() < Math.min(0.97, b.p + boost)) b.pts++;
+      if (this.bots.length) {
+        const lead = this.me.pts - Math.max(...this.bots.map((b) => b.pts));
+        const boost = lead > 0 ? Math.min(0.08, lead * 0.03) : 0;
+        for (const b of this.bots) for (let i = 0; i < 3; i++) if (Math.random() < Math.min(0.97, b.p + boost)) b.pts++;
+      }
       this.shot = 0;
       this.spot++;
       if (this.spot >= 5) { this.complete(); return; }
@@ -1371,7 +1726,28 @@ export class BasketContest extends SceneBase {
     this.render();
   }
 
+  /** Sfida finita: classifica a due con i punti di tutti e due (o vittoria a tavolino se l'amico si è ritirato). */
+  finishDuel() {
+    if (this.phase === 'done') return;
+    this.phase = 'done';
+    const d = this.duel;
+    const forfeit = d.rivalValue == null && d.rivalGone;
+    const rival = forfeit ? null : (d.rivalValue != null ? d.rivalValue : this.rivalPts());
+    this.lastMsg = '';
+    this.render();
+    setTimeout(() => this.finish({ duel: { my: this.me.pts, rival, forfeit } }), 700);
+  }
+
   complete() {
+    if (this.duel) {
+      if (this.phase === 'wait' || this.phase === 'done') return;
+      this.phase = 'wait';
+      this.waitT = 0;
+      this.duel.result(this.me.pts);
+      this.lastMsg = tr('In attesa dell\'avversario…');
+      this.render();
+      return;
+    }
     this.phase = 'done';
     const all = [{ ...this.me, me: true, tie: Math.random() }, ...this.bots.map((b) => ({ ...b, tie: Math.random() }))];
     all.sort((a, b) => b.pts - a.pts || b.tie - a.tie);
@@ -1380,6 +1756,12 @@ export class BasketContest extends SceneBase {
     const podium = all.slice(0, 3).map((p) => ({ name: p.name, player: !!p.me }));
     this.render();
     setTimeout(() => this.finish({ place, table, podium }), 700);
+  }
+
+  dispose() {
+    if (this.game.mpSport && this.game.mpSport.k === 'bk') this.game.mpSport = null;
+    this.hoop.net.scale.y = 1;
+    super.dispose();
   }
 }
 
@@ -1420,10 +1802,10 @@ export class TvIntro extends SceneBase {
     // Sovraimpressione TV
     const kicker = sport === 'calcio' ? tr('TORNEO DI CALCIO') : tr('TORNEO DI CALCETTO');
     this.hud(`<div class="tv-bug"><b>● ${tr('DIRETTA')}</b><span>SFP SPORT</span></div>
-      <div class="tv-score"><i style="background:${hexStr(home.c1)}"></i>${esc(home.name)} <b>0 - 0</b> ${esc(away.name)}<i style="background:${hexStr(away.c1)}"></i></div>
+      <div class="tv-score" data-notr><i style="background:${hexStr(home.c1)}"></i>${esc(home.name)} <b>0 - 0</b> ${esc(away.name)}<i style="background:${hexStr(away.c1)}"></i></div>
       <div class="tv-third">
         <div class="tv-k">${kicker} · ${esc(tr(round))}</div>
-        <div class="tv-teams"><span style="--c:${hexStr(home.c1)}">${esc(home.name)}</span><em>vs</em><span style="--c:${hexStr(away.c1)}">${esc(away.name)}</span></div>
+        <div class="tv-teams"><span data-notr style="--c:${hexStr(home.c1)}">${esc(home.name)}</span><em>vs</em><span data-notr style="--c:${hexStr(away.c1)}">${esc(away.name)}</span></div>
         <div class="tv-place">${esc(stadium)} · ${esc(city)}</div>
       </div>
       <div class="tv-skip">${tr('SPAZIO per saltare')}</div>`, 'tv');
@@ -1489,6 +1871,13 @@ export class TvIntro extends SceneBase {
 /* =====================================================================
    PREMIAZIONE SUL PODIO: il giudice consegna le medaglie (3° → 2° → 1°)
    ===================================================================== */
+const _cupA = new THREE.Vector3(), _cupB = new THREE.Vector3(), _cupC = new THREE.Vector3();
+/** Interpolazione tra due angoli lungo il verso più breve. */
+function lerpAngle(a, b, k) {
+  const d = ((b - a + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+  return a + d * k;
+}
+
 export class PodiumCeremony extends SceneBase {
   constructor(game, interior, { podium, place, team }) {
     super(game, interior);
@@ -1526,7 +1915,24 @@ export class PodiumCeremony extends SceneBase {
     this.jPhase = 'walk';
     this.target = this.queue.shift();
     this.confetti = null;
+    // Folla di tifosi attorno al podio, luci di scena, coppa del torneo (la porta il giudice) e luccichii sul metallo
+    const champ = podium[0] || {};
+    this.champName = champ.name || (champ.player && g.character ? g.character.name : '') || '';
+    this.colors = team && champ.c1 != null ? [champ.c1, champ.c2 ?? 0xffffff] : null;
+    const night = Number(g.world && g.world.night) || 0;
+    this.fans = new PodiumCrowd(this, P, this.colors);
+    this.lights = new PodiumLights(this.root, P, interior.hallCrowd ? 1 : 0.5 + 0.5 * night);
+    this.glints = new Glints();
+    this.cup = this.makeCupObject();
+    this.cupT = null;
+    this.cupFrom = new THREE.Vector3();
+    if (this.cup) {
+      g.scene.add(this.cup);
+      for (const [x, y, z, s] of this.cup.userData.glints || []) this.glints.add(this.cup, x, y, z, s);
+      this.updateCup(0);
+    }
     audio.fanfare();
+    audio.applause(3, 0.04);
     const crowdQ = interior.stadiumCrowd || interior.hallCrowd;
     if (crowdQ) crowdQ.excite = 1;
     this.hud(`<div class="sp-title">${tr('Premiazione')}</div><div class="tv-skip">${tr('SPAZIO per saltare')}</div>`, 'cer');
@@ -1560,10 +1966,29 @@ export class PodiumCeremony extends SceneBase {
     ath.medal = m;
     this.medals.push({ m, spine: ath.spine });
     audio.medal(n);
+    this.onMedal(m, n);
+  }
+
+  /** Testo del banner del vincitore (il Gran Premio ha il suo). */
+  get winText() { return 'vince il torneo'; }
+
+  /** Coppa del primo classificato: la porta il giudice e la consegna subito dopo la medaglia d'oro. */
+  makeCupObject() { return makeCup(); }
+
+  /** Medaglia (o trofeo) appena consegnata: luccichio sul metallo, esultanza e applausi; luce piena sul campione. */
+  onMedal(m, n, at = [0.024, 0.276, 0.164]) {
+    if (m && this.glints) this.glints.add(m, at[0], at[1], at[2], n === 1 ? 0.1 : 0.075);
+    if (this.fans) this.fans.cheer(n === 1 ? 2 : 1.3);
+    audio.applause(n === 1 ? 3.5 : 2.2, 0.045);
+    if (n === 1 && this.lights) this.lights.champion();
   }
 
   update(dt) {
     super.update(dt);
+    if (this.fans) this.fans.update(dt, this.t);
+    if (this.lights) this.lights.update(dt, this.t);
+    if (this.glints) this.glints.update(this.t);
+    this.updateCup(dt);
     const j = this.judge;
     if (this.target) {
       const tp = this.stepPos(this.target);
@@ -1587,6 +2012,7 @@ export class PodiumCeremony extends SceneBase {
       } else if (this.jPhase === 'give') {
         this.giveT += dt;
         if (this.giveT > 0.6 && !this.athletes.find((a) => a.n === this.target).medal) this.giveMedal(this.target);
+        if (this.target === 1 && this.giveT > 0.95 && this.cupT == null) this.handCup();
         if (this.giveT > 1.3) {
           j.state = 'auto';
           this.target = this.queue.shift() || null;
@@ -1605,25 +2031,114 @@ export class PodiumCeremony extends SceneBase {
       if (this.confetti) this.confetti.update(dt, this.t);
       if (this.celebrateT > 5) this.finish(true);
     }
-    // Camera: inquadratura del podio che ruota lentamente
+    // Camera: inquadratura del podio che ruota lentamente (più stretta e più alta quando il campione alza la coppa)
     const a = Math.sin(this.t * 0.25) * 0.5;
     const P = this.P;
-    this.setCamera(this.W(P.x + Math.sin(a) * 7.5, 2.3, P.z + Math.cos(a) * 7.5), this.W(P.x, 1.5, P.z));
+    const close = this.cupT != null ? 1 : 0;
+    const r = 7.5 - close * 1.1;
+    this.setCamera(this.W(P.x + Math.sin(a) * r, 2.3 + close * 0.2, P.z + Math.cos(a) * r), this.W(P.x, 1.5 + close * 0.6, P.z));
+  }
+
+  /** Il giudice consegna la coppa: il campione la alza al cielo, la folla fa festa con il coro «Cam-pio-ne!». */
+  handCup() {
+    const champ = this.athletes.find((a) => a.n === 1);
+    if (!this.cup || !champ) {
+      if (this.cup) this.cup.visible = false;
+      this.cupT = 1;
+      return;
+    }
+    this.cupT = 0;
+    this.cupChamp = champ;
+    this.cupFrom.copy(this.cup.position);
+    this.cupYaw0 = this.cup.rotation.y;
+    if (champ.player) this.game.player.workState = 'trophy';
+    else champ.a.state = 'trophy';
+    if (this.fans) this.fans.celebrate();
+    if (this.lights) this.lights.champion();
+    audio.crowdChant(3);
+    audio.applause(6, 0.05);
+    audio.fanWhistle(0.7);
+    audio.fanWhistle(2.3);
+  }
+
+  /** Posa della coppa: in mano al giudice (per un manico) e, dopo la consegna, sollevata dalle mani del campione. */
+  updateCup(dt) {
+    const cup = this.cup;
+    if (!cup || !cup.visible) return;
+    const grip = cup.userData.grip || 0.37;
+    if (this.cupT == null) {
+      const j = this.judge.p, hand = j.userData.handL;
+      if (!hand) return;
+      hand.updateWorldMatrix(true, false);
+      _cupA.set(0, -0.07, 0).applyMatrix4(hand.matrixWorld);
+      // Il manico vicino in mano (presa in alto, la coppa pende), appena fuori dal fianco sinistro del giudice
+      const ox = -Math.cos(j.rotation.y), oz = Math.sin(j.rotation.y);
+      cup.position.set(_cupA.x + ox * 0.17, _cupA.y - grip - 0.05, _cupA.z + oz * 0.17);
+      cup.rotation.set(0, Math.atan2(-oz, ox), 0);
+      return;
+    }
+    const yaw = this.champCupPose(_cupB, grip);
+    if (this.cupT < 1) {
+      this.cupT = Math.min(1, this.cupT + dt / 0.6);
+      const k = this.cupT * this.cupT * (3 - 2 * this.cupT);
+      cup.position.lerpVectors(this.cupFrom, _cupB, k);
+      cup.position.y += Math.sin(Math.PI * k) * 0.25;
+      cup.rotation.set(0, lerpAngle(this.cupYaw0, yaw, k), 0);
+    } else {
+      cup.position.copy(_cupB);
+      cup.rotation.set(0, yaw, 0);
+    }
+  }
+
+  /** Punto della coppa tra le mani alzate del campione (manici nelle mani); ritorna l'orientamento. */
+  champCupPose(out, grip) {
+    const c = this.cupChamp;
+    const person = c.player ? this.game.player.mesh : c.a.p;
+    const u = person.userData;
+    if (!u.handL || !u.handR) {
+      out.copy(person.position);
+      out.y += 2.1 - grip;
+      return person.rotation.y;
+    }
+    u.handL.updateWorldMatrix(true, false);
+    u.handR.updateWorldMatrix(true, false);
+    _cupA.set(0, -0.07, 0.01).applyMatrix4(u.handL.matrixWorld);
+    _cupC.set(0, -0.07, 0.01).applyMatrix4(u.handR.matrixWorld);
+    out.addVectors(_cupA, _cupC).multiplyScalar(0.5);
+    out.y -= grip - 0.06; // le mani stringono la curva bassa dei manici: la base resta sopra la testa
+    const dx = _cupC.x - _cupA.x, dz = _cupC.z - _cupA.z;
+    return Math.hypot(dx, dz) > 0.02 ? Math.atan2(-dz, dx) : person.rotation.y;
   }
 
   startCelebration() {
+    const champ = this.athletes.find((a) => a.n === 1);
+    if (champ && this.cup && this.cupT == null) this.handCup();
     for (const at of this.athletes) {
-      if (at.player) this.game.player.workState = 'cheer';
-      else at.a.state = 'cheer';
+      const st = at === champ && this.cup && this.cup.visible ? 'trophy' : 'cheer';
+      if (at.player) this.game.player.workState = st;
+      else at.a.state = st;
     }
-    this.confetti = new Confetti(this.root, new THREE.Vector3(this.P.x, 0.05, this.P.z), [0xffd24a, 0xffffff, 0xd8202a, 0x2b62c4, 0x3fa34d], 260, 4);
+    if (this.fans) this.fans.celebrate();
+    const cols = this.colors ? [this.colors[0], this.colors[1], 0xffd24a, 0xffffff] : [0xffd24a, 0xffffff, 0xd8202a, 0x2b62c4, 0x3fa34d];
+    this.confetti = new Confetti(this.root, new THREE.Vector3(this.P.x, 0.05, this.P.z), cols, 260, 4);
     audio.fanfare();
     audio.cheer();
+    // Banner del vincitore sotto il titolo
+    if (this.overlay && this.champName && !this.overlay.querySelector('.sp-champ')) {
+      const b = document.createElement('div');
+      b.className = 'sp-champ';
+      b.innerHTML = `<span class="spc-cup">🏆</span><b data-notr>${esc(this.champName)}</b><span>${tr(this.winText)}</span>`;
+      this.overlay.appendChild(b);
+    }
   }
 
   dispose() {
+    if (this.glints) { this.glints.dispose(); this.glints = null; }
     for (const { m, spine } of this.medals) { spine.remove(m); disposeObject3D(m); }
     this.medals.length = 0;
+    if (this.cup) { this.game.scene.remove(this.cup); disposeObject3D(this.cup); this.cup = null; }
+    if (this.fans) { this.fans.dispose(); this.fans = null; }
+    if (this.lights) { this.lights.dispose(); this.lights = null; }
     this.game.player.workState = null;
     super.dispose();
   }

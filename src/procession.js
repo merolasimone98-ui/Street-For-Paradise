@@ -1,12 +1,13 @@
 // Processione del Venerdì Santo: dalle 18 un prete con il crocifisso guida almeno 50 fedeli (con le candele)
-// dalla Piazza del Monumento fino alla Cattedrale. All'arrivo, in cattedrale, si pregano Padre Nostro e Ave Maria
-// insieme ai fedeli (+10 Aura, una volta). I fedeli sono NPC con corpo Cannon-es cinematico (mesh e corpo coincidono).
+// dalla Piazza del Monumento fino alla Cattedrale, dove la colonna entra fila dopo fila (la strada si libera). In
+// cattedrale si pregano Padre Nostro e Ave Maria insieme ai fedeli (+10 Aura, una volta). I fedeli sono NPC con corpo
+// Cannon-es cinematico (mesh e corpo coincidono).
 import * as THREE from 'three';
 import { Npc } from './npcs.js';
 import { randomLook } from './characters.js';
 import { makeCrucifix } from './sacred.js';
 import { dayInfo } from './calendar.js';
-import { HALF, CELL, URBAN_HALF, SIDEWALK_H } from './world.js';
+import { HALF, CELL, ROAD, URBAN_HALF, SIDEWALK_H } from './world.js';
 import { audio } from './audio.js';
 
 export const PROCESSION_FAITHFUL = 50;
@@ -19,7 +20,7 @@ const COLS = 4;
 export class Procession {
   constructor(game) {
     this.game = game;
-    this.state = 'idle'; // idle → gathering → walking → arrived
+    this.state = 'idle'; // idle → gathering → walking → arrived (npcs vuoto = tutti dentro)
     this.npcs = [];
     this.priest = null;
     this.path = null;
@@ -44,7 +45,12 @@ export class Procession {
     return this.state === 'arrived' && this.day === this.game.day;
   }
 
-  /** Percorso: centro della piazza → ingresso sud → viale → strade della città → porta della Cattedrale. */
+  /** La colonna è davanti al portale o sta entrando: i battenti restano aperti anche di notte (citychurch.js). */
+  get atDoor() {
+    return this.npcs.length > 0 && this.s > this.path.len - 24;
+  }
+
+  /** Percorso: centro della piazza → ingresso sud → viale → strade della città → soglia della Cattedrale. */
   buildPath() {
     const w = this.game.world;
     const P = w.mapData.plaza;
@@ -61,11 +67,11 @@ export class Procession {
       [P.x, -URBAN_HALF + 2],
       [P.x, roadZ],
       [cathedral.x, roadZ],
-      [cathedral.x, cathedral.z + cathedral.nz * 3.2],
+      [cathedral.x, cathedral.z - cathedral.nz * 2],
     ];
     const cum = [0];
     for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
-    return { pts, cum, len: cum[cum.length - 1], door: cathedral };
+    return { pts, cum, len: cum[cum.length - 1], door: cathedral, curb: roadZ - (cathedral.nz * ROAD) / 2, nz: cathedral.nz };
   }
 
   /** Punto (x, z) e direzione lungo il percorso alla distanza s (s < 0: davanti alla partenza, in piazza). */
@@ -142,23 +148,50 @@ export class Procession {
 
   /** Posiziona tutti lungo il percorso: il prete in testa, poi chierichetti e fedeli in file. */
   place(dt, snap = false) {
-    const moving = this.state === 'walking';
+    const moving = this.state === 'walking' || this.state === 'arrived';
     const put = (n, s, lateral, animate) => {
+      if (n.inside) return;
+      // Investito: cade e si rialza (npcs.js), poi torna camminando al suo posto nella colonna
+      if (n.fall) { if (dt > 0) n.update(dt, animate || snap); n.rejoin = true; return; }
+      n.tickGhost(dt);
+      // Sulla soglia: entra in Cattedrale
+      if (this.state === 'arrived' && s >= this.path.len && !n.rejoin) {
+        n.inside = true;
+        n.setVisible(false);
+        this.game.physics.removeBody(n.body);
+        return;
+      }
       const q = this.sample(s);
       const rx = Math.cos(q.h), rz = -Math.sin(q.h);
-      const x = q.x + rx * lateral, z = q.z + rz * lateral;
-      const nearDoor = this.path.len - s < 6;
+      lateral *= 0.55 + 0.45 * Math.min(1, Math.max(0, this.path.len - s) / 6); // davanti al portale le file si stringono
+      let x = q.x + rx * lateral, z = q.z + rz * lateral;
+      const nearDoor = this.path.len - s < 12 && (z - this.path.curb) * this.path.nz < 0; // sul marciapiede della cattedrale
+      let dx = x - n.pos.x, dz = z - n.pos.z;
+      if (n.rejoin && !snap) {
+        const d = Math.hypot(dx, dz), step = (moving ? 2.4 : 1.6) * dt;
+        if (d > step + 0.05) {
+          x = n.pos.x + (dx / d) * step;
+          z = n.pos.z + (dz / d) * step;
+          dx = x - n.pos.x;
+          dz = z - n.pos.z;
+        } else n.rejoin = false;
+      } else n.rejoin = false;
       const y = this.groundY(x, z, nearDoor);
-      const dx = x - n.pos.x, dz = z - n.pos.z;
       const v = dt > 0 ? Math.hypot(dx, dz) / dt : 0;
       n.pos.set(x, y, z);
-      if (snap || v > 0.05) n.facing = q.h;
-      n.speed += ((moving ? Math.min(2, v) : 0) - n.speed) * Math.min(1, dt * 6);
+      if (snap || v > 0.05) {
+        const want = n.rejoin ? Math.atan2(dx, dz) : q.h;
+        let da = (want - n.facing) % (Math.PI * 2);
+        if (da > Math.PI) da -= Math.PI * 2;
+        if (da < -Math.PI) da += Math.PI * 2;
+        n.facing = snap ? want : n.facing + da * Math.min(1, dt * 8);
+      }
+      n.speed += ((moving || n.rejoin ? Math.min(2.4, v) : 0) - n.speed) * Math.min(1, dt * 6);
       n.body.velocity.set(0, 0, 0);
       n.body.position.set(x, y, z);
       if (animate || snap) {
         n.sync();
-        n.animator.update(dt || 1 / 60, { speed: n.speed, grounded: true, state: this.state === 'arrived' ? 'pray' : 'auto' });
+        n.animator.update(dt || 1 / 60, { speed: n.speed, grounded: true, state: 'auto' });
       }
     };
     const pp = this.game.mapPosition();
@@ -199,26 +232,35 @@ export class Procession {
         audio.churchBells(5);
         g.toast('La processione è arrivata alla Cattedrale: entra e prega con i fedeli (Padre Nostro e Ave Maria, +10 Aura).', 5200);
       }
-    }
+    } else if (this.npcs.length) {
+      this.s += SPEED * dt;
+      if (this.priest.inside && this.npcs.every((n) => n.inside)) { this.disband(); return; }
+    } else return;
     this.place(dt);
   }
 
   setVisible(v) {
     this.visible = v;
-    if (this.priest) this.priest.setVisible(v);
-    for (const n of this.npcs) n.setVisible(v);
+    if (this.priest) this.priest.setVisible(v && !this.priest.inside);
+    for (const n of this.npcs) n.setVisible(v && !n.inside);
   }
 
   /** Punti per la minimappa (testa della processione). */
   dots() {
-    return this.priest ? [{ x: this.priest.pos.x, z: this.priest.pos.z }] : [];
+    const n = [this.priest, ...this.npcs].find((q) => q && !q.inside);
+    return n ? [{ x: n.pos.x, z: n.pos.z }] : [];
   }
 
-  clear() {
+  /** Tutti dentro (o fine della giornata): persone tolte dalla scena. */
+  disband() {
     if (this.priest) this.priest.dispose();
     for (const n of this.npcs) n.dispose();
     this.priest = null;
     this.npcs = [];
+  }
+
+  clear() {
+    this.disband();
     this.state = 'idle';
   }
 

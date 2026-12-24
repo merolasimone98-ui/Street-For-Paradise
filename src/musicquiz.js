@@ -15,6 +15,7 @@ import { audio } from './audio.js';
 import { tr } from './i18n.js';
 import { formatMoney, seededRandom } from './birthdata.js';
 import { disposeObject3D } from './ui.js';
+import { friendSlots } from './slots.js';
 import { formatDate } from './calendar.js';
 import {
   STATIONS, TEACHER_SEAT, DOOR_IN, DOOR_SILL, ROOM_SPAWN, TEACH_SPOT, PATROLS, LAB_QUIZ, QDOOR, QROOM, DESK_TOP,
@@ -1068,6 +1069,17 @@ export class MusicQuiz {
     if (this.mode !== 'invite' || !this.roster) return;
     const T = this.teacher;
     this.approach = null;
+    // Multiplayer: se il PC che ti tocca l'ha già un amico, prendi quello di uno studente (che oggi resta a casa)
+    const busy = this.friendPcs();
+    if (busy.has(this.roster.seat)) {
+      const k = this.roster.seats.findIndex((n) => !busy.has(n));
+      if (k >= 0) {
+        const seats = this.roster.seats.slice();
+        const mine = seats[k];
+        seats[k] = this.roster.seat;
+        this.roster = { ...this.roster, seat: mine, seats };
+      }
+    }
     g.quizSession = {
       day: g.day, phase: 'walk', seat: this.roster.seat, roster: this.roster, labDoor: g.currentDoor, entered: 0, toClass: false,
     };
@@ -1452,6 +1464,36 @@ export class MusicQuiz {
     const p = seatPoint(seat, 0, 0, lz, _cp);
     if (seat === TSEAT) this.R.teacherChair.set(p.x, p.z, seat.f);
     else this.R.chairs.set(seat.n - 1, p.x, p.z, seat.f);
+  }
+
+  /**
+   * Multiplayer: numeri dei PC dell'aula tenuti dagli amici ("pc:<n>"), sia in laboratorio con il professore sia già
+   * in aula (stessa porta del laboratorio).
+   */
+  friendPcs() {
+    const g = this.game, out = new Set();
+    const d = g.currentDoor;
+    if (!d) return out;
+    const lab = d.parentDoor || d;
+    const at = `${Math.round(lab.x)},${Math.round(lab.z)}`;
+    for (const area of [`i:music@${at}`, `i:quizroom@${at}`]) {
+      for (const sl of friendSlots(g, 'pc:', area).keys()) {
+        const n = parseInt(sl.slice(3), 10);
+        if (n >= 1 && n <= STATIONS.length) out.add(n);
+      }
+    }
+    return out;
+  }
+
+  /** Studente che oggi non viene: il suo PC l'ha preso un amico della stanza. */
+  absentStudent(st) {
+    if (st.phase === 'seated') {
+      this.setStudentScreen(st, this.R.M.scrOff);
+      this.setLed(st.seat.n, false);
+      st.pc = 'off';
+    }
+    st.w.hide();
+    st.phase = 'gone';
   }
 
   setStudentScreen(st, mat) {
@@ -2460,9 +2502,18 @@ export class MusicQuiz {
       }
       for (const st of this.students) this.updateStudent(st, dt);
       this.updateTeacherClass(dt);
+      // Multiplayer: lo studente che ha il PC di un amico oggi è assente (nessuno si siede addosso a un altro)
+      cls.mpT = (cls.mpT || 0) - dt;
+      if (cls.mpT <= 0) {
+        cls.mpT = 0.5;
+        const busy = this.friendPcs();
+        if (busy.size) {
+          for (const st of this.students) if (busy.has(st.seat.n) && (st.phase === 'hidden' || st.phase === 'seated')) this.absentStudent(st);
+        }
+      }
       // Tutti seduti (o dopo 30 s): si parte
       if (!cls.started && !this.ended && cls.t > 7) {
-        const all = this.students.every((st) => st.phase === 'seated');
+        const all = this.students.every((st) => st.phase === 'seated' || st.phase === 'gone');
         if (all || cls.t > 30) {
           cls.started = true;
           this.say(TEXT.start);
@@ -2535,6 +2586,11 @@ export class MusicQuiz {
     this.t += dt;
     this.runTimers(dt);
     if (this.disposed) return;
+    // Multiplayer: il PC assegnato è un posto distinto ("pc:<n>") dal sì al professore finché sei in aula
+    const g = this.game, qs = g.quizSession;
+    const want = qs && qs.day === g.day && (qs.phase === 'walk' || qs.phase === 'class' || qs.phase === 'end') ? `pc:${qs.seat}` : null;
+    if (want) g.mpSlot = want;
+    else if (g.mpSlot && g.mpSlot.startsWith('pc:')) g.mpSlot = null;
     if (this.subLeft > 0) {
       this.subLeft -= dt;
       if (this.subLeft <= 0) this.subEl.classList.add('hidden');
@@ -2564,6 +2620,7 @@ export class MusicQuiz {
     const g = this.game;
     this.closeOverlay(true);
     this.disposed = true;
+    if (g.mpSlot && g.mpSlot.startsWith('pc:')) g.mpSlot = null;
     if (this.camOv && g.cameraOverride === this.camOv) g.cameraOverride = null;
     if (this.dlgOpen && g.dialogs.isOpen) {
       g.dialogs.onClose = null;

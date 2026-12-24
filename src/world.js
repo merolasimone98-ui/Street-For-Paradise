@@ -14,6 +14,18 @@ import { buildStation, stationMask, stationBerm, STATION, Batch } from './railwa
 import { buildCircuit, circuitMask, CIRCUIT } from './circuit.js';
 import { buildFuelStations, fuelMask } from './fuel.js';
 import { buildDmvSite, dmvMask } from './dmv.js';
+import { airportMask, AIRPORT } from './airportdata.js';
+import { civicMask, CIVIC } from './civicdata.js';
+import { buildAirport } from './airport.js';
+import { buildCivicCenter } from './civic.js';
+import { buildBasilicaGate } from './basilicagate.js';
+import { buildCityChurch, CHURCH_BACK } from './citychurch.js';
+import { BM } from './bigmat.js';
+import { BigSite } from './bigbuild.js';
+import { Street, streetMats } from './streetkit.js';
+import { boxUv } from './pbrtex.js';
+import { SPECS } from './vehicle.js';
+import { VEHICLE_MODELS } from './items.js';
 import { buildRoundabouts, RB } from './roundabouts.js';
 import { MP_HOME_SLOTS } from './multiplayer.js';
 
@@ -75,6 +87,13 @@ export const CEMETERY = { x: 562, z: -150, hx: 62, hz: 46, roadZ: -145 };
  * Riviera (solo città sul mare): lungomare a sud-est, spiaggia e mare. La strada d'accesso scende da x = RIVIERA.roadX,
  * il lungomare corre lungo z = RIVIERA.roadZ, la battigia è a z = RIVIERA.shore; oltre, il fondale scende sotto l'acqua.
  */
+/** Distanza tra i posti di una panchina (m) e posti di una panchina lunga `len` (scostamenti dal centro). */
+export const BENCH_GAP = 0.6;
+export function benchSeats(len) {
+  const n = Math.max(1, Math.floor((len + 0.1) / BENCH_GAP));
+  return Array.from({ length: n }, (_, i) => (i - (n - 1) / 2) * BENCH_GAP);
+}
+
 export const RIVIERA = { x0: 175, x1: 630, roadX: (GRID * CELL) / 2 + 2 * CELL, roadZ: 568, promZ: 581, shore: 634 };
 let seaCity = false;
 /** Imposta le opzioni del terreno che dipendono dalla città (prima di costruire il mondo). */
@@ -157,7 +176,11 @@ export function terrainHeight(x, z) {
   const r = Math.max(Math.abs(x), Math.abs(z));
   if (r > PLAY_EDGE - 20) h += THREE.MathUtils.smoothstep(r, PLAY_EDGE - 20, PLAY_EDGE + 500) * (90 + 220 * terrainNoise(x * 0.6 + 300, z * 0.6 - 200));
   // Piazza del Monumento e strada d'accesso in piano
-  if (r < PLAY_EDGE) h *= 1 - Math.max(plazaMask(x, z), sportsMask(x, z), cemeteryMask(x, z), circuitMask(x, z), fuelMask(x, z), dmvMask(x, z));
+  if (r < PLAY_EDGE) h *= 1 - Math.max(plazaMask(x, z), sportsMask(x, z), cemeteryMask(x, z), circuitMask(x, z), fuelMask(x, z), dmvMask(x, z), civicMask(x, z));
+  // Aeroporto: piazzali e pista in piano anche oltre il confine; oltre la pista, nelle città di mare, c'è l'acqua
+  const am = airportMask(x, z);
+  if (am > 0) h *= 1 - am;
+  if (seaCity && z > 800 && x < RIVIERA.x0) h = THREE.MathUtils.lerp(h, -3.4, THREE.MathUtils.smoothstep(z, 800, 835) * (1 - THREE.MathUtils.smoothstep(-x, 1500, 1750)));
   // Riviera: spiaggia in piano e fondale marino, anche oltre il confine (si vede il mare aperto)
   const rm = rivieraMask(x, z);
   if (rm > 0) h = THREE.MathUtils.lerp(h, rivieraHeight(z), rm);
@@ -180,6 +203,8 @@ export const DISTRICTS = {
   cemetery: { id: 'cemetery', name: 'Cimitero', style: 'none', minH: 0, maxH: 0, lots: [0, 0], sidewalk: 0xb9b6ae, trees: false },
   riviera: { id: 'riviera', name: 'Riviera · Lungomare', style: 'none', minH: 0, maxH: 0, lots: [0, 0], sidewalk: 0xd9cba8, trees: false },
   sport: { id: 'sport', name: 'Cittadella dello Sport', style: 'none', minH: 0, maxH: 0, lots: [0, 0], sidewalk: 0xb9b6ae, trees: false },
+  airport: { id: 'airport', name: 'Aeroporto', style: 'none', minH: 0, maxH: 0, lots: [0, 0], sidewalk: 0xb7b2a8, trees: false },
+  civic: { id: 'civic', name: 'Centro Civico', style: 'none', minH: 0, maxH: 0, lots: [0, 0], sidewalk: 0xb7b2a8, trees: false },
   station: { id: 'station', name: 'Stazione Centrale', style: 'none', minH: 0, maxH: 0, lots: [0, 0], sidewalk: 0xb9b4aa, trees: false },
   circuit: { id: 'circuit', name: 'Autodromo', style: 'none', minH: 0, maxH: 0, lots: [0, 0], sidewalk: 0xa9a7a1, trees: false },
   country: { id: 'country', name: 'Campagna e colline', style: 'none', minH: 0, maxH: 0, lots: [0, 0], sidewalk: 0x8f8b83, trees: false },
@@ -204,10 +229,10 @@ export const BUILDING_TYPES = {
   pharmacy: { name: 'Farmacia', sign: '✚ FARMACIA', signColor: '#5dff8a', signBg: 'rgba(6,30,14,0.95)', w: 14, d: 12, h: 9, style: 'concrete' },
   restaurant: { name: 'Trattoria del Porto', sign: 'RISTORANTE', signColor: '#ffd27a', signBg: 'rgba(40,14,10,0.95)', w: 18, d: 14, h: 9, style: 'brick' },
   pizzeria: { name: 'Pizzeria Vesuvio', sign: 'PIZZERIA', signColor: '#ff6a4d', signBg: 'rgba(16,40,20,0.95)', w: 16, d: 13, h: 8, style: 'brick' },
-  church: { name: 'Chiesa di San Michele', sign: null, w: 18, d: 26, h: 14, style: 'concrete' },
+  church: { name: 'Chiesa di San Michele', sign: null, w: 18, d: 26, h: 14, style: 'concrete', own: true },
   police: { name: 'Stazione di Polizia', sign: 'POLIZIA', signColor: '#8fc0ff', signBg: 'rgba(10,20,50,0.95)', w: 22, d: 14, h: 12, style: 'concrete' },
-  cathedral: { name: 'Cattedrale di Santa Maria', sign: null, w: 26, d: 36, h: 22, style: 'concrete' },
-  chapel: { name: 'Chiesa di San Francesco', sign: null, w: 16, d: 22, h: 12, style: 'concrete' },
+  cathedral: { name: 'Cattedrale di Santa Maria', sign: null, w: 26, d: 36, h: 22, style: 'concrete', own: true },
+  chapel: { name: 'Chiesa di San Francesco', sign: null, w: 16, d: 22, h: 12, style: 'concrete', own: true },
   house: { name: 'Casa in vendita', sign: null, w: 12, d: 10, h: 7 },
   workshop: { name: 'Officina Meccanica', sign: 'OFFICINA', signColor: '#ffb347', signBg: 'rgba(28,18,6,0.95)', w: 26, d: 18, h: 8, style: 'industrial' },
   homegarage: { name: 'Garage di casa', sign: null, w: 4.4, d: 1 },
@@ -248,6 +273,7 @@ export const MAP_ICONS = {
   station: { color: '#ff8f6b', letter: '🚆' }, hotel: { color: '#ffd98a', letter: '🛏' },
   circuit: { color: '#e53935', letter: '🏁' }, fuel: { color: '#ffcf3f', letter: '⛽' },
   motodealer: { color: '#ffb347', letter: '🛵' }, bikeshop: { color: '#7dff9a', letter: '🚲' }, dmv: { color: '#7fa8ff', letter: '🪪' },
+  airport: { color: '#8fd0ff', letter: '✈' }, townhall: { color: '#e8d9b0', letter: '🏛' }, insurance: { color: '#7fe0c0', letter: '🛡' }, basilica: { color: '#fff3c4', letter: '✝' },
 };
 
 function signTexture(text, color, bg) {
@@ -271,6 +297,7 @@ function signTexture(text, color, bg) {
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
+  t.userData.sign = true; // insegna: col post-processing brilla di sera (graphics-quality.js)
   return t;
 }
 
@@ -820,6 +847,8 @@ export class CityWorld {
     this.style = CITY_STYLE[city.id] || {};
     this.atms = [];
     this.lampPoints = [];
+    this.benches = []; // panchine su cui sedersi, con posti distinti (benches.js, addBench)
+    this.benchCount = {};
     this.parkingSpots = [];
     this.dealerSpot = null;
     // Blocchi con edifici speciali. Le righe 0, 2 e 6 non ospitano mai la casa (righe 1, 3, 4, 5).
@@ -889,6 +918,9 @@ export class CityWorld {
     // Street food: furgoncini in piazza, fuori dallo stadio e sul lungomare (stazione e autodromo li aggiungono i loro piazzali)
     this.buildStreetFood();
     // Stazione ferroviaria a ovest (generatore separato: la città e i salvataggi non cambiano)
+    this.sites = this.sites || []; // la piazza ha già il suo (plazaGreen)
+    this.taxiRanks = []; // parcheggi taxi: { S, fleet, ids } (taxi.js)
+    this.rentalDesks = []; // autonoleggi con i veicoli esposti (rentals.js)
     this.station = buildStation(this, tools);
     this.stationDistrict = { ...DISTRICTS.station, name: this.station.name };
     // Autodromo a nord-est (F1 e MotoGP): generatore separato, la città e i salvataggi non cambiano
@@ -898,6 +930,14 @@ export class CityWorld {
     this.fuel = buildFuelStations(this, tools);
     // Motorizzazione Civile con il piazzale d'esame, appena fuori dalla circonvallazione est (senza generatore)
     this.dmv = buildDmvSite(this, { ...tools, buildingTypes: BUILDING_TYPES });
+    // Aeroporto multipiano a sud-ovest e Centro Civico (Comune e Agenzia Assicurativa) a nord-ovest: edifici veri senza
+    // porte di caricamento (bigbuild.js), costruiti dopo la città con generatori propri
+    this.airport = buildAirport(this, tools);
+    this.airportDistrict = { ...DISTRICTS.airport, name: this.airport.name };
+    this.civic = buildCivicCenter(this, tools);
+    this.civicDistrict = { ...DISTRICTS.civic };
+    // Monumenti sacri visitabili: facciata, biglietteria e portale (porta 'basilica'), solo nelle città di BASILICAS
+    this.basilicaGate = buildBasilicaGate(this, PLAZA);
     this.pickDealerSpots();
     this.buildSacredSites();
     // Case degli amici (multiplayer): facciate calcolate ora, a città finita; le porte nascono quando un amico ne riceve una
@@ -917,13 +957,12 @@ export class CityWorld {
     this.shrines = [];
     this.extraTrees = [];
     this.night = 0;
-    for (const c of this.churchSpots || []) this.decorateChurch(c);
-    // Alberi lungo il viale che porta alla Piazza del Monumento
-    const P = this.mapData.plaza || PLAZA;
-    if (P) {
-      const z0 = -URBAN_HALF - 6, z1 = P.z + P.half + 6;
-      for (let z = z0; z > z1; z -= 14) for (const sx of [-1, 1]) this.extraTrees.push([P.x + sx * (ROAD / 2 + 3.5), z]);
+    for (const c of this.churchSpots || []) {
+      buildCityChurch(this, c);
+      for (const sx of [-1, 1]) this.extraTrees.push([c.cx + sx * (c.w / 2 + 4.6), c.bz - (c.nz * c.d) / 3]); // solo sul retro: davanti l'ingresso resta libero
     }
+    // Il viale che porta alla Piazza del Monumento non ha alberi: coprivano l'entrata dei monumenti
+    const P = this.mapData.plaza || PLAZA;
     // Fontana 1: in piazza (quadrante libero lontano dal monumento e dalle aiuole del bordo)
     if (P) this.addFountain(P.x - 52, P.z + 46, 3.4);
     // Fontana 2: nel parco alberato più vicino al centro (posizione lontana da alberi e panchine)
@@ -1049,88 +1088,15 @@ export class CityWorld {
   }
 
   /** Portale con colonne e timpano, gradini, contrafforti, vetrate laterali, aiuole e alberi attorno alla chiesa. */
-  decorateChurch({ cx, bz, w, d, h, nz }) {
-    const stone = new THREE.MeshStandardMaterial({ color: 0xe4dac6, roughness: 0.8 });
-    const faceZ = bz + nz * (d / 2);
-    const base = SIDEWALK_H;
-    // Gradini davanti all'ingresso (bassi: si salgono a piedi senza fatica)
-    for (let k = 0; k < 2; k++) {
-      const step = new THREE.Mesh(new THREE.BoxGeometry(7 - k * 0.8, 0.06, 1.0 - k * 0.4), stone);
-      step.position.set(cx, base + 0.03 + k * 0.06, faceZ + nz * (0.5 - k * 0.2));
-      step.receiveShadow = true;
-      this.root.add(step);
-    }
-    // Colonne del portale e timpano triangolare
-    for (const sx of [-1, 1]) {
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 5.2, 14), stone);
-      col.position.set(cx + sx * 2.3, base + 2.6, faceZ + nz * 0.45);
-      col.castShadow = true;
-      this.root.add(col);
-      this.addStaticBox(cx + sx * 2.3, base + 2.6, faceZ + nz * 0.45, 0.3, 2.6, 0.3);
-      const capital = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.25, 0.8), stone);
-      capital.position.set(cx + sx * 2.3, base + 5.3, faceZ + nz * 0.45);
-      this.root.add(capital);
-    }
-    const ped = new THREE.Shape();
-    ped.moveTo(-3.1, 0); ped.lineTo(0, 1.6); ped.lineTo(3.1, 0); ped.closePath();
-    const pedGeo = new THREE.ExtrudeGeometry(ped, { depth: 0.7, bevelEnabled: false });
-    pedGeo.translate(0, 0, -0.35);
-    const pediment = new THREE.Mesh(pedGeo, stone);
-    pediment.position.set(cx, base + 5.42, faceZ + nz * 0.45);
-    pediment.castShadow = true;
-    this.root.add(pediment);
-    const lintel = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.3, 0.8), stone);
-    lintel.position.set(cx, base + 5.4, faceZ + nz * 0.45);
-    this.root.add(lintel);
-    // Croce sopra il timpano
-    const gold = new THREE.MeshStandardMaterial({ color: 0xd6a73a, metalness: 0.9, roughness: 0.25 });
-    const cv = new THREE.Mesh(new THREE.BoxGeometry(0.15, 1.0, 0.15), gold);
-    cv.position.set(cx, base + 7.5, faceZ + nz * 0.45);
-    const ch = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.15, 0.15), gold);
-    ch.position.set(cx, base + 7.7, faceZ + nz * 0.45);
-    this.root.add(cv, ch);
-    // Contrafforti e vetrate a sesto acuto sui fianchi
-    const glassMat = new THREE.MeshStandardMaterial({ color: 0x1c2440, emissive: 0x7a5ad0, emissiveIntensity: 0.35, roughness: 0.2 });
-    this.windowMaterials.push(glassMat);
-    const n = Math.max(2, Math.floor(d / 6));
-    for (const sx of [-1, 1]) {
-      for (let i = 0; i < n; i++) {
-        const z = bz - d / 2 + 3 + i * ((d - 6) / Math.max(1, n - 1));
-        const but = new THREE.Mesh(new THREE.BoxGeometry(0.8, h * 0.7, 1.0), stone);
-        but.position.set(cx + sx * (w / 2 + 0.4), base + h * 0.35, z);
-        but.castShadow = true;
-        this.root.add(but);
-        this.addStaticBox(cx + sx * (w / 2 + 0.4), base + h * 0.35, z, 0.4, h * 0.35, 0.5);
-        if (i < n - 1) {
-          const wz = z + ((d - 6) / Math.max(1, n - 1)) / 2;
-          const win = new THREE.Mesh(new THREE.PlaneGeometry(1.2, h * 0.42), glassMat);
-          win.position.set(cx + sx * (w / 2 + 0.02), base + h * 0.5, wz);
-          win.rotation.y = sx * Math.PI / 2;
-          const arch = new THREE.Mesh(new THREE.CircleGeometry(0.6, 16, 0, Math.PI), glassMat);
-          arch.position.set(cx + sx * (w / 2 + 0.02), base + h * 0.5 + h * 0.21, wz);
-          arch.rotation.y = sx * Math.PI / 2;
-          this.root.add(win, arch);
-        }
-      }
-    }
-    // Aiuole con fiori ai lati della facciata e alberi attorno all'edificio
-    const planterMat = new THREE.MeshStandardMaterial({ color: 0x9a9283, roughness: 1 });
-    const flowerMat = new THREE.MeshStandardMaterial({ color: 0xd65a7a, roughness: 0.9, flatShading: true });
-    for (const sx of [-1, 1]) {
-      const px = cx + sx * 4.6, pz = faceZ + nz * 1.3;
-      const planter = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.45, 0.9), planterMat);
-      planter.position.set(px, base + 0.225, pz);
-      const flowers = new THREE.Mesh(new THREE.IcosahedronGeometry(0.55, 0), flowerMat);
-      flowers.scale.set(1.3, 0.5, 0.7);
-      flowers.position.set(px, base + 0.55, pz);
-      this.root.add(planter, flowers);
-      this.addStaticBox(px, base + 0.225, pz, 0.8, 0.225, 0.45);
-      this.extraTrees.push([cx + sx * (w / 2 + 3.4), bz - nz * d / 3]);
-      this.extraTrees.push([cx + sx * (w / 2 + 3.4), bz + nz * d / 3]);
-    }
+  /** Un albero in questo punto coprirebbe l'ingresso di una chiesa (la fascia davanti alla facciata, fin oltre la strada)? */
+  hidesEntrance(x, z) {
+    return (this.churchSpots || []).some((c) => {
+      const front = (z - (c.bz + (c.nz * c.d) / 2)) * c.nz;
+      return Math.abs(x - c.cx) < c.w / 2 + 4 && front > -3 && front < 26;
+    });
   }
 
-  /** Alberi aggiunti (chiese, viale della piazza): istanziati, con collider sottile sul tronco. */
+  /** Alberi aggiunti sul retro delle chiese: istanziati, con collider sottile sul tronco. */
   buildExtraTrees() {
     const spots = this.extraTrees.filter(([x, z]) => !this.doors.some((dd) => Math.hypot(dd.x - x, dd.z - z) < 4));
     if (!spots.length) return;
@@ -1797,26 +1763,33 @@ export class CityWorld {
     for (const c of lm.colliders) this.addStaticBox(c.x, c.y, c.z, c.hx, c.hy, c.hz);
     this.collidables.push(...lm.solids);
     const P = PLAZA;
-    // Pavimentazione in pietra con fughe e cordolo
-    const c = makeCanvas(512, 512);
-    const g = c.getContext('2d');
-    g.fillStyle = '#b9ad97';
-    g.fillRect(0, 0, 512, 512);
-    for (let y = 0; y < 512; y += 32) for (let x = (y / 32) % 2 ? -32 : 0; x < 512; x += 64) {
-      const k = 0.9 + ((x * 7 + y * 13) % 17) / 100;
-      g.fillStyle = `rgb(${Math.round(190 * k)},${Math.round(178 * k)},${Math.round(156 * k)})`;
-      g.fillRect(x + 2, y + 2, 60, 28);
+    // Pavimentazione in lastre di pietra (rilievo e ruvidezza in bigmat.js) con toni appena diversi da zona a zona e un
+    // reticolo di fasce più scure ogni 23 m, come nelle grandi piazze italiane
+    const slabs = new THREE.PlaneGeometry(P.half * 2, P.half * 2, 46, 46).rotateX(-Math.PI / 2);
+    const at = slabs.attributes.position, tones = new Float32Array(at.count * 3);
+    for (let i = 0; i < at.count; i++) {
+      const h = Math.sin(at.getX(i) * 12.9898 + at.getZ(i) * 78.233) * 43758.5453, k = 0.86 + (h - Math.floor(h)) * 0.2;
+      tones[i * 3] = k; tones[i * 3 + 1] = k * 0.99; tones[i * 3 + 2] = k * 0.97;
     }
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(P.half / 8, P.half / 8);
-    tex.anisotropy = 8;
-    const paving = new THREE.Mesh(new THREE.PlaneGeometry(P.half * 2, P.half * 2), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8 }));
-    paving.rotation.x = -Math.PI / 2;
+    slabs.setAttribute('color', new THREE.BufferAttribute(tones, 3));
+    const slabMat = BM.pavers(0xaaa294, { size: 3.2, nx: 4, ny: 8, key: 'piazza' });
+    slabMat.vertexColors = true;
+    const paving = new THREE.Mesh(boxUv(slabs), slabMat);
     paving.position.set(P.x, 0.04, P.z);
     paving.receiveShadow = true;
-    this.root.add(paving);
+    const strips = new Batch();
+    const stripMat = BM.pavers(0x77706a, { size: 1.8, nx: 2, ny: 6, key: 'fasce' });
+    stripMat.polygonOffset = true; stripMat.polygonOffsetFactor = -2; stripMat.polygonOffsetUnits = -2;
+    for (let i = -4; i <= 4; i++) {
+      const o = i * 23 - Math.sign(i) * (Math.abs(i) === 4 ? 0.7 : 0);
+      strips.add(stripMat, new THREE.PlaneGeometry(P.half * 2, 1.2).rotateX(-Math.PI / 2), 0, 0, o);
+      strips.add(stripMat, new THREE.PlaneGeometry(1.2, P.half * 2).rotateX(-Math.PI / 2), o, 0, 0);
+    }
+    const bands = new THREE.Group();
+    strips.build(bands, false);
+    for (const m of bands.children) boxUv(m.geometry);
+    bands.position.set(P.x, 0.043, P.z);
+    this.root.add(paving, bands);
     // Strada d'accesso dalla città
     const z0 = -URBAN_HALF + 2, z1 = P.z + P.half - 1;
     const roadTex = asphaltTextures(seededRandom((this.seed ^ 0x9a2a) >>> 0), 4);
@@ -1826,42 +1799,8 @@ export class CityWorld {
     road.receiveShadow = true;
     this.root.add(road);
     // Panchine, aiuole con alberi, lampioni decorativi (con collider) ai bordi della piazza
-    const benchMat = new THREE.MeshStandardMaterial({ color: 0x7a5434, roughness: 0.9 });
     const ironMat = new THREE.MeshStandardMaterial({ color: 0x2c3036, roughness: 0.5, metalness: 0.6 });
-    const planterMat = new THREE.MeshStandardMaterial({ color: 0x8f877a, roughness: 1 });
-    const crownMat = new THREE.MeshStandardMaterial({ color: 0x4d7a3a, roughness: 1, flatShading: true });
-    const edgeR = P.half - 8;
-    for (let i = -3; i <= 3; i++) {
-      for (const [sx, sz] of [[i * 24, -edgeR], [i * 24, edgeR], [-edgeR, i * 24], [edgeR, i * 24]]) {
-        if (Math.abs(sx) < 10 && sz > 0) continue; // ingresso dalla strada (lato sud)
-        const x = P.x + sx, z = P.z + sz;
-        const planter = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.6, 2.2), planterMat);
-        planter.position.set(x, 0.3, z);
-        const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(1.8, 1), crownMat);
-        crown.position.set(x, 3.8, z);
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.22, 3, 6), new THREE.MeshStandardMaterial({ color: 0x5a3f2c, roughness: 1 }));
-        trunk.position.set(x, 2, z);
-        planter.castShadow = crown.castShadow = true;
-        this.root.add(planter, trunk, crown);
-        this.addStaticBox(x, 0.6, z, 1.1, 0.6, 1.1);
-        // Panchina accanto
-        const bx = x + (Math.abs(sz) === edgeR ? 3.2 : 0), bz = z + (Math.abs(sx) === edgeR ? 3.2 : 0);
-        const bench = new THREE.Group();
-        const seat = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.08, 0.5), benchMat);
-        seat.position.y = 0.48;
-        const back = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.45, 0.06), benchMat);
-        back.position.set(0, 0.78, -0.24);
-        bench.add(seat, back);
-        for (const lx of [-0.8, 0.8]) {
-          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.48, 0.45), ironMat);
-          leg.position.set(lx, 0.24, 0);
-          bench.add(leg);
-        }
-        bench.position.set(bx, 0.04, bz);
-        bench.rotation.y = Math.atan2(P.x - bx, P.z - bz);
-        this.root.add(bench);
-      }
-    }
+    this.plazaGreen(P, lm.colliders);
     // Targa con il nome del monumento all'ingresso
     const plateTex = signTexture(`★ ${CITY_STYLE[this.city.id] ? CITY_STYLE[this.city.id].label : 'Monumento'}`, '#f6e7b0', 'rgba(30,24,14,0.95)');
     const plate = new THREE.Mesh(new THREE.PlaneGeometry(6, 1.5), new THREE.MeshBasicMaterial({ map: plateTex, toneMapped: false }));
@@ -1872,6 +1811,29 @@ export class CityWorld {
     this.addStaticBox(P.x + 11, 1.2, P.z + P.half - 2.05, 0.1, 1.2, 0.1);
     this.mapData.plaza = { x: P.x, z: P.z, half: P.half, roadZ0: z0, roadZ1: z1, label: lm.style.label };
     this.mapData.landmarks = [{ x: P.x, z: P.z, type: 'monument', name: `Piazza del Monumento · ${lm.style.label}` }];
+  }
+
+  /**
+   * Verde della piazza: fioriere di pietra con un albero a grappoli di foglie e la panchina accanto, ogni 24 m lungo i bordi.
+   * Restano liberi il lato sud (facciata ed entrata del monumento) e i punti occupati dai muri del monumento.
+   */
+  plazaGreen(P, walls) {
+    const S = new BigSite(this, { id: 'q', x: P.x, z: P.z, base: 0.04, seed: 5309, bounds: { x0: 0, x1: 0, z0: 0, z1: 0 } }), K = streetMats(S), L = 'verde', R = P.half - 8;
+    const stone = BM.ashlar(0xa59d90, { size: 2.4, nx: 2, ny: 5, rough: 0.82, key: 'fioriere' }), cap = BM.concrete(0xb9b3a6, { key: 'skc', size: 3 });
+    const busy = (x, z, r) => walls.some((c) => Math.abs(P.x + x - c.x) < c.hx + r && Math.abs(P.z + z - c.z) < c.hz + r);
+    S.layer(L).reach = 420;
+    for (let i = -3; i <= 3; i++) for (const [x, z] of [[i * 24, -R], [i * 24, R], [-R, i * 24], [R, i * 24]]) {
+      if ((z > 0 && Math.abs(x) < 60) || busy(x, z, 2.6)) continue;
+      S.box(L, stone, x - 1.05, x + 1.05, 0, 0.46, z - 1.05, z + 1.05);
+      for (const e of [-1, 1]) { S.box(L, cap, x - 1.15, x + 1.15, 0.46, 0.56, z + e * 1.15, z + e * 0.87); S.box(L, cap, x + e * 1.15, x + e * 0.87, 0.46, 0.56, z - 0.87, z + 0.87); }
+      S.box(L, K.soil, x - 0.88, x + 0.88, 0.4, 0.5, z - 0.88, z + 0.88);
+      Street.flowerBed(S, L, K, x, 0.5, z, 0.84, 0.3, 26, 700 + Math.round(x * 7 + z)); // aiuola fiorita ai piedi dell'albero
+      S.solid(x - 1.15, x + 1.15, 0, 0.56, z - 1.15, z + 1.15);
+      Street.tree(S, L, K, x, 0.5, z, { h: 6.6, r: 2.1, grate: false });
+      const bx = x + (Math.abs(z) === R ? 3.2 : 0), bz = z + (Math.abs(x) === R ? 3.2 : 0);
+      if (!busy(bx, bz, 1.4)) Street.bench(S, L, K, bx, 0, bz, Math.atan2(-bx, -bz), { len: 1.8, prefix: 'q', place: 'plaza' });
+    }
+    S.finish();
   }
 
   /* ---------- Garage di casa: serranda accanto all'ingresso di casa ---------- */
@@ -2158,6 +2120,18 @@ export class CityWorld {
    * di Cannon-es gestisce poche centinaia di corpi invece di migliaia (fisica molto più leggera e fluida).
    */
   /** Scatola statica (eventualmente ruotata di rotY attorno all'asse verticale), raggruppata per zona. */
+  /**
+   * Panchina su cui ci si siede (benches.js): centro (x, z), quota del terreno `gy` e della seduta `top`, direzione in cui
+   * si guarda da seduti (`facing`, come la rotazione Y della panchina) e lunghezza. Posti a `BENCH_GAP` m l'uno
+   * dall'altro, id stabile per prefisso e ordine di costruzione (uguale per host e ospiti). Nessun uso dell'RNG.
+   */
+  addBench(prefix, x, gy, top, z, facing, len, place = 'park') {
+    const n = this.benchCount[prefix] = (this.benchCount[prefix] || 0) + 1;
+    const b = { id: `${prefix}${n - 1}`, x, z, gy, y: top, f: facing, len, place, seats: benchSeats(len).map((off) => ({ off, npc: false })) };
+    this.benches.push(b);
+    return b;
+  }
+
   addStaticBox(x, y, z, hx, hy, hz, rotY = 0) {
     if (Math.max(hx, hz) > 30) {
       const body = new CANNON.Body({ mass: 0, type: CANNON.Body.STATIC, material: this.staticMaterial });
@@ -2354,7 +2328,7 @@ export class CityWorld {
       p.set(x, y - 0.2, z);
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rng() * Math.PI * 2);
       // Niente alberi su stazione, autodromo, distributori e Motorizzazione (stesse estrazioni: il generatore non cambia)
-      const onStation = stationMask(x, z) > 0.01 || circuitMask(x, z) > 0.01 || fuelMask(x, z) > 0.01 || dmvMask(x, z) > 0.01;
+      const onStation = stationMask(x, z) > 0.01 || circuitMask(x, z) > 0.01 || fuelMask(x, z) > 0.01 || dmvMask(x, z) > 0.01 || airportMask(x, z) > 0.01 || civicMask(x, z) > 0.01;
       sc.setScalar(onStation ? 0 : s);
       m4.compose(p, q, sc);
       trunks.setMatrixAt(i, m4);
@@ -2477,10 +2451,10 @@ export class CityWorld {
       const h = def.h ?? { rich: 12, middle: 18, worker: 11, poor: 16 }[dist.id];
       const style = def.style ?? (dist.id === 'rich' ? 'concrete' : dist.style);
       const bz = cz + nz * (BLOCK / 2 - 4 - d / 2);
-      const faceZ = bz + nz * (d / 2);
+      const faceZ = bz + nz * (d / 2 - (type === 'church' ? CHURCH_BACK : 0));
       if (face === 'south') southDepth = d; else northDepth = d;
 
-      if (type === 'church') this.buildChurch(cx, bz, w, d, h, nz);
+      if (type === 'church') this.buildChurch(cx, bz, w, d, h, nz, type);
       else this.addBuilding(cx, bz, w, d, h, style, dist.id);
       const fdoor = this.addDoor(type, cx, faceZ, def, type === 'church' || type === 'garage' ? 2.6 : 1.8, nz);
 
@@ -2540,53 +2514,14 @@ export class CityWorld {
   }
 
   /** Chiesa: navata in pietra, tetto a capanna, campanile con croce e rosone. */
-  buildChurch(cx, bz, w, d, h, nz) {
-    const stone = new THREE.MeshStandardMaterial({ color: 0xd8cdb6, roughness: 0.9, map: this.stoneTex || (this.stoneTex = noiseTexture(0xd8cdb6, 30, 256, 6, this.rng, true)) });
-    const nave = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), stone);
-    nave.position.set(cx, SIDEWALK_H + h / 2, bz);
-    nave.castShadow = nave.receiveShadow = true;
-    this.root.add(nave);
-    this.collidables.push(nave);
-    this.addStaticBox(cx, SIDEWALK_H + h / 2, bz, w / 2, h / 2, d / 2);
-    // Tetto a capanna
-    const roofShape = new THREE.Shape();
-    roofShape.moveTo(-w / 2 - 0.6, 0);
-    roofShape.lineTo(0, 6);
-    roofShape.lineTo(w / 2 + 0.6, 0);
-    roofShape.closePath();
-    const roofGeo = new THREE.ExtrudeGeometry(roofShape, { depth: d + 1, bevelEnabled: false });
-    roofGeo.translate(0, 0, -(d + 1) / 2);
-    const roof = new THREE.Mesh(roofGeo, new THREE.MeshStandardMaterial({ color: 0x8a3b2a, roughness: 0.8 }));
-    roof.position.set(cx, SIDEWALK_H + h, bz);
-    roof.castShadow = true;
-    this.root.add(roof);
-    // Campanile
-    const tx = cx + w / 2 - 2.5, tz = bz + nz * (d / 2 - 2.5);
-    const tower = new THREE.Mesh(new THREE.BoxGeometry(5, h + 12, 5), stone);
-    tower.position.set(tx, SIDEWALK_H + (h + 12) / 2, tz);
-    tower.castShadow = true;
-    this.root.add(tower);
-    this.collidables.push(tower);
-    const spire = new THREE.Mesh(new THREE.ConeGeometry(3.8, 7, 4), new THREE.MeshStandardMaterial({ color: 0x5a5f66, roughness: 0.6, metalness: 0.3 }));
-    spire.rotation.y = Math.PI / 4;
-    spire.position.set(tx, SIDEWALK_H + h + 12 + 3.5, tz);
-    this.root.add(spire);
-    const crossMat = new THREE.MeshStandardMaterial({ color: 0xd6a73a, metalness: 0.9, roughness: 0.25 });
-    const c1 = new THREE.Mesh(new THREE.BoxGeometry(0.25, 2.2, 0.25), crossMat);
-    c1.position.set(tx, SIDEWALK_H + h + 12 + 8, tz);
-    const c2 = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.25, 0.25), crossMat);
-    c2.position.set(tx, SIDEWALK_H + h + 12 + 8.4, tz);
-    this.root.add(c1, c2);
-    // Rosone sulla facciata
-    const rose = new THREE.Mesh(new THREE.CircleGeometry(1.6, 24), new THREE.MeshStandardMaterial({ color: 0x223355, emissive: 0x6a5acd, emissiveIntensity: 0.6 }));
-    rose.position.set(cx, SIDEWALK_H + h - 3, bz + nz * (d / 2 + 0.03));
-    if (nz < 0) rose.rotation.y = Math.PI;
-    this.windowMaterials.push(rose.material);
-    this.root.add(rose);
-    this.mapData.buildings.push({ x: cx, z: bz, w, d, district: 'church' });
-    // Dettagli architettonici, alberi e aiuole vengono aggiunti dopo la costruzione della città
-    // (decorateChurch): qui niente generatore casuale, così la città resta identica.
-    (this.churchSpots || (this.churchSpots = [])).push({ cx, bz, w, d, h, nz });
+  buildChurch(cx, bz, w, d, h, nz, type) {
+    // La texture non si usa più, ma prende numeri dal generatore della città: senza, cambierebbero i palazzi dei salvataggi
+    if (!this.stoneTex) this.stoneTex = noiseTexture(0xd8cdb6, 30, 256, 6, this.rng, true);
+    // Facciata arretrata di CHURCH_BACK (la cattedrale anche sul retro): spazio per gradini, colonne e passanti
+    const cut = type === 'cathedral' ? 0 : CHURCH_BACK, D = d - CHURCH_BACK * 2 + cut, z = bz - (nz * cut) / 2;
+    this.mapData.buildings.push({ x: cx, z, w, d: D, district: 'church' });
+    // L'edificio nasce a città finita (buildSacredSites → citychurch.js): qui niente altro generatore casuale
+    (this.churchSpots || (this.churchSpots = [])).push({ type, name: BUILDING_TYPES[type].name, cx, bz: z, w, d: D, h, nz, base: SIDEWALK_H });
   }
 
   /** Officina meccanica: capannone con serrande, piazzale e pneumatici impilati. */
@@ -2616,6 +2551,12 @@ export class CityWorld {
 
   /** Porta accessibile: battente, telaio, pensilina, lampada, insegna e anello luminoso a terra. */
   addDoor(type, x, faceZ, def, doorW = 1.8, nz = 1) {
+    if (!def.own) this.doorMesh(type, x, faceZ, def, doorW, nz); // own = l'edificio ha già il suo portale (chiese)
+    return this.registerDoor(type, x, faceZ, def, nz);
+  }
+
+  /** Porta con telaio, pensilina, lampada e insegna. */
+  doorMesh(type, x, faceZ, def, doorW, nz) {
     const g = new THREE.Group();
     const wood = new THREE.MeshStandardMaterial({ color: type === 'hospital' ? 0x9fb3bd : 0x4a3324, roughness: 0.55, metalness: type === 'hospital' ? 0.4 : 0 });
     const frameMat = new THREE.MeshStandardMaterial({ color: 0x24262a, roughness: 0.4, metalness: 0.5 });
@@ -2648,12 +2589,15 @@ export class CityWorld {
     g.position.set(x, SIDEWALK_H, faceZ);
     if (nz < 0) g.rotation.y = Math.PI;
     this.root.add(g);
+  }
 
+  /** Punto d'ingresso: cerchio luminoso a terra e voce tra le porte del gioco. */
+  registerDoor(type, x, faceZ, def, nz) {
     // Indicatore luminoso discreto a terra
     const ringMat = new THREE.MeshBasicMaterial({ color: 0xf0b43c, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending });
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.68, 48), ringMat);
     ring.rotation.x = -Math.PI / 2;
-    ring.position.set(x, SIDEWALK_H + 0.02, faceZ + nz * 1.2);
+    ring.position.set(x, SIDEWALK_H + (def.own ? 0.12 : 0.02), faceZ + nz * 1.2);
     ring.renderOrder = 2;
     this.root.add(ring);
     this.doorRings.push(ring);
@@ -2785,14 +2729,14 @@ export class CityWorld {
     const crowns = new THREE.InstancedMesh(crownGeo, new THREE.MeshStandardMaterial({ color: 0x4d7a3a, roughness: 1, flatShading: true }), this.treeSpots.length);
     const col = new THREE.Color();
     this.treeSpots.forEach(([x, z], i) => {
-      const sc = 0.8 + rng() * 0.5;
+      const hide = this.hidesEntrance(x, z), sc = (0.8 + rng() * 0.5) * (hide ? 0 : 1);
       p.set(x, SIDEWALK_H, z);
       q.setFromAxisAngle(yAxis, rng() * Math.PI * 2);
       m4.compose(p, q, new THREE.Vector3(sc, sc, sc));
       trunks.setMatrixAt(i, m4);
       crowns.setMatrixAt(i, m4);
       crowns.setColorAt(i, col.setHSL(0.25 + rng() * 0.08, 0.45, 0.28 + rng() * 0.1));
-      this.addStaticBox(x, SIDEWALK_H + 1.5, z, 0.3, 1.5, 0.3);
+      if (!hide) this.addStaticBox(x, SIDEWALK_H + 1.5, z, 0.3, 1.5, 0.3);
     });
     trunks.castShadow = crowns.castShadow = true;
     crowns.receiveShadow = true;
@@ -2862,40 +2806,25 @@ export class CityWorld {
     carSpots.length = 0;
     carSpots.push(...decor);
     this.clearRoundaboutArms([...this.parkingSpots, ...carSpots]);
-    const bodyGeo = new THREE.BoxGeometry(1.85, 0.75, 4.3);
-    bodyGeo.translate(0, 0.7, 0);
-    const cabinGeo = new THREE.BoxGeometry(1.6, 0.6, 2.2);
-    cabinGeo.translate(0, 1.36, -0.2);
-    const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.25, 12);
-    wheelGeo.rotateZ(Math.PI / 2);
-    const carBodies = new THREE.InstancedMesh(bodyGeo, new THREE.MeshStandardMaterial({ roughness: 0.35, metalness: 0.5 }), carSpots.length);
-    const cabins = new THREE.InstancedMesh(cabinGeo, new THREE.MeshStandardMaterial({ color: 0x1d2630, roughness: 0.15, metalness: 0.6 }), carSpots.length);
-    const wheels = new THREE.InstancedMesh(wheelGeo, new THREE.MeshStandardMaterial({ color: 0x161616, roughness: 0.8 }), carSpots.length * 4);
+    // Carrozzerie vere, istanziate con quelle del traffico (fleet.js): qui posizione, modello, colore e corpo fisico.
+    // Il modello dipende dalla posizione, senza estrazioni in più dal generatore della città.
     const carColors = [0xb3121d, 0x1d3f8f, 0xe8e8e8, 0x222222, 0x8a8f96, 0x2f6b3f, 0xd9a62b, 0x5b2a6e];
-    const wheelOffsets = [[-0.95, 1.35], [0.95, 1.35], [-0.95, -1.35], [0.95, -1.35]];
-    const tmpM = new THREE.Matrix4();
-    carSpots.forEach(([x, z, rot], i) => {
-      p.set(x, 0, z);
-      q.setFromAxisAngle(yAxis, rot);
-      m4.compose(p, q, one);
-      carBodies.setMatrixAt(i, m4);
-      cabins.setMatrixAt(i, m4);
-      carBodies.setColorAt(i, col.set(carColors[Math.floor(rng() * carColors.length)]));
-      wheelOffsets.forEach(([wx, wz], k) => {
-        tmpM.makeTranslation(wx, 0.34, wz);
-        wheels.setMatrixAt(i * 4 + k, m4.clone().multiply(tmpM));
-      });
-      // Corpo fisico orientato
+    const carModels = ['utilitaria', 'berlina', 'utilitaria', 'suv', 'berlina', 'utilitaria', 'berlina', 'suv', 'utilitaria', 'sportiva'];
+    this.parkedDecor = [];
+    for (const [x, z, rot] of carSpots) {
+      const color = carColors[Math.floor(rng() * carColors.length)];
+      const model = carModels[Math.floor((((Math.sin(x * 7.13 + z * 3.71) * 9731.7) % 1) + 1) % 1 * carModels.length)];
+      const s = SPECS[VEHICLE_MODELS[model].kind], turned = Math.abs(Math.sin(rot)) > 0.5;
+      this.parkedDecor.push({ model, color, x, z, rot });
+      // Corpo fisico orientato, grande quanto la carrozzeria
       const body = new CANNON.Body({ mass: 0, type: CANNON.Body.STATIC, material: this.staticMaterial });
-      body.addShape(new CANNON.Box(new CANNON.Vec3(0.95, 0.8, 2.15)));
-      body.position.set(x, 0.8, z);
+      body.addShape(new CANNON.Box(new CANNON.Vec3(s.wid / 2, s.h / 2, s.len / 2)));
+      body.position.set(x, s.h / 2, z);
       body.quaternion.setFromEuler(0, rot, 0);
       this.physics.addBody(body);
       this.bodies.push(body);
-      this.mapData.buildings.push({ x, z, w: Math.abs(Math.sin(rot)) > 0.5 ? 4.3 : 1.9, d: Math.abs(Math.sin(rot)) > 0.5 ? 1.9 : 4.3, district: 'car' });
-    });
-    carBodies.castShadow = cabins.castShadow = true;
-    this.root.add(carBodies, cabins, wheels);
+      this.mapData.buildings.push({ x, z, w: turned ? s.len : s.wid, d: turned ? s.wid : s.len, district: 'car' });
+    }
 
     /* Panchine nei parchi */
     for (const [x, z, rot] of this.benchSpots) {
@@ -2914,6 +2843,7 @@ export class CityWorld {
       g.position.set(x, SIDEWALK_H, z);
       g.rotation.y = rot;
       this.root.add(g);
+      this.addBench('p', x, SIDEWALK_H, SIDEWALK_H + 0.52, z, rot, 1.8, 'park');
     }
   }
 
@@ -3028,8 +2958,8 @@ export class CityWorld {
         const def = BUILDING_TYPES[feature];
         const bz = cz + BLOCK / 2 - 4 - def.d / 2;
         if (feature === 'workshop') this.buildWorkshop(cx, bz, def);
-        else this.buildChurch(cx, bz, def.w, def.d, def.h, 1);
-        this.addDoor(feature, cx, bz + def.d / 2, def, feature === 'workshop' ? 2.2 : 2.6, 1);
+        else this.buildChurch(cx, bz, def.w, def.d, def.h, 1, feature);
+        this.addDoor(feature, cx, bz + def.d / 2 - (feature === 'workshop' ? 0 : CHURCH_BACK), def, feature === 'workshop' ? 2.2 : 2.6, 1);
         continue;
       }
       if (park) {
@@ -3136,11 +3066,12 @@ export class CityWorld {
     const tMat = new THREE.MeshStandardMaterial({ color: 0x5a3f2c, roughness: 1 });
     const cMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true });
     inst(trunkGeo, tMat, trees, (im, [x, z], i) => {
-      p.set(x, SIDEWALK_H, z); q.identity(); sc.set(1, 1, 1); m4.compose(p, q, sc); im.setMatrixAt(i, m4);
-      this.addStaticBox(x, SIDEWALK_H + 1.5, z, 0.25, 1.5, 0.25);
+      const hide = this.hidesEntrance(x, z);
+      p.set(x, SIDEWALK_H, z); q.identity(); sc.setScalar(hide ? 0 : 1); m4.compose(p, q, sc); im.setMatrixAt(i, m4);
+      if (!hide) this.addStaticBox(x, SIDEWALK_H + 1.5, z, 0.25, 1.5, 0.25);
     }).castShadow = true;
     inst(crownGeo, cMat, trees, (im, [x, z], i) => {
-      p.set(x, SIDEWALK_H, z); q.setFromAxisAngle(yAxis, i * 1.7); sc.setScalar(0.85 + ((i * 37) % 10) / 20); m4.compose(p, q, sc); im.setMatrixAt(i, m4);
+      p.set(x, SIDEWALK_H, z); q.setFromAxisAngle(yAxis, i * 1.7); sc.setScalar(this.hidesEntrance(x, z) ? 0 : 0.85 + ((i * 37) % 10) / 20); m4.compose(p, q, sc); im.setMatrixAt(i, m4);
       im.setColorAt(i, col.setHSL(0.24 + ((i * 13) % 10) / 120, 0.45, 0.3));
     }).castShadow = true;
     // Lampioni di quartiere
@@ -3199,6 +3130,8 @@ export class CityWorld {
   /* ---------- Query ---------- */
   getDistrictAt(x, z) {
     if (Math.abs(x - PLAZA.x) < PLAZA.half + 4 && Math.abs(z - PLAZA.z) < PLAZA.half + 4) return DISTRICTS.plaza;
+    if (this.airportDistrict && x > AIRPORT.fence.x0 && x < AIRPORT.fence.x1 && z > AIRPORT.z0) return this.airportDistrict;
+    if (this.civicDistrict && x > CIVIC.x0 && x < CIVIC.x1 && z < CIVIC.z0 && z > -562) return this.civicDistrict;
     if (this.stationDistrict && x > STATION.cx0 - 6 && x < STATION.cx1 + 6 && z > STATION.platZ1 - 10 && z < STATION.courtZ1 + 6) return this.stationDistrict;
     if (this.circuitDistrict && x > CIRCUIT.x0 && x < CIRCUIT.x1 && z > CIRCUIT.z0 && z < CIRCUIT.z1 + 2) return this.circuitDistrict;
     if (Math.abs(x - SPORTS_PARK.x) < SPORTS_PARK.hx + 4 && Math.abs(z - SPORTS_PARK.z) < SPORTS_PARK.hz + 4) return DISTRICTS.sport;
@@ -3233,8 +3166,14 @@ export class CityWorld {
   }
 
   /** Punto esterno davanti alla porta (dove ricompare il giocatore uscendo). */
+  /** Dove ti ritrovi uscendo da una porta (y = altezza del pavimento davanti alla porta, 0 al livello della strada). */
   doorExitSpot(door) {
-    return { x: door.x + door.nx * 1.7, z: door.z + door.nz * 1.7, facing: Math.atan2(door.nx, door.nz) };
+    return { x: door.x + door.nx * 1.7, y: door.y || 0, z: door.z + door.nz * 1.7, facing: Math.atan2(door.nx, door.nz) };
+  }
+
+  /** Dove si ferma un taxi per una porta: davanti all'uscita o, se la porta è in cima a una scalinata, ai suoi piedi. */
+  doorStop(door) {
+    return door.stop ? { x: door.stop.x, y: 0, z: door.stop.z, facing: Math.PI } : this.doorExitSpot(door);
   }
 
   setVisible(v) {
@@ -3265,6 +3204,8 @@ export class CityWorld {
     if (this.station) this.station.dispose();
     if (this.circuit) this.circuit.dispose();
     if (this.fuel) this.fuel.dispose();
+    if (this.airport) this.airport.dispose();
+    if (this.civic) this.civic.dispose();
     for (const b of this.bodies) this.physics.removeBody(b);
     this.bodies.length = 0;
     this.scene.remove(this.root);
@@ -3327,7 +3268,7 @@ export class DayCycle {
     Object.assign(this.sun.shadow.camera, { left: -s, right: s, top: s, bottom: -s, near: 1, far: 400 });
     this.sun.shadow.bias = -0.0003;
     this.sun.shadow.normalBias = 0.035;
-    this.shadowHalf = s;
+    this.shadowHalf = this.shadowSpan = s;
     scene.add(this.sun, this.sun.target);
     this.fog = new THREE.Fog(0xcfe3f5, 60, 420);
     scene.fog = this.fog;
@@ -3381,6 +3322,11 @@ export class DayCycle {
     this.indoor = false;
     this.shadowsEnabled = true;
     this.pmrem = null;
+    // Qualità grafica (graphics-quality.js): riflessi del cielo, passo di aggiornamento della mappa d'ambiente,
+    // distanza della nebbia
+    this.reflections = true;
+    this.envStep = 0.05;
+    this.fogScale = 1;
   }
 
   /** Riflessi PBR: mappa d'ambiente generata dal cielo (aggiornata quando cambia la luce). */
@@ -3399,6 +3345,7 @@ export class DayCycle {
     light.position.y = 8;
     indoor.add(light);
     this.indoorEnv = this.pmrem.fromScene(indoor, 0.04);
+    for (const m of indoor.children) { m.geometry.dispose(); m.material.dispose(); }
     this.envTarget = null;
     this.lastEnvDay = -1;
     this.lastEnvDusk = -1;
@@ -3407,11 +3354,17 @@ export class DayCycle {
   updateEnvironment(day, dusk) {
     if (!this.pmrem) return;
     if (this.indoor) {
-      this.scene.environment = this.indoorEnv.texture;
+      this.scene.environment = this.envOverride || this.indoorEnv.texture; // envOverride: aereo in volo visto da fuori
       this.lastEnvDay = -1;
       return;
     }
-    if (this.envTarget && Math.abs(day - this.lastEnvDay) < 0.05 && Math.abs(dusk - this.lastEnvDusk) < 0.08) {
+    if (!this.reflections) {
+      // Riflessi spenti: niente mappa d'ambiente all'aperto (più luce emisferica in applySky)
+      this.scene.environment = null;
+      this.lastEnvDay = -1;
+      return;
+    }
+    if (this.envTarget && Math.abs(day - this.lastEnvDay) < this.envStep && Math.abs(dusk - this.lastEnvDusk) < this.envStep * 1.6) {
       this.scene.environment = this.envTarget.texture;
       return;
     }
@@ -3469,7 +3422,7 @@ export class DayCycle {
     const lightDir = sunUp ? this._dir : this._dir.clone().negate().setY(Math.abs(this._dir.y) + 0.3).normalize();
     this._lightM.lookAt(this._origin, lightDir, this._up);
     this._lightInv.copy(this._lightM).invert();
-    const texel = (this.shadowHalf * 2) / this.sun.shadow.mapSize.x;
+    const texel = (this.shadowSpan * 2) / this.sun.shadow.mapSize.x;
     this._snap.set(focus.x, focus.y, focus.z).applyMatrix4(this._lightInv);
     this._snap.x = Math.round(this._snap.x / texel) * texel;
     this._snap.y = Math.round(this._snap.y / texel) * texel;
@@ -3510,8 +3463,10 @@ export class DayCycle {
     sky.sunDir.value.copy(this._dir);
     sky.sunColor.value.setRGB(1, 0.85 + day * 0.1, 0.7 + day * 0.2).multiplyScalar(day > 0.02 ? 1 : 0);
     this.fog.color.copy(this._bottom);
-    this.fog.near = 90;
-    this.fog.far = 750 + day * 950;
+    // Nebbia legata all'ora: più vicina di notte e con la foschia dell'alba e del tramonto; il preset grafico la
+    // allontana o l'avvicina (fogScale)
+    this.fog.near = 90 * this.fogScale;
+    this.fog.far = (750 + day * 950) * (1 - dusk * 0.18) * this.fogScale;
     // Il cielo (con le stelle) è centrato sul giocatore: niente bordi visibili ai margini della mappa
     this.world.sky.position.set(focus.x, 0, focus.z);
     this.starMat.opacity = THREE.MathUtils.clamp((0.45 - day) * 2.2, 0, 0.9);
@@ -3520,7 +3475,7 @@ export class DayCycle {
     this.sun.color.setRGB(1, 0.75 + day * 0.2, 0.55 + day * 0.35);
     if (!sunUp) this.sun.color.set(0x8fa6d8);
     // Con la mappa d'ambiente attiva la luce emisferica serve meno
-    this.hemi.intensity = this.pmrem ? 0.18 + day * 0.5 : 0.35 + day * 0.85;
+    this.hemi.intensity = this.pmrem && this.reflections ? 0.18 + day * 0.5 : 0.35 + day * 0.85;
     this.hemi.color.copy(this._top).lerp(this._white, 0.4);
     // Finestre e lampioni accesi di sera
     const night = 1 - day;
@@ -3564,13 +3519,13 @@ export class DayCycle {
     this.lampLights.forEach((l, i) => {
       const p = lamps && lamps[i];
       if (p) l.position.copy(p);
-      l.intensity = p ? k : 0;
+      l.intensity = p ? k * (p.k ?? 1) : 0;
     });
     const dir = L.elev > -0.05 ? this._dir : this._pdir.copy(this._dir).negate().setY(Math.abs(this._dir.y) + 0.3).normalize();
     this.sun.target.position.copy(at);
     this.sun.position.copy(at).addScaledVector(dir, 150);
     this.portalMatrices();
-    if (this.envTarget) this.scene.environment = this.envTarget.texture;
+    this.scene.environment = this.envTarget && this.reflections ? this.envTarget.texture : null;
     return exposure;
   }
 
@@ -3623,6 +3578,8 @@ export class DayCycle {
       const pts = this.world.lampPoints;
       const best = [];
       for (const p of pts) {
+        // Dentro i grandi edifici ogni punto luce vale solo sul suo piano
+        if (p.y0 !== undefined && (focus.y < p.y0 || focus.y > p.y1)) continue;
         const d = (p.x - focus.x) ** 2 + (p.z - focus.z) ** 2;
         if (d > 70 * 70) continue;
         best.push([d, p]);
@@ -3632,19 +3589,49 @@ export class DayCycle {
         const b = best[i];
         if (b) l.position.copy(b[1]);
         l.userData.active = !!b;
+        l.userData.k = b && b[1].k !== undefined ? b[1].k : 1; // punti luce più deboli sotto le coperture chiare
       });
     }
     const k = on ? 38 * Math.min(1, (night - 0.35) * 2.5) : 0;
-    for (const l of this.lampLights) l.intensity = l.userData.active ? k : 0;
+    for (const l of this.lampLights) l.intensity = l.userData.active ? k * l.userData.k : 0;
   }
 
-  setShadows(enabled, size = 2048) {
+  /** Ombre: accese o spente, risoluzione della shadow map e metà del lato coperto attorno al giocatore (m). */
+  setShadows(enabled, size = 2048, range = 70) {
     this.shadowsEnabled = enabled;
     this.sun.castShadow = enabled && !this.indoor;
     if (this.sun.shadow.mapSize.x !== size) {
       this.sun.shadow.mapSize.set(size, size);
       if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
     }
+    if (range !== this.shadowHalf) {
+      this.shadowHalf = range;
+      this.fitShadows();
+    }
+  }
+
+  /** Primo piano (valigia o cassetto aperto): la shadow map copre solo `range` metri attorno al giocatore, null = normale. */
+  setCloseShadows(range = null) {
+    if ((this.shadowClose || null) === range) return;
+    this.shadowClose = range;
+    this.fitShadows();
+  }
+
+  fitShadows() {
+    const sh = this.sun.shadow, r = this.shadowSpan = this.shadowClose ? Math.min(this.shadowClose, this.shadowHalf) : this.shadowHalf;
+    Object.assign(sh.camera, { left: -r, right: r, top: r, bottom: -r });
+    sh.camera.updateProjectionMatrix();
+    // Stessa nitidezza per texel: il bias normale segue la dimensione del texel (da vicino servono ombre di contatto)
+    sh.normalBias = 0.035 * (r / 70) * (2048 / sh.mapSize.x) ** 0.5;
+    sh.bias = this.shadowClose ? -0.00001 : -0.0003;
+  }
+
+  /** Riflessi PBR del cielo all'aperto (mappa d'ambiente) e passo di aggiornamento quando cambia la luce. */
+  setReflections(on, step = 0.05) {
+    this.envStep = step;
+    if (on === this.reflections) return;
+    this.reflections = on;
+    this.lastEnvDay = -1;
   }
 
   dispose() {
@@ -3655,6 +3642,7 @@ export class DayCycle {
     this.scene.environment = null;
     if (this.envTarget) this.envTarget.dispose();
     if (this.indoorEnv) this.indoorEnv.dispose();
+    if (this.envScene) { for (const m of this.envScene.children) m.geometry.dispose(); this.envGround.material.dispose(); }
     if (this.pmrem) this.pmrem.dispose();
   }
 }

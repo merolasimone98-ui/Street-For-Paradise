@@ -3,13 +3,14 @@
 // mezzo (raycast sui corpi statici); di notte si vede meno lontano. Un rumore forte (spari, antifurto, motosega) fa
 // girare chi è nel raggio del rumore. Il testimone più vicino si ferma, prende il telefono e chiama il 112: dopo
 // qualche secondo la polizia arriva sul luogo del reato. Se il testimone finisce a terra prima di finire la chiamata,
-// chiama un altro testimone (se c'è) o lui stesso quando si rialza; la vittima di uno sparo chiama appena si rialza.
+// chiama un altro testimone (se c'è) o lui stesso quando si rialza; la vittima di uno sparo o di un investimento
+// chiama appena si rialza (chi hai investito non chiama se ti fermi a soccorrerlo: forgive).
 // Una volante o un agente che ti vede fa scattare subito le stelle. Nell'HUD: «Un testimone chiama la polizia» con
 // la barra della chiamata, oppure «Nessun testimone».
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { GROUPS } from './playerstate.js';
-import { makeHeldItem, holdNodeFor } from './characters.js';
+import { makeHeldItem, mountHeld } from './characters.js';
 import { disposeObject3D, $ } from './ui.js';
 
 const RANGE_DAY = 55; // un passante ti nota fino a questa distanza di giorno
@@ -33,7 +34,7 @@ export class WitnessService {
   constructor(game) {
     this.game = game;
     this.call = null; // { kind: 'npc' | 'car', who, t, total, stars, reason, pos, phone }
-    this.victim = null; // { npc, stars, reason, pos }: chiama quando si rialza
+    this.victim = null; // { npc, stars, reason, pos, t }: chiama quando si rialza (t = entro quanti secondi, se sei al chiuso)
     this.clearT = 0;
     this.toastT = 0;
     this.toastText = '';
@@ -77,14 +78,25 @@ export class WitnessService {
       this.panic(at, noise);
       return 'call';
     }
-    if (victim && victim.downT > 0) {
-      if (!this.victim || stars >= this.victim.stars) this.victim = { npc: victim, stars, reason, pos: at };
+    // Senzatetto, spacciatori e fedeli della processione non chiamano: solo i passanti
+    if (victim && victim.downT > 0 && this.around(victim)) {
+      if (!this.victim || stars >= this.victim.stars) this.victim = { npc: victim, stars, reason, pos: at, t: victim.downT + CALL_FOOT[1] };
       this.panic(at, noise);
       return 'call';
     }
     this.panic(at, noise);
     this.clearT = CLEAR_SHOW;
     return 'none';
+  }
+
+  /** Chi può telefonare: i passanti e chi è venuto a comprare un tuo veicolo (buyers.js). */
+  around(n) { const g = this.game; return !!g.npcs && (g.npcs.pedestrians.includes(n) || (!!g.market && g.market.people().includes(n))); }
+
+  /** Ti sei fermato a soccorrere chi hai investito: non chiama più la polizia. Ritorna true se stava per farlo. */
+  forgive(npc) {
+    if (!this.victim || this.victim.npc !== npc) return false;
+    this.victim = null;
+    return true;
   }
 
   /** Chi sente il rumore scappa (chi sta telefonando resta fermo al telefono). */
@@ -101,7 +113,7 @@ export class WitnessService {
       if (o.state === 'return' || Math.hypot(o.pos.x - at.x, o.pos.z - at.z) > 60) continue;
       if (pol.officerSees(o, at)) return true;
     }
-    return false;
+    return !!this.game.patrols && this.game.patrols.sees(at); // pattuglie di passaggio e posti di blocco
   }
 
   /** Testimone più vicino che ti vede: passanti (non a terra) e automobilisti del traffico. */
@@ -123,9 +135,8 @@ export class WitnessService {
       consider('npc', n, n.pos.x, n.pos.y, n.pos.z, n.facing, FOV_FOOT, 1.6);
     }
     for (const c of g.traffic ? g.traffic.cars : []) {
-      if (!c.v || !c.v.body || !c.v.mesh.visible) continue;
-      const p = c.v.body.position;
-      consider('car', c, p.x, 0, p.z, c.heading, FOV_DRIVER, 1.25);
+      if (!c.pts.length || c.own) continue; // le pattuglie ti vedono per conto loro (policeSees)
+      consider('car', c, c.x, 0, c.z, c.heading, FOV_DRIVER, 1.25);
     }
     cands.sort((a, b) => a.d - b.d);
     // Linea di vista solo per i candidati, dal più vicino: il primo che ti vede chiama
@@ -156,7 +167,7 @@ export class WitnessService {
       n.reactPose = 'call';
       n.reactLook = { x: at.x, z: at.z };
       call.phone = makeHeldItem('phone');
-      holdNodeFor(n.mesh, 'phone').add(call.phone);
+      mountHeld(n.mesh, 'phone', call.phone);
       this.toastText = `👁 ${n.name} ti ha visto e chiama la polizia!`;
     } else this.toastText = '👁 Un automobilista ti ha visto e chiama la polizia!';
     this.toastT = TOAST_DELAY;
@@ -186,19 +197,19 @@ export class WitnessService {
     if (c) {
       if (c.kind === 'npc') {
         const n = c.who;
-        const gone = !g.npcs || !g.npcs.pedestrians.includes(n);
+        const gone = !this.around(n);
         if (gone || n.downT > 0) {
           // Il testimone è finito a terra: chiama un altro (se c'è) o lui stesso appena si rialza
           this.endCall();
           const other = this.findWitness(c.pos, 0, [n]);
           if (other) this.startCall(other, c.stars, c.reason, c.pos);
-          else if (!gone) this.victim = { npc: n, stars: c.stars, reason: c.reason, pos: c.pos };
+          else if (!gone) this.victim = { npc: n, stars: c.stars, reason: c.reason, pos: c.pos, t: n.downT + CALL_FOOT[1] };
         } else {
           n.fleeT = 0;
           n.reactT = Math.max(n.reactT, c.t + 0.3);
           n.reactPose = 'call';
         }
-      } else if (!c.who.v || !c.who.v.mesh.visible) {
+      } else if (!g.traffic || !g.traffic.cars.includes(c.who) || c.who.d > 200) {
         // L'auto del testimone è uscita dalla zona del traffico: la chiamata arriva lo stesso
         c.t = Math.min(c.t, 0.5);
       }
@@ -212,10 +223,15 @@ export class WitnessService {
     }
     if (!this.call && this.victim) {
       const v = this.victim;
-      if (!g.npcs || !g.npcs.pedestrians.includes(v.npc)) this.victim = null;
+      v.t -= dt;
+      if (!this.around(v.npc)) this.victim = null;
       else if (!(v.npc.downT > 0)) {
         this.victim = null;
         this.startCall({ kind: 'npc', who: v.npc }, v.stars, v.reason, v.pos);
+      } else if (g.interior && v.t <= 0) {
+        // Sei entrato in un edificio e fuori i passanti sono fermi: la chiamata arriva lo stesso
+        this.victim = null;
+        g.police.report(v.stars, v.reason, { pos: v.pos, by: 'witness' });
       }
     }
     if (this.toastT > 0) {

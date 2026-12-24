@@ -1,12 +1,22 @@
 // Sport in città: Centro Polisportivo (nuoto, tennis, calcetto, basket, pallavolo, scherma) e Stadio da Calcio
 // con il nome reale dello stadio della città. Tornei settimanali + domenicali contro bot (Facile/Media/Difficile),
-// premi in denaro e Aura ai primi 3, premiazione sul podio con medaglie.
+// premi in denaro e Aura ai primi 3, premiazione sul podio con medaglie. In multiplayer: corsie e canestri liberi
+// dagli amici (nessuno si sovrappone), sfide uno contro uno a nuoto, basket e tennis (duel.js) e podio a turno.
 import { audio } from './audio.js';
 import { formatMoney } from './birthdata.js';
 import { localFirstName, localSurname } from './names.js';
 import { fadeTo } from './ui.js';
 import { playArcade } from './sportgames.js';
-import { SwimRace, BasketContest, PodiumCeremony, TvIntro } from './sportscenes.js';
+import { SwimRace, BasketContest, PodiumCeremony, TvIntro, friendLanes, friendHoops, LANE_ORDER, HOOP_SLOTS } from './sportscenes.js';
+import { multiplayer } from './multiplayer.js';
+import { friendsHere, slotHolder, idRank } from './slots.js';
+import { DUEL_SPORTS, DUEL_RECORDS_MAX, duelInfo, duelRecordHtml, duelVsHtml, SportsFriends } from './duel.js';
+
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+/** Posto del podio occupato durante la premiazione (gli amici aspettano il loro turno). */
+const PODIUM_SLOT = 'pd:0';
+/** Chiave del testa a testa con un amico nel salvataggio (mai una proprietà speciale degli oggetti). */
+const duelKey = (name) => `p:${String(name || '').slice(0, 24).toLowerCase()}`;
 
 /** Sport e giorno del torneo settimanale (0 = domenica, 1 = lunedì…). La domenica c'è il torneo di tutti gli sport. */
 export const SPORTS = {
@@ -37,7 +47,7 @@ export const TOURNAMENT_PRIZES = {
 export const TOURNAMENT_AURA = [5, 3, 1];
 
 export { STADIUMS, stadiumFor } from './stadiums.js';
-import { stadiumFor } from './stadiums.js';
+import { stadiumFor, teamName } from './stadiums.js';
 
 /** Numero di giorno di gioco del lunedì della settimana corrente (chiave per i limiti settimanali). */
 export function weekKey(day, date) {
@@ -86,6 +96,8 @@ export class SportsCenter {
     this.busy = false;
     this.scene3d = null; // gara/cerimonia 3D in corso (update ogni fotogramma)
     this.disposed = false;
+    // Amici che nuotano o tirano a canestro nella stessa sala (solo con una stanza multiplayer)
+    this.friends = venue === 'sports' && interior.pool ? new SportsFriends(game, interior) : null;
   }
 
   get stadium() {
@@ -104,6 +116,7 @@ export class SportsCenter {
     const today = g.today();
     const list = tournamentsToday(today, this.venue);
     const ids = Object.keys(SPORTS).filter((id) => SPORTS[id].venue === this.venue && (!only || only.includes(id)));
+    const friends = this.venue === 'sports' && friendsHere(g).length > 0; // amici nella sala: si possono sfidare
     const rows = ids.map((id) => {
       const s = SPORTS[id];
       const t = list.find((x) => x.sport === id);
@@ -113,24 +126,87 @@ export class SportsCenter {
       if (t && !done) action = `<button class="btn-solid small" data-act="join" data-s="${id}">Iscriviti al torneo ${t.kind}</button>`;
       else if (t && done) action = '<span class="muted">Torneo di oggi già disputato</span>';
       else action = '<span class="muted">Nessun torneo oggi</span>';
+      const duel = friends && DUEL_SPORTS.includes(id) ? `<button class="btn-ghost small duel-btn" data-act="duel" data-s="${id}">⚔️ <span>Sfida</span></button>` : '';
       return `<div class="shop-row">
         <div class="shop-icon">${s.icon}</div>
         <div class="shop-info"><b>${s.name}</b><span>${s.desc}</span><span class="muted">${when}</span></div>
-        <div class="sport-acts">${action}<button class="btn-ghost small" data-act="train" data-s="${id}">Allenamento</button></div>
+        <div class="sport-acts">${action}<button class="btn-ghost small" data-act="train" data-s="${id}">Allenamento</button>${duel}</div>
       </div>`;
     }).join('');
     const m = st.sports.medals;
     const title = this.venue === 'stadium' ? `${this.stadium.name} · Segreteria tornei` : 'Centro Polisportivo · Segreteria';
+    const hint = friends ? `<p class="duel-hint"><span>⚔️</span> <span>Ci sono amici qui: sfidali a nuoto, basket o tennis.</span></p>` : '';
     g.dialogs.show({
       title,
       subtitle: `Oggi è ${WEEKDAYS[today.getDay()]}. Premi ai primi 3: denaro (in base alla difficoltà) e Aura (+5 / +3 / +1). Medagliere: 🥇 ${m.gold} · 🥈 ${m.silver} · 🥉 ${m.bronze}`,
       wide: true,
-      body: `<div class="shop-list">${rows}</div>`,
+      body: `${hint}<div class="shop-list">${rows}</div>${this.duelRecords()}`,
       handlers: {
         join: (d) => this.chooseDifficulty(d.s, true),
         train: (d) => this.chooseDifficulty(d.s, false),
+        duel: (d) => this.pickFriend(d.s),
       },
     });
+  }
+
+  /** Testa a testa con gli amici sfidati (dal salvataggio), i più recenti per primi. */
+  duelRecords() {
+    if (this.venue !== 'sports') return '';
+    const list = Object.values(this.game.state.sports.duels || {})
+      .filter((r) => r && typeof r === 'object' && typeof r.name === 'string')
+      .sort((a, b) => (b.t | 0) - (a.t | 0)).slice(0, 6);
+    if (!list.length) return '';
+    const rows = list.map((r) => `<div class="duel-rec-row"><b data-notr>${esc(r.name)}</b>${duelRecordHtml(r)}</div>`).join('');
+    return `<div class="duel-records"><h4>Sfide con gli amici</h4>${rows}</div>`;
+  }
+
+  /** Sfida: scegli l'amico da sfidare tra quelli nella sala (chi è già in gara non si può sfidare). */
+  pickFriend(sport) {
+    const g = this.game;
+    const info = duelInfo(sport);
+    if (!info) return;
+    const friends = friendsHere(g);
+    if (!friends.length) { g.toast('Nessun amico qui al Centro Polisportivo.', 2600); return; }
+    const recs = g.state.sports.duels || {};
+    const rows = friends.map((f) => {
+      const busy = !!f.s.sg;
+      const r = recs[duelKey(f.name)];
+      return `<div class="shop-row duel-friend">
+        <div class="shop-icon">${busy ? '🏁' : '🙂'}</div>
+        <div class="shop-info"><b data-notr>${esc(f.name)}</b><span class="${busy ? 'muted' : 'duel-free'}">${busy ? 'in gara' : 'libero'}</span>${r ? duelRecordHtml(r) : ''}</div>
+        <div class="sport-acts"><button class="btn-solid small" data-act="ask" data-id="${esc(f.id)}"${busy ? ' disabled' : ''}>⚔️ <span>Sfida</span></button></div>
+      </div>`;
+    }).join('');
+    g.dialogs.show({
+      title: `⚔️ Sfida un amico · ${info.name}`,
+      subtitle: info.desc,
+      wide: true,
+      body: `<div class="shop-list">${rows}</div>`,
+      handlers: {
+        ask: (d) => {
+          g.dialogs.onClose = null;
+          g.dialogs.close();
+          g.duel.challenge(d.id, sport);
+        },
+      },
+    });
+  }
+
+  /** Corsia (nuoto) o postazione di tiro (basket) libera dagli amici; null se è tutto occupato. */
+  freeSpot(sport) {
+    const kind = SPORTS[sport].kind;
+    if (this.venue !== 'sports') return {};
+    if (kind === 'race') {
+      const busy = friendLanes(this.game);
+      const lane = LANE_ORDER.find((l) => !busy.has(l));
+      return lane == null ? null : { lane, avoid: [...busy] };
+    }
+    if (kind === 'contest') {
+      const used = friendHoops(this.game);
+      const f = HOOP_SLOTS.find(([h, r]) => !used.has(`${h}:${r}`));
+      return f ? { hoop: f[0], ring: f[1] } : null;
+    }
+    return {};
   }
 
   /** Scelta della difficoltà (contro bot) con la tabella dei premi. */
@@ -165,6 +241,12 @@ export class SportsCenter {
     const g = this.game;
     if (this.busy || g.transitioning) return;
     if (tournament && g.state.sports.played[this.key(sport)]) return;
+    if (g.duel && g.duel.busy) { g.toast('Prima finisci la sfida in sospeso.', 2600); return; }
+    const spot = this.freeSpot(sport);
+    if (!spot) {
+      g.toast(SPORTS[sport].kind === 'race' ? 'Tutte le corsie sono occupate: riprova tra poco.' : 'Tutti i canestri sono occupati: riprova tra poco.', 3200);
+      return;
+    }
     this.busy = true;
     g.openUi('sport');
     g.hud.hidePrompt();
@@ -173,14 +255,15 @@ export class SportsCenter {
     let result = null;
     try {
       const kind = SPORTS[sport].kind;
-      if (kind === 'race') result = await this.runSwim(skill);
-      else if (kind === 'contest') result = await this.runBasket(skill);
+      if (kind === 'race') result = await this.runSwim(skill, spot);
+      else if (kind === 'contest') result = await this.runBasket(skill, spot);
       else result = await this.runBracket(sport, skill);
     } catch (e) {
       console.error('[Sports] errore nella gara', e);
       result = null;
     }
     if (this.disposed) return;
+    g.mpSport = null;
     if (result) {
       await this.ceremony(sport, result);
       if (this.disposed) return;
@@ -193,7 +276,10 @@ export class SportsCenter {
     g.autosaver.saveNow();
   }
 
-  /** Rimette il giocatore in piedi davanti alla segreteria con la fisica attiva. */
+  /**
+   * Rimette il giocatore in piedi davanti alla segreteria con la fisica attiva, accanto agli amici che ci sono già
+   * (mai uno dentro l'altro): ognuno prova i posti in un ordine diverso secondo il suo turno nella stanza.
+   */
   restorePlayer() {
     const g = this.game;
     const p = g.player;
@@ -201,7 +287,17 @@ export class SportsCenter {
     p.setPose('auto');
     p.setPhysicsEnabled(true);
     const sp = this.interior.sportsReturn || this.interior.spawn;
-    p.setPosition(sp.x, 0.05, sp.z, sp.facing);
+    const rx = Math.cos(sp.facing), rz = -Math.sin(sp.facing);
+    const offs = [0, 1, -1, 2, -2, 3, -3];
+    const shift = multiplayer.inRoom ? idRank(multiplayer.selfId) % offs.length : 0;
+    const order = offs.map((_, i) => offs[(i + shift) % offs.length]);
+    const others = friendsHere(g).filter((f) => f.s.x != null && f.s.z != null && !f.s.hid);
+    let x = sp.x, z = sp.z;
+    for (const o of order) {
+      const cx = sp.x + rx * o * 1.1, cz = sp.z + rz * o * 1.1;
+      if (others.every((f) => Math.hypot(f.s.x - cx, f.s.z - cz) >= 0.9)) { x = cx; z = cz; break; }
+    }
+    p.setPosition(x, 0.05, z, sp.facing);
     g.rig.yaw = sp.facing + Math.PI;
     g.rig.pitch = 0.25;
     g.rig.firstPerson = false;
@@ -209,6 +305,128 @@ export class SportsCenter {
 
   update(dt) {
     if (this.scene3d) this.scene3d.update(dt);
+    if (this.friends) this.friends.update(dt);
+  }
+
+  /** Sfida con un amico (avviata da DuelService): stessa gara per tutti e due, poi risultato e testa a testa. */
+  async startDuel(match) {
+    const g = this.game;
+    if (this.busy || this.disposed || g.transitioning) { match.forfeit(); g.duel.end(match); return; }
+    this.busy = true;
+    if (g.dialogs.isOpen) { g.dialogs.onClose = null; g.dialogs.close(); }
+    if (g.escMenu.isOpen) g.resume();
+    g.closeTabMenu();
+    if (g.tabMenu.phoneOpen) g.tabMenu.closePhone(true);
+    g.openUi('sport');
+    g.hud.hidePrompt();
+    const info = duelInfo(match.sp);
+    let out = null;
+    try {
+      if (match.sp === 'nuoto') {
+        await fadeTo(1, 0.35, '#000');
+        const race = new SwimRace(g, this.interior, { skill: 0.7, names: [], lane: match.lane, rivalLane: match.rivalLane, duel: match });
+        await fadeTo(0, 0.4);
+        const r = await this.runScene(race);
+        out = r && r.duel ? r.duel : null;
+      } else if (match.sp === 'basket') {
+        await fadeTo(1, 0.35, '#000');
+        const contest = new BasketContest(g, this.interior, { skill: 0.7, names: [], hoop: match.hoop, ring: match.ring, duel: match });
+        await fadeTo(0, 0.4);
+        const r = await this.runScene(contest);
+        out = r && r.duel ? r.duel : null;
+      } else {
+        const me = g.character.name || 'Tu';
+        const res = await playArcade('tennis', {
+          skill: 0.7, round: 'Sfida', home: { name: me }, away: { name: match.rivalName }, playerName: me,
+          title: `⚔️ Sfida · ${info.name}`, net: match,
+        });
+        if (res) out = res.forfeit ? { quit: true } : { my: res.a, rival: res.b, win: res.win, forfeit: !!res.rivalLeft };
+      }
+    } catch (e) {
+      console.error('[Sports] errore nella sfida', e);
+      out = null;
+    }
+    if (!out) match.forfeit();
+    g.duel.end(match);
+    if (this.disposed) return;
+    g.mpSport = null;
+    this.restorePlayer();
+    g.cameraOverride = null;
+    if (out) await this.duelResult(match, out);
+    if (this.disposed) return;
+    this.busy = false;
+    g.closeUi('sport');
+    g.autosaver.saveNow();
+  }
+
+  /** Risultato della sfida: classifica a due (uguale per tutti e due), testa a testa nel salvataggio e Felicità. */
+  duelResult(match, out) {
+    const g = this.game;
+    const st = g.state;
+    const info = duelInfo(match.sp);
+    const meName = g.character.name || 'Tu';
+    const rival = match.rivalName;
+    const sp = match.sp;
+    // Testi al femminile per la giocatrice e per l'amica (aspetto inviato dalla stanza)
+    const female = g.character.sex === 'f';
+    const peer = multiplayer.peers.get(match.rival);
+    const rivalF = !!(peer && peer.look && peer.look.c && peer.look.c.sex === 'f');
+    let outcome; // 'w' vinta, 'l' persa, 'd' pari
+    let note = '';
+    if (out.quit) { outcome = 'l'; note = female ? (rivalF ? 'Ti sei ritirata: la vittoria va alla tua amica.' : 'Ti sei ritirata: la vittoria va al tuo amico.') : (rivalF ? 'Ti sei ritirato: la vittoria va alla tua amica.' : 'Ti sei ritirato: la vittoria va al tuo amico.'); }
+    else if (out.forfeit) { outcome = 'w'; note = rivalF ? 'La tua amica si è ritirata: vinci a tavolino.' : 'Il tuo amico si è ritirato: vinci a tavolino.'; }
+    else if (sp === 'tennis') outcome = out.win ? 'w' : 'l';
+    else if (out.my == null || out.rival == null) outcome = 'w';
+    else if (out.my === out.rival) outcome = 'd';
+    else if (sp === 'nuoto') outcome = out.my < out.rival ? 'w' : 'l';
+    else outcome = out.my > out.rival ? 'w' : 'l';
+    const fmt = (v) => {
+      if (v == null || !Number.isFinite(v)) return '—';
+      if (sp === 'nuoto') return `${v.toFixed(2)} s`;
+      if (sp === 'basket') return `${v}/15`;
+      return String(v);
+    };
+    const rowsData = [
+      { name: meName, value: out.quit ? null : out.my, me: true },
+      { name: rival, value: out.forfeit ? null : out.rival, me: false },
+    ];
+    // Prima chi ha vinto (a pari merito tutti e due primi)
+    if (outcome === 'l') rowsData.reverse();
+    const rows = rowsData.map((r, i) => {
+      const rank = outcome === 'd' ? 1 : i + 1;
+      const gone = r.me ? out.quit : out.forfeit;
+      const val = r.value == null ? (gone ? ((r.me ? female : rivalF) ? 'ritirata' : 'ritirato') : '—') : fmt(r.value);
+      return `<div class="res-row ${r.me ? 'me' : ''}"><span>${rank}°</span><b data-notr>${esc(r.name)}</b><i>${val}</i></div>`;
+    }).join('');
+    // Testa a testa con questo amico (massimo DUEL_RECORDS_MAX amici, via i più vecchi)
+    const recs = st.sports.duels || (st.sports.duels = {});
+    const key = duelKey(rival);
+    const rec = recs[key] && typeof recs[key] === 'object' ? recs[key] : { name: rival, n: 0, w: 0, l: 0, d: 0, t: 0 };
+    rec.name = rival;
+    rec.n = (rec.n | 0) + 1;
+    rec[outcome] = (rec[outcome] | 0) + 1;
+    rec.t = g.day;
+    recs[key] = rec;
+    const keys = Object.keys(recs);
+    if (keys.length > DUEL_RECORDS_MAX) {
+      keys.sort((a, b) => ((recs[a] && recs[a].t) | 0) - ((recs[b] && recs[b].t) | 0)).slice(0, keys.length - DUEL_RECORDS_MAX).forEach((k) => delete recs[k]);
+    }
+    const happy = out.quit ? 0 : outcome === 'w' ? 3 : outcome === 'd' ? 2 : 1;
+    if (happy) st.changeHappiness(happy, 'Sfida con un amico');
+    if (outcome === 'w') audio.fanfare(); else if (outcome === 'd') audio.cheer();
+    const head = outcome === 'w' ? 'Hai vinto la sfida!' : outcome === 'd' ? 'Pareggio!' : rivalF ? 'Ha vinto la tua amica.' : 'Ha vinto il tuo amico.';
+    return new Promise((resolve) => {
+      g.dialogs.show({
+        title: `⚔️ Sfida · ${info.name}`,
+        subtitle: head,
+        body: `${duelVsHtml(meName, rival)}<div class="res-list">${rows}</div>${note ? `<p class="duel-note">${note}</p>` : ''}
+          <p class="duel-tally"><span>Testa a testa con</span> <b data-notr>${esc(rival)}</b> ${duelRecordHtml(rec)}</p>
+          <div class="dlg-buttons"><button class="btn-solid" data-act="ok">Continua</button></div>`,
+        locked: true,
+        handlers: { ok: () => g.dialogs.close() },
+        onClose: resolve,
+      });
+    });
   }
 
   /** Esegue una scena 3D (gara o cerimonia) fino alla sua conclusione. */
@@ -220,22 +438,22 @@ export class SportsCenter {
     return out;
   }
 
-  /* ---------------- Nuoto: 10 corsie ---------------- */
-  async runSwim(skill) {
+  /* ---------------- Nuoto: 10 corsie (quelle degli amici restano a loro) ---------------- */
+  async runSwim(skill, spot = {}) {
     const names = Array.from({ length: 9 }, botName);
     await fadeTo(1, 0.35, '#000');
-    const race = new SwimRace(this.game, this.interior, { skill, names });
+    const race = new SwimRace(this.game, this.interior, { skill, names, lane: spot.lane ?? 4, avoid: spot.avoid || [] });
     await fadeTo(0, 0.4);
     const r = await this.runScene(race);
     if (!r) return null;
     return { place: r.place, podium: r.podium, table: r.table, unit: 's' };
   }
 
-  /* ---------------- Basket: gara di tiro ---------------- */
-  async runBasket(skill) {
+  /* ---------------- Basket: gara di tiro (dal canestro e dalle postazioni libere) ---------------- */
+  async runBasket(skill, spot = {}) {
     const names = Array.from({ length: 5 }, botName);
     await fadeTo(1, 0.35, '#000');
-    const contest = new BasketContest(this.game, this.interior, { skill, names });
+    const contest = new BasketContest(this.game, this.interior, { skill, names, hoop: spot.hoop || 0, ring: spot.ring || 0 });
     await fadeTo(0, 0.4);
     const r = await this.runScene(contest);
     if (!r) return null;
@@ -248,8 +466,9 @@ export class SportsCenter {
     const s = SPORTS[sport];
     const team = s.kind === 'team';
     const city = this.stadium;
-    const me = team ? { ...city.teams[0], player: true } : { name: g.character.name || 'Tu', player: true };
-    const rivals = team ? city.teams.slice(1, 4).map((t) => ({ ...t })) : Array.from({ length: 3 }, () => ({ name: botName() }));
+    const named = (t) => ({ ...t, name: teamName(t.name) });
+    const me = team ? { ...named(city.teams[0]), player: true } : { name: g.character.name || 'Tu', player: true };
+    const rivals = team ? city.teams.slice(1, 4).map(named) : Array.from({ length: 3 }, () => ({ name: botName() }));
     // Ordine casuale degli avversari: semifinale contro il primo, l'altra semifinale si gioca "a parte"
     rivals.sort(() => Math.random() - 0.5);
     const semiOpp = rivals[0];
@@ -283,6 +502,7 @@ export class SportsCenter {
     const g = this.game;
     const s = SPORTS[sport];
     const away = s.kind === 'team' ? awayKit(me, opp) : opp;
+    g.mpSport = { k: 'ar', s: sport }; // gli amici ti vedono in gara (non ti possono sfidare)
     if (s.kind === 'team') {
       await fadeTo(1, 0.35, '#000');
       const intro = new TvIntro(this.game, this.interior, {
@@ -298,6 +518,7 @@ export class SportsCenter {
       playerName: g.character.name || 'Tu',
       title: `${s.name} · ${round}`,
     });
+    if (g.mpSport && g.mpSport.k === 'ar') g.mpSport = null;
     if (this.disposed) return null;
     return res;
   }
@@ -308,7 +529,7 @@ export class SportsCenter {
     const s = SPORTS[sport];
     // Tabellone finale prima del podio
     await new Promise((resolve) => {
-      const rows = (result.table || []).map((r, i) => `<div class="res-row ${r.player ? 'me' : ''}"><span>${r.rank ? `${r.rank}°` : '•'}</span><b>${r.name}</b><i>${r.value ?? ''}</i></div>`).join('');
+      const rows = (result.table || []).map((r, i) => `<div class="res-row ${r.player ? 'me' : ''}"><span>${r.rank ? `${r.rank}°` : '•'}</span><b${r.rank ? ' data-notr' : ''}>${esc(r.name)}</b><i>${r.value ?? ''}</i></div>`).join('');
       const placeTxt = result.place <= 3 ? `Hai conquistato il ${result.place}° posto!` : `Hai chiuso al ${result.place}° posto.`;
       g.dialogs.show({
         title: `${s.icon} ${s.name} · Classifica`,
@@ -320,10 +541,19 @@ export class SportsCenter {
       });
     });
     if (this.disposed) return;
+    // Un amico è sul podio per la sua premiazione: la tua comincia appena scende (al massimo 25 s)
+    if (slotHolder(g, PODIUM_SLOT)) {
+      g.toast('Il podio è occupato da un amico: la tua premiazione comincia tra poco.', 3200);
+      const t0 = performance.now();
+      while (!this.disposed && slotHolder(g, PODIUM_SLOT) && performance.now() - t0 < 25000) await new Promise((r) => setTimeout(r, 400));
+      if (this.disposed) return;
+    }
+    g.mpSlot = PODIUM_SLOT;
     await fadeTo(1, 0.35, '#000');
     const cer = new PodiumCeremony(this.game, this.interior, { podium: result.podium, place: result.place, team: !!result.team });
     await fadeTo(0, 0.4);
     await this.runScene(cer);
+    if (g.mpSlot === PODIUM_SLOT) g.mpSlot = null;
     if (this.disposed) return;
     await fadeTo(1, 0.3, '#000');
     await fadeTo(0, 0.35);
@@ -360,6 +590,10 @@ export class SportsCenter {
   dispose() {
     this.disposed = true;
     if (this.scene3d) { this.scene3d.abort(); this.scene3d.dispose(); this.scene3d = null; }
+    if (this.friends) { this.friends.dispose(); this.friends = null; }
+    const g = this.game;
+    if (g.mpSlot === PODIUM_SLOT) g.mpSlot = null;
+    g.mpSport = null;
     this.game.cameraOverride = null;
     if (this.busy) {
       this.busy = false;

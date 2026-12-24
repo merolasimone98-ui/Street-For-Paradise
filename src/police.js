@@ -5,9 +5,10 @@ import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { Vehicle } from './vehicle.js';
 import { Npc } from './npcs.js';
+import { boardCrew, showCrew, officerLook, officerName } from './officers.js';
 import { GROUPS } from './playerstate.js';
-import { HALF, CELL, RINGS, GRID, BLOCK, URBAN_HALF, SIDEWALK_H, ROUNDABOUT_SPOTS } from './world.js';
-import { ringAim, isRingCenter } from './roundabouts.js';
+import { HALF, CELL, RINGS, GRID, BLOCK, URBAN_HALF, SIDEWALK_H } from './world.js';
+import { pursue, freshStart } from './pursuit.js';
 import { audio } from './audio.js';
 
 const MAX_STARS = 3;
@@ -18,7 +19,8 @@ const VIEW_HALF_ANGLE = THREE.MathUtils.degToRad(88);
 const NEAR_SENSE = 34; // da vicino ti "sentono" anche alle spalle
 const BLINK_AFTER = 26; // secondi fuori vista prima che le stelle lampeggino
 const LOSE_AFTER = 55; // secondi fuori vista per far perdere le tracce
-const DIRECT_CHASE = 70; // sotto questa distanza (e in vista) puntano dritto al giocatore
+const DIRECT_CHASE = 90; // sotto questa distanza, in vista e sulla stessa strada, puntano dritto al giocatore
+const CLOSE_CHASE = 26; // più vicino puntano dritto comunque
 const RADIO_UPDATE = 6; // la centrale ritrasmette la tua posizione ogni tot secondi (con 3 stelle)
 const ARREST_DIST = 6.5;
 // Inseguimento a piedi: se scappi a piedi gli agenti scendono dalla volante, ti rincorrono seguendo
@@ -36,6 +38,9 @@ function snapRoad(v) {
   return -HALF + k * CELL;
 }
 
+/** La strada passa dritta tra i due punti (stessa via, senza angoli da tagliare)? */
+const sameRoad = (a, b) => (Math.abs(a.x - snapRoad(a.x)) < 7 && Math.abs(b.x - snapRoad(a.x)) < 8) || (Math.abs(a.z - snapRoad(a.z)) < 7 && Math.abs(b.z - snapRoad(a.z)) < 8);
+
 function wrapAngle(a) {
   a %= Math.PI * 2;
   if (a > Math.PI) a -= Math.PI * 2;
@@ -47,6 +52,7 @@ export class PoliceManager {
   constructor(game) {
     this.game = game;
     this.stars = 0;
+    this.fled = false; // non ti sei fermato a un controllo: se ti prendono, prigione più lunga e multa salata (patrols.js)
     this.cars = [];
     this.unseen = 0;
     this.lastKnown = null;
@@ -59,6 +65,7 @@ export class PoliceManager {
     this._to = new CANNON.Vec3();
     this.officers = []; // agenti a piedi
     this.trail = []; // percorso fatto a piedi dal giocatore (gli agenti lo seguono)
+    this.blocker = null; // volante che ti supera per bloccarti davanti
     this.cuffing = false;
     const door = game.world.doors.find((d) => d.type === 'police');
     // Uscita del garage: strada davanti alla stazione, auto orientata lungo la carreggiata
@@ -82,9 +89,9 @@ export class PoliceManager {
    */
   /**
    * Segnalazione alla polizia. pos = luogo del reato (di norma dove sei); by = 'witness' (un testimone ha chiamato
-   * il 112, witness.js), 'police' (ti ha visto un agente) o null (chiamata dal locale, dal posto di blocco…).
+   * il 112, witness.js), 'police' (ti ha visto un agente) o null (chiamata dal locale…); text = avviso al posto di quello solito.
    */
-  report(stars, reason, { pos = null, by = null } = {}) {
+  report(stars, reason, { pos = null, by = null, text = null } = {}) {
     const s = Math.min(MAX_STARS, stars);
     const was = this.stars;
     this.stars = Math.max(this.stars, s);
@@ -93,7 +100,7 @@ export class PoliceManager {
     if (this.stars > was) {
       if (!was) this.spawnTimer = by === 'police' ? 0.5 : 2; // il tempo della chiamata al 112
       const who = by === 'police' ? 'la polizia ti ha visto!' : by === 'witness' ? 'un testimone ha chiamato la polizia!' : 'qualcuno ha chiamato la polizia!';
-      this.game.toast(`🚨 ${reason} — ${who} ${'★'.repeat(this.stars)}`, 3600);
+      this.game.toast(text || `🚨 ${reason} — ${who} ${'★'.repeat(this.stars)}`, text ? 5200 : 3600);
       audio.siren(6);
     }
     // I passanti vicini al crimine scappano spaventati
@@ -103,6 +110,7 @@ export class PoliceManager {
   /** Il giocatore è stato fermato: tutte le pattuglie rientrano. */
   clear(immediate = false) {
     this.stars = 0;
+    this.fled = false;
     this.unseen = 0;
     this.arrestT = 0;
     this.cuffing = false;
@@ -130,18 +138,16 @@ export class PoliceManager {
     return Math.max(0, this.game.world.getHeight(x, z));
   }
 
-  /** Due agenti scendono dalla volante ferma e iniziano a inseguirti. */
+  /** Gli agenti a bordo (di norma due) scendono dalla volante ferma e iniziano a inseguirti. */
   deploy(car) {
     const g = this.game;
     car.deployed = true;
+    showCrew(car, false, false);
     const p = car.body.position;
     const h = car.heading;
-    for (const side of [-1, 1]) {
+    for (const side of car.alone ? [1] : [-1, 1]) {
       const x = p.x + Math.cos(h) * side * 1.4, z = p.z - Math.sin(h) * side * 1.4;
-      const o = new Npc(g.scene, g.physics, {
-        sex: side < 0 ? 'm' : (Math.random() < 0.5 ? 'f' : 'm'), skin: [0xe7bc98, 0xb7835b, 0xd29f78][Math.floor(Math.random() * 3)], hair: 0x1b1410,
-        shirt: 0x2c4a7a, pants: 0x1b2a4a, shoes: 0x111111, sleeves: 'long', uniform: 'police', height: 1.76 + Math.random() * 0.1,
-      }, { x, y: this.groundY(x, z), z, facing: h, name: 'Agente' });
+      const o = new Npc(g.scene, g.physics, officerLook(car.force), { x, y: this.groundY(x, z), z, facing: h, name: officerName(car.force) });
       o.mesh.visible = this.visible;
       o.state = 'chase';
       o.car = car;
@@ -150,7 +156,7 @@ export class PoliceManager {
       this.officers.push(o);
     }
     audio.door();
-    g.toast('🚔 Gli agenti scendono dalla volante e ti inseguono a piedi!', 2600);
+    g.toast(car.alone ? '🚔 L\'agente scende dalla volante e ti insegue a piedi!' : '🚔 Gli agenti scendono dalla volante e ti inseguono a piedi!', 2600);
   }
 
   /** L'agente vede direttamente il giocatore (nessun palazzo in mezzo)? */
@@ -173,6 +179,9 @@ export class PoliceManager {
       if (this.trail.length > 600) this.trail.splice(0, 100);
     }
     for (const o of this.officers) {
+      // Investito: cade e si rialza (npcs.js), poi riprende da dove era rimasto
+      if (o.fall) { o.update(dt, true); continue; }
+      o.tickGhost(dt);
       let tx, tz, ty;
       const d = Math.hypot(f.x - o.pos.x, f.z - o.pos.z);
       if (o.state === 'chase' && (!onFoot || !this.stars || d > GIVE_UP_DIST)) o.state = 'return';
@@ -222,7 +231,10 @@ export class PoliceManager {
       o.animator.update(dt, { speed: o.speed, grounded: true, state: o.state === 'cuff' ? 'give' : 'auto' });
     }
     for (const o of this.officers.filter((x) => x.dead)) {
-      if (o.car) o.car.deployed = this.officers.some((x) => x !== o && !x.dead && x.car === o.car);
+      if (o.car) {
+        o.car.deployed = this.officers.some((x) => x !== o && !x.dead && x.car === o.car);
+        if (!o.car.deployed) showCrew(o.car, true, !o.car.alone); // di nuovo a bordo
+      }
       o.dispose();
     }
     this.officers = this.officers.filter((x) => !x.dead);
@@ -231,7 +243,7 @@ export class PoliceManager {
   disposeOfficers() {
     for (const o of this.officers) o.dispose();
     this.officers = [];
-    for (const c of this.cars) c.deployed = false;
+    for (const c of this.cars) { c.deployed = false; showCrew(c, true, !c.alone); }
   }
 
   spawnCar() {
@@ -240,15 +252,24 @@ export class PoliceManager {
     let x = g.x;
     for (let i = 0; i < 4 && this.cars.some((c) => Math.hypot(c.body.position.x - x, c.body.position.z - g.z) < 6); i++) x -= 7;
     const car = new Vehicle(this.game.scene, this.game.physics, { model: 'polizia', police: true, owner: 'police', x, z: g.z, heading: g.heading });
+    boardCrew(car, car.force);
+    car.makeDynamic();
+    this.adopt(car);
+  }
+
+  /**
+   * Una volante si mette all'inseguimento: appena uscita dalla centrale, oppure una pattuglia o la vettura di un posto di
+   * blocco (patrols.js) già con l'equipaggio a bordo. Da qui in poi se ne occupa la polizia.
+   */
+  adopt(car) {
+    if (this.cars.includes(car)) return;
     // Volanti potenziate: più veloci e scattanti delle auto civili
     car.spec.maxSpeed *= 1.3;
     car.spec.accel *= 1.35;
     car.spec.steer *= 1.12;
-    car.makeDynamic();
-    car.sirenOn = true;
-    car.wp = null;
-    car.stuckT = 0;
-    car.reverseT = 0;
+    freshStart(car);
+    Object.assign(car, { sirenOn: true, deployed: false, leaving: !this.stars, leaveT: 0 });
+    if (car.lightBar) car.lightBar.slow = false;
     car.mesh.visible = this.visible;
     this.cars.push(car);
   }
@@ -271,51 +292,13 @@ export class PoliceManager {
     return !(this.ray.hasHit && this.ray.distance < d - 1.5);
   }
 
-  /** Prossimo punto da raggiungere: incrocio per incrocio lungo le strade, oppure dritto al bersaglio se vicino. */
-  waypoint(car, target, direct) {
-    const p = car.body.position;
-    if (direct) return target;
-    const nx = snapRoad(p.x), nz = snapRoad(p.z);
-    const tx = snapRoad(target.x), tz = snapRoad(target.z);
-    // Al centro di una rotatoria non si arriva (c'è l'isola): il punto è raggiunto all'ingresso dell'anello
-    const reach = car.wp && isRingCenter(ROUNDABOUT_SPOTS, car.wp.x, car.wp.z) ? 9.5 : 6;
-    if (car.wp && Math.hypot(car.wp.x - p.x, car.wp.z - p.z) > reach) return car.wp;
-    if (nx === tx && nz === tz) {
-      car.wp = null;
-      return target;
-    }
-    const dx = tx - nx, dz = tz - nz;
-    const alongX = Math.abs(dx) > Math.abs(dz);
-    car.wp = alongX ? { x: nx + Math.sign(dx) * CELL, z: nz } : { x: nx, z: nz + Math.sign(dz) * CELL };
-    return car.wp;
-  }
-
-  drive(car, dt, target, direct) {
-    const p = car.body.position;
-    let wp = this.waypoint(car, target, direct);
-    // Rotatorie: si gira attorno all'isola in senso antiorario, mai attraverso il monumento
-    const ring = ringAim(ROUNDABOUT_SPOTS, p.x, p.z, car.heading, wp, direct);
-    if (ring) wp = ring;
-    const dx = wp.x - p.x, dz = wp.z - p.z;
-    const dist = Math.hypot(dx, dz);
-    const err = wrapAngle(Math.atan2(dx, dz) - car.heading);
-    const ctl = { throttle: false, brake: false, steer: THREE.MathUtils.clamp(err * 2.2, -1, 1), handbrake: false };
-    if (car.reverseT > 0) {
-      // Manovra per sbloccarsi: retromarcia con sterzo invertito
-      car.reverseT -= dt;
-      ctl.brake = true;
-      ctl.steer = -ctl.steer;
-    } else {
-      const sharp = Math.abs(err) > 1.1;
-      const slowZone = direct && !ring && dist < 9;
-      ctl.throttle = !slowZone && (!sharp || car.speed < 5) && !(ring && car.speed > 8);
-      ctl.brake = (sharp && car.speed > 9) || (slowZone && car.speed > 1.5) || (!direct && dist < 16 && Math.abs(err) > 0.5 && car.speed > 12) || (!!ring && car.speed > 10);
-      if (ctl.throttle && Math.abs(car.speed) < 1) {
-        car.stuckT += dt;
-        if (car.stuckT > 1.6) { car.stuckT = 0; car.reverseT = 1.3; }
-      } else car.stuckT = Math.max(0, car.stuckT - dt);
-    }
-    car.update(dt, ctl);
+  /** Con almeno due volanti addosso e il giocatore in corsa, la seconda più vicina lo supera per bloccarlo davanti. */
+  flanker(tgt) {
+    const me = this.game.driving;
+    if (!me || Math.abs(me.speed) < 5) { this.blocker = null; return null; }
+    const dist = (c) => Math.hypot(c.body.position.x - tgt.x, c.body.position.z - tgt.z), near = this.cars.filter((c) => !c.leaving && !c.deployed && dist(c) < 34);
+    if (!near.includes(this.blocker)) this.blocker = near.length > 1 ? near.sort((a, b) => dist(a) - dist(b))[1] : null;
+    return this.blocker;
   }
 
   update(dt) {
@@ -360,11 +343,12 @@ export class PoliceManager {
     }
 
     let closeCar = false;
+    const flank = this.flanker(tgt);
     for (const c of this.cars) {
       if (c.leaving) {
         // Rientro: si allontanano e spariscono fuori dalla vista
         c.leaveT += dt;
-        this.drive(c, dt, this.garage, false);
+        pursue(c, dt, this.garage, { game: g, top: 15 });
         const far = Math.hypot(c.body.position.x - tgt.x, c.body.position.z - tgt.z) > 90;
         if (far || c.leaveT > 25 || g.interior) c.dead = true;
         continue;
@@ -384,7 +368,8 @@ export class PoliceManager {
         c.update(dt, { throttle: false, brake: true, steer: 0, handbrake: true });
         continue;
       }
-      this.drive(c, dt, goal, sees && d < DIRECT_CHASE);
+      const at = c.body.position, me = g.driving, direct = sees && (d < CLOSE_CHASE || (d < DIRECT_CHASE && sameRoad(at, tgt)));
+      pursue(c, dt, goal, { game: g, direct, vel: me ? me.body.velocity : null, skip: me, flank: c === flank });
       if (d < ARREST_DIST && sees) closeCar = true;
     }
     for (const c of this.cars.filter((x) => x.dead)) {

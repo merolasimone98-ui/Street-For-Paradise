@@ -13,10 +13,11 @@ import {
   examModel, buildTheory, licenseList,
 } from './licenses.js';
 import { formatMoney, getCity } from './birthdata.js';
-import { gameDate, formatDate, easterDate } from './calendar.js';
+import { gameDate, formatDate, officeClosed } from './calendar.js';
 import { fadeTo } from './ui.js';
 import { tr } from './i18n.js';
 import { audio } from './audio.js';
+import { friendSlots } from './slots.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.7, ...o });
@@ -40,8 +41,6 @@ const RET_X = 104; // corsia di ritorno (corridoio verso nord)
 const START = { x: OUT_X, z: -46 };
 const TURN_Z = 40; // boa dell'inversione: si gira oltre questa linea
 const EXAM_SECONDS = 150;
-/** Festivi civili italiani a data fissa (mese-giorno): la Motorizzazione è chiusa, come la domenica, a Pasqua e a Pasquetta. */
-const PUBLIC_HOLIDAYS = ['1-1', '1-6', '4-25', '5-1', '6-2', '8-15', '11-1', '12-8', '12-25', '12-26'];
 const W = (lx, lz) => ({ x: DMV_SITE.ox + lx, z: DMV_SITE.oz + lz });
 const L = (x, z) => ({ lx: x - DMV_SITE.ox, lz: z - DMV_SITE.oz });
 
@@ -581,11 +580,7 @@ export class DmvService {
 
   /** Giorno di chiusura: domeniche e festivi civili (le altre feste liturgiche in rosso sono giorni lavorativi). */
   closedOn(day) {
-    const d = gameDate(this.game.character, day);
-    if (d.getDay() === 0 || PUBLIC_HOLIDAYS.includes(`${d.getMonth() + 1}-${d.getDate()}`)) return true;
-    const e = easterDate(d.getFullYear());
-    const fromEaster = Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(e.getFullYear(), e.getMonth(), e.getDate())) / 86400000);
-    return fromEaster === 0 || fromEaster === 1; // Pasqua e Lunedì dell'Angelo
+    return officeClosed(gameDate(this.game.character, day));
   }
 
   isOpen() {
@@ -803,7 +798,11 @@ export class DmvService {
   beginTheory(cat) {
     const g = this.game, I = g.interior;
     const desks = (I && I.dmvDesks) || [];
-    const desk = desks[Math.floor(Math.random() * desks.length)];
+    // Multiplayer: una postazione che nessun amico occupa ("dv:<n>")
+    const held = friendSlots(g, 'dv:');
+    const free = desks.map((_, i) => i).filter((i) => !held.has(`dv:${i}`));
+    const di = free.length ? free[Math.floor(Math.random() * free.length)] : Math.floor(Math.random() * desks.length);
+    const desk = desks[di];
     g.dialogs.close();
     if (desk && I) {
       const O = I.group.position;
@@ -811,6 +810,7 @@ export class DmvService {
       g.rig.firstPerson = false;
       const p = new THREE.Vector3(O.x + desk.x, O.y + 0.485 + 0.02 - g.player.mesh.userData.hipHeight, O.z + desk.z);
       g.player.setPose('sit', p, desk.facing);
+      g.holdSlot(`dv:${di}`, 'sit');
       g.rig.yaw = desk.facing + Math.PI;
     }
     this.quiz = { cat, qs: buildTheory(cat), i: 0, answers: [], desk, started: g.elapsed };
@@ -1095,15 +1095,11 @@ export class DmvService {
     await fadeTo(0, 0.7);
     g.transitioning = false;
     const lic = LICENSES[E.cat];
-    const L2 = this.L;
     g.dialogs.show({
       title: pass ? `🎉 ${lic.name} conseguita!` : '✖ Prova pratica non superata',
       subtitle: esc(msg),
       body: pass
-        ? `<div class="id-cards"><div class="idc lic"><div class="idc-head">🚘 <span>PATENTE DI GUIDA</span></div>
-            <div class="idc-row"><span>Titolare</span><b data-notr>${esc(g.character.name)} ${esc(g.character.surname)}</b></div>
-            <div class="idc-row"><span>Categorie</span><b>${esc(licenseList(L2.held))}</b></div>
-            <div class="idc-row"><span>Rilasciata il</span><b data-notr>${esc(this.dateText(g.day, false))}</b></div></div></div>
+        ? `${g.wallet.docsHtml(['license'])}
             <p>L'esaminatore ti stringe la mano: «Complimenti, guidi bene! La patente è già nel tuo portafoglio.»</p>`
         : `<p>L'esaminatore scuote la testa: «Per oggi è andata così. Si eserciti e riprenoti allo sportello 1: potrà rifare l'esame da domani${this.theoryValid(E.cat) ? ', pagando solo la metà (la teoria resta valida)' : ''}.»</p>`,
     });

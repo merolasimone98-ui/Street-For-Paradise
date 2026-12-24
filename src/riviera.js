@@ -155,6 +155,7 @@ export function buildRiviera(world, { signTexture, makeCanvas, asphaltTextures, 
       back.position.set(lx, 0.8, pz + 1.95);
       root.add(bench, back);
       world.addStaticBox(lx, 0.4, pz + 2.1, 0.95, 0.4, 0.3);
+      world.addBench('r', lx, 0.05, 0.54, pz + 2.2, 0, 1.9, 'sea'); // vista sul mare
     }
   }
   // Ringhiera bianca tra passeggiata e spiaggia, con aperture verso le scalette ogni 40 m

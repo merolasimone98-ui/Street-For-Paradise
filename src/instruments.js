@@ -5,7 +5,8 @@
 // della posa (characters.js: MUSIC_RIGS, rigFrame): mani e strumento restano a contatto per ogni corporatura.
 // Lo usano il laboratorio (arts.js), la vetrina all'esterno (world.js) e gli amici in multiplayer.
 import * as THREE from 'three';
-import { MUSIC_RIGS, rigFrame, accordionOpen } from './characters.js';
+import { MUSIC_RIGS, rigFrame, accordionOpen, playPoints } from './characters.js';
+import { gripNode, tipNode } from './hands.js';
 import { Batch } from './railway.js';
 
 /** Strumenti portati addosso (pianoforte, batteria e arpa restano nella sala). */
@@ -612,7 +613,13 @@ const BUILD = {
         const y = -0.15 + row * (0.3 / 11), z = 0.005 + col * 0.013 + (row % 2) * 0.0065;
         rod(b, mat('keyWhite'), 0.0045, [0.22, y, z], [0.2265, y, z], 8);
       }
-      b.box(mat('leather'), 0.006, 0.3, 0.07, 0.233, 0, -0.03);
+      // Cinghia ad arco: la mano sinistra ci passa sotto
+      const arc = [];
+      for (let i = 0; i <= 10; i++) { const y = -0.15 + i * 0.03; arc.push([0.222 + 0.077 * Math.pow(Math.cos((y / 0.15) * Math.PI / 2), 0.55), y]); }
+      for (let i = 0; i < 10; i++) {
+        const [xa, ya] = arc[i], [xb, yb] = arc[i + 1];
+        b.add(mat('leather'), new THREE.BoxGeometry(0.004, Math.hypot(xb - xa, yb - ya) + 0.003, 0.05), (xa + xb) / 2, (ya + yb) / 2, -0.035, 0, 0, Math.atan2(xa - xb, yb - ya));
+      }
     }),
   }),
 };
@@ -692,13 +699,136 @@ const _t = new THREE.Vector3();
 const _x = new THREE.Vector3();
 const _y = new THREE.Vector3();
 const _z = new THREE.Vector3();
+const _hl = new THREE.Vector3();
+const _hr = new THREE.Vector3();
 const _qa = new THREE.Quaternion();
 const _qb = new THREE.Quaternion();
 const _mb = new THREE.Matrix4();
 const _Z = new THREE.Vector3(0, 0, 1);
-const GRIP = new THREE.Vector3(0, -0.07, 0.015);
-/** Seduta della batteria (sgabello alto 0,55 m + 2 cm): lì sta il bacino del batterista. */
-const DRUM_SEAT = 0.57;
+/** Seduta della batteria (sgabello alto 0,55 m + 2 cm): lì sta il bacino del batterista. Così pianoforte e arpa. */
+const SEATS = { drums: 0.57, piano: 0.52, harp: 0.57 };
+
+/* ---------------------------------------------------------------------------------------------------------------------
+   Mani dei musicisti: per ogni strumento i nodi di presa (hands.js) nelle sue coordinate, L = destra anatomica e
+   R = sinistra. HeldInstrument li muove con playPoints e l'animatore ci porta le mani (toolGrips).
+   beat(t) = quale posizione delle dita (userData.shapes) usare al tempo t.
+   --------------------------------------------------------------------------------------------------------------------- */
+const V3 = (a) => new THREE.Vector3(...a);
+/**
+ * Sinistra su un manico lungo X con le corde davanti (+Z): pollice dietro, polpastrelli sulle corde, palmo sotto il
+ * bordo −Y. tilt = quanto la mano passa davanti (0 = di lato, violino); chords = posizioni di traverso delle quattro dita.
+ */
+function neckHand(g, x, { top, back, half, tilt, chords, span = 0.0155, out = 0.12 }) {
+  const c = Math.cos(tilt), s = Math.sin(tilt), z = top + 0.0064;
+  const thumb = [x + 0.012, -half * 0.5 + 0.012 * (1 - s), back - 0.0065 * s];
+  return tipNode(g, 'R', [x, -half - 0.006 * c + 0.007 * s, top + 0.006 * s + 0.007 * c], [1, 0, 0], [0, c, -s],
+    chords.map((ys) => [...ys.map((y, k) => (y === null ? null : [x + span * (1.5 - k), y, z])), thumb]), { out, id: 'neck', pole: [0, -0.4 - 0.6 * c * c, 1] });
+}
+const CHORDS = [[0.004, 0.0125, -0.001, -0.009], [0.0125, 0.001, 0.0105, -0.004]];
+
+/** Archetto tra pollice e dita, mignolo appoggiato sulla bacchetta: presa nello spazio della mano e punto in cui passa. */
+const BOW_AT = [0, -0.0785, -0.0262];
+const BOW_TIPS = [[0.0245, -0.1, -0.034], [0.0076, -0.0985, -0.0372], [-0.0073, -0.0975, -0.0372], [-0.0215, -0.084, -0.0185], [0.0065, -0.0745, -0.0338]];
+function bowHand(g, out) {
+  const n = tipNode(g, 'L', [0, 0, 0], [1, 0, 0], [0, 0, -1], [BOW_TIPS], { out, id: 'bow', local: true });
+  Object.assign(n.userData.grasp, { y: BOW_AT[1] + 0.08, z: BOW_AT[2] - 0.02 });
+  return n;
+}
+
+/** Bacchetta della batteria: punto della mano destra in cui passa (la sinistra è a specchio) e polpastrelli attorno. */
+const STICK_AT = [0.012, -0.0921, -0.0235];
+const STICK_TIPS = [[0.0195, -0.1238, -0.0265], [0.0076, -0.0905, -0.0385], [-0.0073, -0.0665, -0.0385], [-0.0217, -0.05, -0.0365], [0.0217, -0.0795, -0.0262]];
+
+/** Plettro stretto tra pollice e indice: spazio della presa (punto, direzione della punta). */
+const PICK = { p: [0.012, 0.003, -0.05], d: [0, -0.35, -0.94] };
+function pickHand(g) {
+  const n = gripNode(g, 'L', [0, 0, 0], [0.85, 0.5, 0], [0.06, -0.12, -1], 0.01, { out: 0.35 });
+  n.userData.grasp = { kind: 'pick', x: PICK.p[0], y: PICK.p[1], z: PICK.p[2], p: PICK.p, d: PICK.d, r: 0.0012, id: 'plectrum' };
+  return n;
+}
+
+/** Il plettro, già al suo posto nello spazio della mano. */
+function makePick() {
+  const g = new THREE.Group();
+  addParts(template('pick', () => parts((b) => {
+    const s = new THREE.Shape();
+    s.moveTo(-0.0095, 0.0135);
+    s.quadraticCurveTo(0, 0.0165, 0.0095, 0.0135);
+    s.quadraticCurveTo(0.0145, 0.011, 0.0118, 0.004);
+    s.quadraticCurveTo(0.0075, -0.0095, 0.0018, -0.0125);
+    s.quadraticCurveTo(0, -0.0135, -0.0018, -0.0125);
+    s.quadraticCurveTo(-0.0075, -0.0095, -0.0118, 0.004);
+    s.quadraticCurveTo(-0.0145, 0.011, -0.0095, 0.0135);
+    const geo = new THREE.ExtrudeGeometry(s, { depth: 0.0009, bevelEnabled: false, curveSegments: 5 });
+    geo.translate(0, 0, -0.00045);
+    b.add(mat('tortoise'), geo);
+  })), g);
+  const x = new THREE.Vector3(1, 0, 0), y = V3(PICK.d).normalize().negate();
+  g.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, new THREE.Vector3().crossVectors(x, y)));
+  g.position.set(PICK.p[0], PICK.p[1] - 0.08, PICK.p[2] + 0.02);
+  return g;
+}
+
+/** Mano su una fila di tasti: polpastrelli in `at` + scostamenti; ogni forma solleva alcune dita di `lift`. */
+const ups = (tips, lift, sets) => sets.map((up) => tips.map((p, k) => (p && up.includes(k) ? p.map((v, i) => v + lift[i]) : p)));
+const step = (rate, n) => (t) => ((Math.floor(t * rate) % n) + n) % n;
+
+const PLAY_HANDS = {
+  guitar: (g) => ({ L: pickHand(g), R: neckHand(g, 0.47, { top: 0.052, back: 0.015, half: 0.026, tilt: 0.66, chords: CHORDS }), lift: [0, 0, -0.006], beatR: (t) => (Math.sin(t * Math.PI / 2) > 0 ? 0 : 1) }),
+  eguitar: (g) => ({ L: pickHand(g), R: neckHand(g, 0.44, { top: 0.048, back: 0.012, half: 0.023, tilt: 0.66, chords: CHORDS }), lift: [0, 0, 0.003], beatR: (t) => (Math.sin(t * Math.PI / 2) > 0 ? 0 : 1) }),
+  bass: (g) => ({
+    // Indice e medio pizzicano a turno, pollice appoggiato sul pick-up
+    L: tipNode(g, 'L', [-0.045, 0.03, 0.082], [0.55, 0.83, 0], [0, 0, -1], [
+      [[0.021, -0.112, -0.05], [0.0076, -0.094, -0.046], [-0.0073, -0.098, -0.04], [-0.0217, -0.09, -0.036], [0.034, -0.062, -0.045]],
+      [[0.021, -0.094, -0.044], [0.0076, -0.114, -0.05], [-0.0073, -0.098, -0.04], [-0.0217, -0.09, -0.036], [0.034, -0.062, -0.045]]], { out: 0.35, id: 'pluck', local: true }),
+    R: neckHand(g, 0.6, { top: 0.048, back: 0.012, half: 0.025, tilt: 0.66, span: 0.018, chords: [[0.006, -0.003, -0.01, -0.014], [-0.004, 0.009, 0.001, -0.012]] }), beatL: step(5, 2), beatR: step(1.25, 2),
+  }),
+  violin: (g) => ({ L: bowHand(g, 0.5), R: neckHand(g, 0.27, { top: 0.041, back: 0.011, half: 0.015, tilt: 0.05, chords: [[0.004, -0.003, 0.004, -0.004], [-0.004, 0.004, -0.002, 0.004]] }), beatR: step(3, 2) }),
+  cello: (g) => ({ L: bowHand(g, 0.35), R: neckHand(g, 0.5, { top: 0.0707, back: 0.021, half: 0.029, tilt: 0.93, span: 0.019, chords: [[0.008, -0.002, 0.006, -0.01], [-0.006, 0.01, -0.004, 0.006]] }), beatR: step(1.5, 2) }),
+  sax: (g) => {
+    const low = [[0.19, 0, 0.0448], [0.155, 0, 0.047], [0.12, 0, 0.0492], [0.094, 0.006, 0.05], [0.2, 0.034, 0.05]];
+    const high = [[0.37, 0, 0.0336], [0.335, 0, 0.0357], [0.3, 0, 0.0379], [0.279, -0.014, 0.036], [0.345, -0.003, -0.031]];
+    return {
+      L: tipNode(g, 'L', [0.155, 0.042, 0.079], [1, 0, 0], [0, 0.2, -0.98], ups(low, [0, 0, 0.011], [[], [1], [1, 2], [2]]), { out: 0.25, id: 'saxlow' }),
+      R: tipNode(g, 'R', [0.335, -0.02, 0.026], [1, 0, 0], [0, 0.88, -0.48], ups(high, [0, 0, 0.011], [[], [2], [1], [1, 2]]), { out: 0.15, id: 'saxhigh' }), beatL: step(6, 4), beatR: step(4.5, 4),
+    };
+  },
+  trumpet: (g) => ({
+    L: tipNode(g, 'L', [0.243, 0.09, 0.043], [-1, 0, 0], [0, -0.966, -0.26], ups([[0.215, 0.0755, 0], [0.24, 0.0755, 0], [0.265, 0.0755, 0], [0.285, 0.066, 0.014], [0.224, 0.05, 0.044]], [0, 0.009, 0], [[], [0], [1, 2], [2]]), { out: 0.4, id: 'valves' }),
+    R: gripNode(g, 'R', [0.25, -0.022, -0.003], [0, 1, 0], [0, 0, 1], 0.027, { out: 0.25 }), beatL: step(6, 4),
+  }),
+  flute: (g) => {
+    const top = 0.0193, R0 = [[0.235, top, 0], [0.255, top, 0], [0.272, top, 0], [0.29, 0.012, -0.012], [0.246, -0.0172, 0.003]], L0 = [[0.385, top, 0], [0.405, top, 0], [0.425, top, 0], [0.442, 0.014, 0.012], [0.392, -0.0172, -0.003]];
+    return {
+      L: tipNode(g, 'L', [0.41, -0.004, 0.0215], [-1, 0, 0], [0, 0.5, -0.87], ups(L0, [0, 0.01, 0.002], [[], [1], [2], [1, 2]]), { out: 0.3, id: 'fluteR' }),
+      R: tipNode(g, 'R', [0.262, -0.004, -0.0215], [-1, 0, 0], [0, 0.5, 0.87], ups(R0, [0, 0.01, -0.002], [[], [2], [0], [1]]), { out: 0.3, id: 'fluteL' }), beatL: step(5, 4), beatR: step(6.5, 4),
+    };
+  },
+  accordion: (g) => ({
+    L: tipNode(g, 'L', [-0.286, 0.02, 0.018], [0, 1, 0], [1, 0, 0], ups([[-0.2586, 0.049, 0.06], [-0.2586, 0.031, 0.064], [-0.2586, 0.013, 0.062], [-0.2586, -0.006, 0.05], [-0.262, 0.064, 0.018]], [-0.011, 0, 0.002], [[1, 3], [0, 2, 4], [0, 1], [2, 3]]), { out: 0.2, id: 'keysR' }),
+    R: tipNode(g, 'R', [0.263, 0, -0.004], [0, 1, 0], [-1, 0, 0], ups([[0.233, 0.026, 0.042], [0.233, 0.009, 0.046], [0.233, -0.008, 0.044], [0.233, -0.025, 0.036], null], [0.01, 0, 0.002], [[1], [0, 2], [3]]), { out: 0.2, id: 'buttons' }), beatL: step(4, 4), beatR: step(2.6, 3),
+  }),
+  piano: (g) => {
+    const hand = (m) => ups([[m * 0.027, -0.043, 0.047], [m * 0.0085, -0.043, 0.052], [-m * 0.01, -0.043, 0.049], [-m * 0.031, -0.043, 0.036], [m * 0.047, -0.043, 0.012]], [0, 0.013, 0], [[1, 3], [0, 2], [1, 4], [0, 2, 3]]);
+    return { L: tipNode(g, 'L', [0, 0, 0], [1, 0, 0], [0, -1, 0], hand(1), { out: 0.12, id: 'keyL' }), R: tipNode(g, 'R', [0, 0, 0], [-1, 0, 0], [0, -1, 0], hand(-1), { out: 0.12, id: 'keyR' }), beatL: step(13 / Math.PI, 4), beatR: step(11 / Math.PI, 4) };
+  },
+  harp: (g) => {
+    // Dita verso le corde (piano a x = −0,17): pizzicano e si chiudono nel palmo
+    const hand = (m) => [[[m * 0.045, 0.03, 0.046], [m * 0.045, 0.01, 0.05], [m * 0.045, -0.01, 0.046], null, [m * 0.04, 0.056, 0.024]], [[m * 0.03, 0.026, 0.022], [m * 0.03, 0.009, 0.022], [m * 0.045, -0.01, 0.046], null, [m * 0.036, 0.05, 0.03]]];
+    return { L: tipNode(g, 'L', [0, 0, 0], [0, 1, 0], [1, 0, 0], hand(1), { out: 0.2, id: 'harpL' }), R: tipNode(g, 'R', [0, 0, 0], [0, 1, 0], [-1, 0, 0], hand(-1), { out: 0.2, id: 'harpR' }), beatL: step(2.4, 2), beatR: step(1.9, 2) };
+  },
+  drums: (g) => {
+    // La bacchetta (verso +Z) attraversa il palmo di sbieco: perno tra pollice e indice, le altre dita la accompagnano
+    const hand = (side, m) => {
+      const n = tipNode(g, side, [0, 0, 0], [m * 0.693, 0.52, 0.5], [m * 0.6, -0.8, 0], [STICK_TIPS], { out: 0.05, id: 'stick', pole: [0, -1, 0.3], local: true });
+      Object.assign(n.userData.grasp, { x: m * STICK_AT[0], y: STICK_AT[1] + 0.08, z: STICK_AT[2] - 0.02 });
+      return n;
+    };
+    return { L: hand('L', 1), R: hand('R', -1) };
+  },
+};
+/** Punto della mano (spazio della mano) su cui ruota l'archetto. */
+const BOW_PIVOT = V3(BOW_AT);
 
 /** Punti colpiti dalle bacchette (coordinate della batteria, origine ai piedi dello sgabello). */
 const DRUM_HIT = {
@@ -716,6 +846,45 @@ function fillPoint(k, out) {
 }
 
 /**
+ * Strumenti della sala: dove stanno le mani al tempo dell'animatore (metri veri, origine ai piedi del musicista).
+ * Per la batteria anche il punto dove va la punta della bacchetta (userData.tip): sale con la mano fra un colpo e l'altro.
+ */
+const FIXED_PLAY = {
+  piano(time, L, R) {
+    // Destra negli acuti, sinistra nei bassi; la mano accompagna le dita che premono
+    const s = Math.sin, y = 0.777;
+    L.position.set(-0.2 + s(time * 1.3) * 0.1, y + Math.max(0, s(time * 13)) * 0.01, 0.302);
+    R.position.set(0.21 + s(time * 0.9 + 1) * 0.09, y + Math.max(0, s(time * 11 + 1)) * 0.01, 0.302);
+  },
+  harp(time, L, R) {
+    // Una mano per lato: i polpastrelli sulle corde (x = −0,17)
+    const s = Math.sin, k = time * 2.4;
+    L.position.set(-0.222, 1.0 + s(k * 0.5 + 2) * 0.08, 0.3 + s(k * 0.8 + 1) * 0.03);
+    R.position.set(-0.118, 0.95 + s(k * 0.45) * 0.09, 0.32 + s(k * 0.7) * 0.03);
+  },
+  drums(time, L, R) {
+    // Destra sul ride a ottavi, sinistra sul rullante al 2 e al 4; nel rullo scendono dai tom al timpano
+    const beat = time * (110 / 60), fill = Math.floor(beat / 4) % 4 === 3 && beat % 4 >= 2, k = ((beat % 4) - 2) / 2;
+    const up = (v) => Math.abs(Math.sin(v * Math.PI));
+    if (fill) {
+      drumHand(L, fillPoint(k, _fillA), -1, up(beat * 2), 0.09, 0.2);
+      drumHand(R, fillPoint(Math.max(0, k - 0.12), _fillB), 1, up(beat * 2 + 0.5), 0.09, 0.2);
+    } else {
+      drumHand(L, DRUM_HIT.ride, -1, up(beat * 2), 0.035, 0.13);
+      drumHand(R, DRUM_HIT.snare, 1, up((beat + 1) / 2), 0.13, 0.26);
+    }
+  },
+};
+/** Mano che impugna la bacchetta: dietro il punto colpito, dalla parte della sua spalla; u = quanto è alzata (0 = colpo). */
+function drumHand(n, hit, sx, u, rise, tipRise) {
+  const T = (n.userData.tip ||= new THREE.Vector3()).set(...hit), dx = sx * 0.18 - T.x, dz = -T.z, l = Math.hypot(dx, dz);
+  n.position.set(T.x + (dx / l) * 0.3, T.y + 0.085 + rise * u, T.z + (dz / l) * 0.3);
+  T.y += tipRise * u;
+  _x.subVectors(T, n.position).normalize();
+  n.quaternion.setFromUnitVectors(_Z, _x).multiply(n.userData.q0);
+}
+
+/**
  * Strumento portato da un personaggio (giocatore, musicista NPC o amico): montato sul busto (o sul bacino per il
  * violoncello) con la matrice di rigFrame. Archetto e bacchette sono figli della mano (punto di presa): seguono le
  * dita a ogni fotogramma e si orientano verso il punto di contatto delle corde o il tamburo colpito.
@@ -729,6 +898,9 @@ export class HeldInstrument {
     this.group = null;
     this.bow = null;
     this.sticks = null;
+    this.pick = null;
+    this.base = null; // strumenti della sala: spazio dello strumento (metri veri, origine ai piedi del musicista)
+    this.time = NaN;
     if (HELD_KINDS.has(kind)) {
       const r = MUSIC_RIGS[kind];
       const F = rigFrame(kind);
@@ -741,23 +913,59 @@ export class HeldInstrument {
       } else this.u.spine.add(this.group);
       if (r.bow) {
         this.bow = makeBow(kind === 'cello');
-        this.bow.position.copy(GRIP);
+        this.bow.position.copy(BOW_PIVOT);
         this.u.handL.add(this.bow); // mano destra (braccio 'L')
+      } else if (kind === 'guitar' || kind === 'eguitar') {
+        this.pick = makePick();
+        this.u.handL.add(this.pick);
       }
-    } else if (kind === 'drums') {
-      this.sticks = [makeStick(), makeStick()];
-      this.sticks[0].position.copy(GRIP);
-      this.sticks[1].position.copy(GRIP);
-      this.u.handL.add(this.sticks[0]);
-      this.u.handR.add(this.sticks[1]);
+    } else {
+      const s = this.u.scale || 1;
+      this.base = new THREE.Group();
+      this.base.scale.setScalar(1 / s);
+      this.base.position.y = -SEATS[kind] / s;
+      this.u.hips.add(this.base);
+      if (kind === 'drums') {
+        this.sticks = [makeStick(), makeStick()];
+        this.sticks.forEach((o, i) => o.position.set(i ? -STICK_AT[0] : STICK_AT[0], STICK_AT[1], STICK_AT[2]));
+        this.u.handL.add(this.sticks[0]);
+        this.u.handR.add(this.sticks[1]);
+      }
     }
+    // Mani: i nodi di presa seguono la musica, l'animatore ci porta braccia e dita
+    const H = this.hands = PLAY_HANDS[kind](this.group || this.base);
+    for (const n of [H.L, H.R]) { n.userData.p0 = n.position.clone(); n.userData.q0 = n.quaternion.clone(); }
+    this.grips = { L: { a: H.L, b: null, w: 0 }, R: { a: H.R, b: null, w: 0 }, pose: (t) => this.pose(t) };
+    this.anim = null;
   }
 
   update(anim) {
-    if (!anim) return;
+    if (!anim || !this.hands) return;
+    if (this.anim !== anim) { this.anim = anim; anim.toolGrips = this.grips; }
+    if (this.time !== anim.time) this.pose(anim.time);
     if (this.group && this.group.userData.setOpen) this.group.userData.setOpen(accordionOpen(anim.time));
     if (this.bow) this.updateBow();
-    if (this.sticks) this.updateSticks(anim.time);
+    if (this.sticks) for (const [i, side] of [[0, 'L'], [1, 'R']]) this.aimStick(this.sticks[i], this.u['hand' + side], this.hands[side].userData.tip);
+  }
+
+  /** Mani e dita sullo strumento al tempo dell'animatore (la chiama lui, prima di muovere le braccia). */
+  pose(time) {
+    this.time = time;
+    const { L, R, beatL, beatR, lift } = this.hands, kind = this.kind;
+    if (beatL) L.userData.grasp = L.userData.shapes[beatL(time)];
+    if (beatR) R.userData.grasp = R.userData.shapes[beatR(time)];
+    if (this.base) return FIXED_PLAY[kind](time, L, R);
+    const r = MUSIC_RIGS[kind];
+    playPoints(kind, time, _hl, _hr);
+    R.position.copy(R.userData.p0).add(_hr).sub(_t.set(...r.R));
+    if (r.bow) {
+      // Archetto: pollice verso la punta, dorso della mano opposto alle corde
+      L.position.copy(_hl);
+      _x.set(r.bow[0], r.bow[1], r.bow[2] + 0.02).sub(_hl).normalize();
+      _z.set(0, 0, 1).addScaledVector(_x, -_x.z).normalize();
+      L.quaternion.setFromRotationMatrix(_mb.makeBasis(_x, _y.crossVectors(_z, _x), _z));
+    } else if (lift) L.position.set(_hl.x + lift[0], _hl.y + lift[1], _hl.z + lift[2]);
+    else L.position.copy(L.userData.p0).add(_hl).sub(_t.set(...r.L));
   }
 
   /** Orienta un figlio della mano in modo che nel mondo abbia la rotazione q. */
@@ -770,7 +978,7 @@ export class HeldInstrument {
   updateBow() {
     const hand = this.u.handL;
     hand.updateWorldMatrix(true, false);
-    _p.copy(GRIP).applyMatrix4(hand.matrixWorld);
+    _p.copy(BOW_PIVOT).applyMatrix4(hand.matrixWorld);
     this.group.updateWorldMatrix(true, false);
     const B = MUSIC_RIGS[this.kind].bow;
     _t.set(B[0], B[1], B[2] + 0.02).applyMatrix4(this.group.matrixWorld);
@@ -786,27 +994,14 @@ export class HeldInstrument {
     this.setWorldQuat(this.bow, hand, _qb);
   }
 
-  /** Bacchette: destra sul ride, sinistra sul rullante; nel rullo scendono dai tom al timpano. */
-  updateSticks(time) {
-    const beat = time * (110 / 60);
-    const fill = Math.floor(beat / 4) % 4 === 3 && beat % 4 >= 2;
-    let right = DRUM_HIT.ride, left = DRUM_HIT.snare;
-    if (fill) {
-      const k = ((beat % 4) - 2) / 2;
-      right = fillPoint(k, _fillA);
-      left = fillPoint(Math.max(0, k - 0.12), _fillB);
-    }
-    const s = this.u.scale || 1;
-    this.aimStick(this.sticks[0], this.u.handL, right, s);
-    this.aimStick(this.sticks[1], this.u.handR, left, s);
-  }
-
-  aimStick(stick, hand, target, s) {
+  /** Bacchetta dalla mano al punto colpito (spazio della batteria). */
+  aimStick(stick, hand, target) {
     hand.updateWorldMatrix(true, false);
-    _p.copy(GRIP).applyMatrix4(hand.matrixWorld);
+    _p.copy(stick.position).applyMatrix4(hand.matrixWorld);
     this.person.worldToLocal(_p);
-    // Dalla batteria al corpo del musicista: il bacino è all'altezza della seduta
-    _t.set(target[0] / s, this.u.hips.position.y + (target[1] - DRUM_SEAT) / s, target[2] / s);
+    _t.copy(target);
+    this.base.updateWorldMatrix(true, false);
+    this.person.worldToLocal(_t.applyMatrix4(this.base.matrixWorld));
     // La punta tocca la pelle (o il piatto) senza attraversarla: si allunga in orizzontale oltre il centro
     const L = 0.32;
     const dx = _t.x - _p.x, dy = _t.y - _p.y, dz = _t.z - _p.z;
@@ -823,10 +1018,9 @@ export class HeldInstrument {
   }
 
   dispose() {
-    for (const o of [this.group, this.bow, ...(this.sticks || [])]) if (o && o.parent) o.parent.remove(o);
-    this.group = null;
-    this.bow = null;
-    this.sticks = null;
+    for (const o of [this.group, this.base, this.bow, this.pick, ...(this.sticks || [])]) if (o && o.parent) o.parent.remove(o);
+    if (this.anim && this.anim.toolGrips === this.grips) this.anim.toolGrips = null;
+    this.group = this.base = this.bow = this.pick = this.sticks = this.hands = this.anim = null;
   }
 }
 

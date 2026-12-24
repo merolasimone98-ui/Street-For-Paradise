@@ -1948,7 +1948,7 @@ class Circuit {
     const cloth = new THREE.Mesh(clothGeo, new THREE.MeshStandardMaterial({ map: this.flagTex, roughness: 0.85, side: THREE.DoubleSide }));
     cloth.castShadow = true;
     rig.add(cloth);
-    if (p.userData.holdR) p.userData.holdR.add(rig);
+    if (p.userData.holdMain) p.userData.holdMain.add(rig);
     p.visible = false;
     this.root.add(p);
     this.flagMan = { p, anim: new HumanAnimator(p), badge, cloth, base: Float32Array.from(clothGeo.attributes.position.array), on: false };

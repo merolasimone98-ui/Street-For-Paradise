@@ -57,6 +57,15 @@ export function feastsOfYear(year) {
   return f;
 }
 
+const PUBLIC_HOLIDAYS = ['1-1', '1-6', '4-25', '5-1', '6-2', '8-15', '11-1', '12-8', '12-25', '12-26'];
+/** Uffici pubblici chiusi: domeniche, festivi civili, Pasqua e Lunedì dell'Angelo (le altre feste in rosso sono lavorative). */
+export function officeClosed(d) {
+  if (d.getDay() === 0 || PUBLIC_HOLIDAYS.includes(`${d.getMonth() + 1}-${d.getDate()}`)) return true;
+  const e = easterDate(d.getFullYear());
+  const n = Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(e.getFullYear(), e.getMonth(), e.getDate())) / 86400000);
+  return n === 0 || n === 1;
+}
+
 /** Informazioni liturgiche sul giorno: festa, domenica, "giorno in rosso". */
 export function dayInfo(date) {
   const feast = feastsOfYear(date.getFullYear()).get(key(date)) || null;

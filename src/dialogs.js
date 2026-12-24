@@ -8,6 +8,8 @@ import { $ } from './ui.js';
 import { audio, bindUiSounds } from './audio.js';
 import { isTypingTarget } from './input.js';
 import { attachListSearch, forgetSearch, searchHasFocus } from './listsearch.js';
+import { friendSlots } from './slots.js';
+import { paintPapers } from './papers.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const hex = (n) => '#' + n.toString(16).padStart(6, '0');
@@ -63,6 +65,8 @@ export class Dialogs {
       <div class="dlg-body">${body}</div>
       ${locked ? '' : '<div class="dlg-foot"><button class="btn-ghost" data-act="close">Chiudi<span class="kb-only"> [Esc]</span></button></div>'}`;
     attachListSearch(this.box.querySelector('.dlg-body'), { key: searchKey, focus: hadFocus });
+    if (this.box.querySelector('canvas[data-doc]')) this.game.wallet.paintDocs(this.box); // documenti del portafoglio
+    if (this.box.querySelector('canvas[data-paper]')) paintPapers(this.box); // carta d'imbarco, passaporto, certificati
     if (!this.openFlag) {
       this.openFlag = true;
       this.root.classList.remove('hidden');
@@ -104,7 +108,7 @@ export class Dialogs {
   /* ---------- Negozi generici ---------- */
   shop(shopId) {
     if (shopId === 'clothing') return this.clothingShop();
-    const titles = { market: 'Minimarket', pharmacy: 'Farmacia', weapons: 'Armeria', bar: 'Locale "Paradise"', helmets: 'Caschi & Moto Store', pastry: 'Pasticceria', florist: 'Fiorista', tobacco: 'Tabacchi' };
+    const titles = { market: 'Minimarket', pharmacy: 'Farmacia', weapons: 'Armeria', bar: 'Locale "Paradise"', helmets: 'Caschi & Moto Store', pastry: 'Pasticceria', florist: 'Fiorista', tobacco: 'Tabacchi', airtobacco: 'Tabacchi · Aeroporto', perfume: 'Essenze', cheese: 'La Bottega del Latte', airmarket: `Sapori di ${this.game.city.city}` };
     const subs = {
       helmets: 'Caschi omologati per moto e scooter. Dall\'inventario [TAB] scegli "Usa in moto": lo indossi ogni volta che sali in sella e dimezza i danni nelle cadute.',
       market: 'Alimentari, bevande e articoli vari.',
@@ -112,9 +116,13 @@ export class Dialogs {
       weapons: 'Il <b>cacciavite speciale</b> si trova nell\'armadietto attrezzi: serve per forzare i veicoli non tuoi.',
       bar: 'Qualcosa da bere o da mangiare al volo.',
       pastry: 'Dolci freschi ogni mattina: mangiarli dall\'inventario [TAB] mette di buon umore (+Felicità).',
-      florist: 'Mazzi per ogni occasione. Portali al cimitero sulla tomba di mamma e papà e recita tre «L\'eterno riposo» (+5 Aura, una volta a settimana).',
+      florist: 'Mazzi per ogni occasione. Portali al cimitero sulle tombe di mamma e papà e dei nonni e recita tre «L\'eterno riposo» (+5 Aura per ogni tomba, una volta a settimana).',
       tobacco: `Pacchetto di sigarette ${formatMoney(ITEMS.sigarette.price)}: ogni pacchetto comprato costa −2 Aura. Il fumo fa male a te e a chi ti sta vicino.`,
     };
+    subs.airtobacco = `Giornali, dolciumi e articoli da viaggio. Ogni pacchetto di sigarette comprato costa −${PENALTIES.cigaretteAura} Aura.`;
+    subs.perfume = 'Profumi e cosmetici: un regalo gradito, oppure usali dall\'inventario [TAB] per sentirti meglio.';
+    subs.cheese = 'Formaggi freschi di giornata: si mangiano dall\'inventario [TAB].';
+    subs.airmarket = 'Specialità, ricordi e piatti caldi della città in cui ti trovi. In un\'altra città trovi altri prodotti.';
     const render = () => {
       const list = SHOP_STOCK[shopId].map((id) => {
         const it = ITEMS[id];
@@ -231,7 +239,15 @@ export class Dialogs {
     const g = this.game;
     const c = g.character;
     const female = c.sex === 'f';
+    // Multiplayer: se un amico è già su questa poltrona ti siedi sull'altra; se sono occupate tutte e due aspetti
+    const busy = friendSlots(g, 'bb:');
+    if (busy.has(`bb:${seat.index}`)) {
+      const other = ((g.interior && g.interior.seats) || []).find((s) => !busy.has(`bb:${s.index}`));
+      if (!other) { g.toast('Le poltrone sono occupate: aspetta il tuo turno.', 2800); return; }
+      seat = other;
+    }
     g.sitAt(seat);
+    g.holdSlot(`bb:${seat.index}`, 'sit');
     const pick = { style: c.hairStyle || (female ? 'long' : 'short'), color: c.hair, beard: !!c.beard };
     const orig = { ...pick };
     const P = BARBER.prices;
@@ -298,17 +314,16 @@ export class Dialogs {
   }
 
   /* ---------- Offerta in chiesa (cassetta delle offerte) ---------- */
-  /** Ogni offerta dà +1 Aura (massimo 5 al giorno, come le candele); oltre il limite resta un gesto di carità. */
+  /** Ogni offerta dà +1 Aura, al massimo 5 al giorno insieme alle candele votive; oltre il limite resta un gesto di carità. */
   churchOffering() {
     const g = this.game;
     const s = g.state;
-    const MAX = 5;
+    const MAX = PENALTIES.charityAuraMax;
     const render = (msg = '') => {
-      if (s.churchOfferings.day !== g.day) s.churchOfferings = { day: g.day, n: 0 };
-      const left = MAX - s.churchOfferings.n;
+      const left = s.auraLeft('church', g.day);
       this.show({
         title: 'Cassetta delle offerte',
-        subtitle: `Ogni offerta sostiene la parrocchia e i poveri: +1 Aura (oggi ancora ${Math.max(0, left)} su ${MAX}).`,
+        subtitle: `Ogni offerta sostiene la parrocchia e i poveri: +1 Aura (oggi ancora ${left} su ${MAX}, candele votive comprese).`,
         body: `${this.payToggleHtml()}${msg}<div class="chips">${[2, 5, 10, 20, 50].map((a) => `<button class="chip" data-act="give" data-a="${a}">${formatMoney(a)}</button>`).join('')}</div>`,
         handlers: {
           pay: (d) => { this.payMethod = d.m; render(); },
@@ -318,13 +333,11 @@ export class Dialogs {
             audio.cash();
             s.stats.donations++;
             s.stats.donatedMoney = (s.stats.donatedMoney || 0) + amount;
-            if (s.churchOfferings.n < MAX) {
-              s.churchOfferings.n++;
-              s.changeAura(PENALTIES.offeringAura, 'Hai fatto un\'offerta in chiesa', true);
+            if (s.changeAuraCapped('church', g.day, PENALTIES.offeringAura, 'Hai fatto un\'offerta in chiesa')) {
               render(`<p class="ok">Grazie per la tua offerta di ${formatMoney(amount)}. (+1 Aura)</p>`);
             } else {
               s.changeHappiness(1, 'Offerta in chiesa');
-              render(`<p class="ok">Grazie per la tua generosità (${formatMoney(amount)}). Oggi hai già ricevuto il massimo di Aura dalle offerte.</p>`);
+              render(`<p class="ok">Grazie per la tua generosità (${formatMoney(amount)}). Oggi hai già ricevuto il massimo di Aura da offerte e candele.</p>`);
             }
             this.refreshWallet();
           },
@@ -559,7 +572,7 @@ export class Dialogs {
         const cost = g.repairCost(v);
         return `<div class="shop-row">
           <div class="shop-icon">${kindIcon(v.kind)}</div>
-          <div class="shop-info"><b>${esc(v.name)}</b><span>Salute del veicolo: <b class="${v.health < 40 ? 'warn' : ''}">${Math.round(v.health)}%</b>${v.broken ? ' · <span class="warn">in panne</span>' : ''}</span></div>
+          <div class="shop-info"><b>${esc(v.name)}</b><span>Salute del veicolo: <b class="${v.health < 40 ? 'warn' : ''}">${Math.round(v.health)}%</b>${v.broken ? ' · <span class="warn">in panne</span>' : ''}</span>${g.insurance.kasko(v.uid) ? '<span class="doc-ok">Kasko: paghi solo il 20%</span>' : ''}</div>
           <button class="btn-solid small" data-act="fix" data-uid="${v.uid}">Ripara · ${formatMoney(cost)}</button>
         </div>`;
       }).join('') || '<p class="muted">Tutti i tuoi veicoli sono in perfette condizioni.</p>';
@@ -606,6 +619,7 @@ export class Dialogs {
             if (!v) return;
             const cost = g.repairCost(v);
             if (!g.state.payWith(cost, this.payMethod)) { render('<p class="warn">Fondi insufficienti.</p>'); return; }
+            g.insurance.claim(v.uid, v.name, cost);
             v.repair();
             audio.cash();
             audio.screwdriver();
@@ -768,12 +782,27 @@ export class Dialogs {
   }
 
   /** Scontrino con tasto Paga (scala dal portafoglio, cioè dai contanti). */
-  receipt(title, items, onPaid, onCannotPay) {
+  /**
+   * Scontrino al tavolo. opts.friends = amici seduti allo stesso tavolo con il conto aperto ({ id, name, amount }):
+   * con opts.onTreat compare «Offri a tutto il tavolo» (paghi il tuo ordine e le loro quote, in contanti).
+   */
+  receipt(title, items, onPaid, onCannotPay, opts = {}) {
     const total = items.reduce((t, i) => t + i.price * i.qty, 0);
     const now = new Date();
     const lines = items.map((i) => `<div class="rc-line"><span>${i.qty} × ${esc(i.name)}</span><span>${formatMoney(i.price * i.qty)}</span></div>`).join('');
+    const friends = opts.onTreat ? (opts.friends || []).filter((f) => f.amount > 0) : [];
+    const tableTotal = total + friends.reduce((t, f) => t + f.amount, 0);
+    const cash = this.game.state.cash;
+    const treat = friends.length ? `
+        <div class="rc-treat">
+          <div class="shop-section">Al tuo tavolo</div>
+          ${friends.map((f) => `<div class="rc-line"><span><b data-notr>${esc(f.name)}</b></span><span>${formatMoney(f.amount)}</span></div>`).join('')}
+          <div class="rc-line tot"><span>Tutto il tavolo</span><span>${formatMoney(tableTotal)}</span></div>
+          <button class="btn-solid wide rc-treat-btn" data-act="treat" ${cash < tableTotal ? 'disabled' : ''}>🍷 Offri a tutto il tavolo (${formatMoney(tableTotal)})</button>
+          ${cash < tableTotal ? '<p class="muted">Non hai abbastanza contanti per offrire a tutti.</p>' : ''}
+        </div>` : '';
     this.show({
-      title: 'Il conto', subtitle: 'Il cameriere ti porta lo scontrino.',
+      title: 'Il conto', subtitle: friends.length ? 'Paga il tuo ordine oppure offri il pasto a tutto il tavolo.' : 'Il cameriere ti porta lo scontrino.',
       locked: true,
       body: `<div class="receipt">
           <div class="rc-head">${esc(title)}<span>Scontrino n. ${Math.floor(1000 + Math.random() * 9000)} · ${now.toLocaleDateString('it-IT')} ${now.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}</span></div>
@@ -781,8 +810,9 @@ export class Dialogs {
           <div class="rc-line tot"><span>TOTALE</span><span>${formatMoney(total)}</span></div>
           <div class="rc-foot">Grazie e arrivederci!</div>
         </div>
-        <p class="muted">Contanti nel portafoglio: <b>${formatMoney(this.game.state.cash)}</b></p>
-        <button class="btn-solid wide" data-act="pay">Paga ${formatMoney(total)}</button>`,
+        <p class="muted">Contanti nel portafoglio: <b>${formatMoney(cash)}</b></p>
+        <button class="btn-solid wide" data-act="pay">${friends.length ? `Paga solo il tuo ordine (${formatMoney(total)})` : `Paga ${formatMoney(total)}`}</button>
+        ${treat}`,
       handlers: {
         pay: () => {
           if (this.game.state.pay(total)) {
@@ -792,6 +822,11 @@ export class Dialogs {
             this.close();
             onCannotPay(total);
           }
+        },
+        treat: () => {
+          if (!friends.length || !this.game.state.pay(tableTotal)) { this.game.toast('Non hai abbastanza contanti per offrire a tutti.', 2200); audio.error(); return; }
+          this.close();
+          opts.onTreat(tableTotal, friends);
         },
       },
     });
@@ -804,8 +839,9 @@ export class Dialogs {
       const giftable = s.inventory.filter((i) => i.id !== 'telefono' && !itemInfo(i.id).noGift && ['cibo', 'medicinali', 'varie'].includes(itemInfo(i.id).cat));
       const clothes = s.wardrobe.filter((id) => !Object.values(s.outfit).includes(id));
       const vehicles = this.game.ownedVehicles();
+      const left = s.auraLeft('homeless', this.game.day);
       this.show({
-        title: `Aiuta ${npc.name}`, subtitle: 'Ogni dono fatto con il cuore fa crescere la tua Aura.',
+        title: `Aiuta ${npc.name}`, subtitle: left > 0 ? `Ogni dono fatto con il cuore fa crescere la tua Aura (oggi ancora ${left.toLocaleString('it-IT')} su ${PENALTIES.charityAuraMax}).` : 'Oggi hai già ricevuto il massimo di Aura dai doni: chi aiuti ti ringrazia lo stesso.',
         wide: true,
         body: `${msg}
           <div class="shop-section">Soldi</div>
@@ -863,6 +899,8 @@ export class Dialogs {
           pay: (d) => { this.payMethod = d.m; render(); },
           drink: (d) => {
             const drink = DRINKS.find((x) => x.id === d.id);
+            const why = this.game.meal.whyNot(drink.id, true); // mentre mangi o bevi non si paga a vuoto
+            if (why) { this.game.toast(why, 2000); return; }
             if (!s.payWith(drink.price, this.payMethod)) { this.game.toast('Fondi insufficienti.'); return; }
             audio.cash();
             this.close();

@@ -16,6 +16,7 @@ import { randomLook, makePerson, HumanAnimator } from './characters.js';
 import { weekKey } from './sports.js';
 import { GROUPS } from './playerstate.js';
 import { Batch } from './railway.js';
+import { friendSlots, slotHolder } from './slots.js';
 import { HeldInstrument, makeInstrument, makeBow, buildGrandPiano, buildDrumKit, buildHarp, rod, mat as imat } from './instruments.js';
 
 export const DANCE_PER_WEEK = 3;
@@ -926,10 +927,16 @@ export class ArtsStudio {
     if (this.busy) return;
     const s = this.slot('dance');
     if (s.n >= DANCE_PER_WEEK) return;
+    // Multiplayer: tre posti nella sala (al centro e quelli delle due allieve), uno per amico ("dn:<posto>")
+    const held = friendSlots(g, 'dn:');
+    const spot = [0, 1, 2].find((i) => !held.has(`dn:${i}`));
+    if (spot == null) { g.toast('I posti della lezione sono tutti occupati dagli amici: aspetta la prossima.', 2800); return; }
     this.busy = true;
+    this.danceSpot = spot;
+    g.mpSlot = `dn:${spot}`;
     g.openUi('sport');
     await fadeTo(1, 0.35, '#000');
-    const lesson = new DanceLesson(g, this.interior);
+    const lesson = new DanceLesson(g, this.interior, spot);
     await fadeTo(0, 0.4);
     this.scene3d = lesson;
     const ok = await lesson.play();
@@ -954,7 +961,8 @@ export class ArtsStudio {
     const st = g.state;
     const s = this.slot('music');
     const lab = this.interior.lab;
-    const busy = (k) => !!(lab && lab.busy.has(k));
+    // In uso: un musicista NPC o un amico della stanza sta suonando quello strumento ("mu:<strumento>")
+    const busy = (k) => !!(lab && lab.busy.has(k)) || !!slotHolder(g, `mu:${k}`);
     const focus = isKind(pre) ? pre : null;
     const busyMsg = '<p class="warn">Un musicista sta suonando questo strumento: aspetta che finisca o scegline un altro.</p>';
     const render = (msg = '') => {
@@ -1001,6 +1009,7 @@ export class ArtsStudio {
     const ins = INSTRUMENTS[kind];
     this.busy = true;
     this.lessonKind = kind;
+    g.mpSlot = `mu:${kind}`;
     g.openUi('sport');
     await fadeTo(1, 0.35, '#000');
     if (this.disposed) return;
@@ -1030,8 +1039,11 @@ export class ArtsStudio {
     p.workState = null;
     p.setPose('auto');
     p.setPhysicsEnabled(true);
+    if (g.mpSlot && /^(dn|mu):/.test(g.mpSlot)) g.mpSlot = null;
     if (this.kind === 'dance' || !isKind(kind)) {
-      const sp = this.kind === 'dance' ? this.interior.toWorld(0, 0, 1.6) : this.interior.toWorld(8.6, 0, 5.9);
+      // Danza: ognuno torna in piedi davanti al suo posto (al centro o di lato, se ballava con gli amici)
+      const dx = [0, -1.2, 1.2][this.danceSpot || 0];
+      const sp = this.kind === 'dance' ? this.interior.toWorld(dx, 0, 1.6) : this.interior.toWorld(8.6, 0, 5.9);
       p.setPosition(sp.x, sp.y + 0.05, sp.z, Math.PI);
       g.rig.yaw = 0;
     } else {
@@ -1063,6 +1075,7 @@ export class ArtsStudio {
     if (this.scene3d) { this.scene3d.abort(); this.scene3d.dispose(); this.scene3d = null; }
     if (this.crew) { this.crew.dispose(); this.crew = null; }
     this.lessonKind = null;
+    if (this.game.mpSlot && /^(dn|mu):/.test(this.game.mpSlot)) this.game.mpSlot = null;
     this.game.cameraOverride = null;
     if (this.busy) { this.busy = false; this.game.closeUi('sport'); }
   }
@@ -1072,12 +1085,16 @@ export class ArtsStudio {
    Lezione di danza: il giocatore balla con l'insegnante e due allieve davanti allo specchio
    ===================================================================== */
 class DanceLesson extends SceneBase {
-  constructor(game, interior) {
+  /** `spot`: 0 al centro (da solo), 1 e 2 i posti delle allieve, presi quando balli con gli amici. */
+  constructor(game, interior, spot = 0) {
     super(game, interior);
     const S = interior.danceSpot;
     this.S = S;
+    this.spot = spot;
+    this.spots = [[S.x, S.z], [S.x - 2, S.z + 0.5], [S.x + 2, S.z + 0.5]];
+    const [px, pz] = this.spots[spot];
     game.player.setPhysicsEnabled(false);
-    game.player.setPose('stand', this.W(S.x, 0, S.z), Math.PI);
+    game.player.setPose('stand', this.W(px, 0, pz), Math.PI);
     game.player.workState = 'dance';
     game.player.animator.time = 0;
     game.rig.firstPerson = false;
@@ -1089,9 +1106,16 @@ class DanceLesson extends SceneBase {
       return a;
     };
     this.dancers = [mk(S.x, S.z - 2.2, 0x1d1d22), mk(S.x - 2, S.z + 0.5, 0xff9ad5), mk(S.x + 2, S.z + 0.5, 0xd9b8ff)];
+    this.syncDancers();
     audio.danceMusic(DANCE_SECONDS);
     this.setCamera(this.W(S.x + 4, 2.2, S.z + 4.5), this.W(S.x, 1.1, S.z - 0.5), true);
     this.drawHud();
+  }
+
+  /** Le allieve lasciano il posto a te e agli amici che ballano con te (nessuno si sovrappone). */
+  syncDancers() {
+    const held = friendSlots(this.game, 'dn:');
+    for (let i = 1; i <= 2; i++) this.dancers[i].p.visible = i !== this.spot && !held.has(`dn:${i}`);
   }
 
   drawHud() {
@@ -1113,6 +1137,7 @@ class DanceLesson extends SceneBase {
     const S = this.S;
     this.setCamera(this.W(S.x + Math.sin(ang) * 5, 2.1, S.z + Math.cos(ang) * 5), this.W(S.x, 1.0, S.z - 0.6));
     if ((this.hudT = (this.hudT || 0) + dt) > 0.2) { this.hudT = 0; this.drawHud(); }
+    if ((this.mpT = (this.mpT || 0) + dt) > 0.5) { this.mpT = 0; this.syncDancers(); }
     if (this.t >= DANCE_SECONDS) this.finish(true);
   }
 
@@ -1296,7 +1321,7 @@ class LabMusician {
     this.lab = crew.lab;
     this.kind = kind;
     this.st = INSTRUMENTS[kind];
-    this.p = makePerson({ ...randomLook(), height: 1.62 + Math.random() * 0.24 });
+    this.p = makePerson({ ...randomLook(), height: 1.62 + Math.random() * 0.24, hands: true }); // dita vere sullo strumento
     this.p.traverse((o) => { if (o.isMesh) o.castShadow = true; });
     this.I.group.add(this.p);
     this.u = this.p.userData;

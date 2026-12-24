@@ -1,22 +1,17 @@
-// Cimitero a est della città: muro di cinta con cancello, viale di cipressi, file di tombe, cappella e la tomba di
-// famiglia di mamma e papà. Davanti alla tomba si posano i fiori comprati dal fiorista e si recitano tre «L'eterno
-// riposo» (+5 Aura, una volta a settimana: vedi game.visitParentsGrave). Lungo il viale, il «Viale degli Illustri»
+// Cimitero a est della città: muro di cinta con cancello, viale di cipressi, file di tombe, cappella e il recinto di
+// famiglia con mamma e papà e i nonni (familyplot.js). Davanti a ognuna delle due tombe si posano i fiori comprati dal
+// fiorista e si recitano tre «L'eterno riposo» (+5 Aura, una volta a settimana per tomba: familygraves.js). Lungo il viale, il «Viale degli Illustri»
 // con le tombe dei personaggi famosi sepolti in città (famousgraves.js, [E] legge la scheda: game.readFamousGrave).
 // Costruito dopo la città, senza usare l'RNG.
 import * as THREE from 'three';
 import { CEMETERY, URBAN_HALF, ROAD } from './world.js';
 import { gravesFor, isSaintGrave } from './famousgraves.js';
+import { buildFamilyPlot, PLOT } from './familyplot.js';
+import { cypressCrown, leafMaterial } from './foliage.js';
+import { siteDetail } from './bigbuild.js';
 import { tr } from './i18n.js';
 
 const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...o });
-
-/** Mazzi di fiori sulla tomba: colori dei petali per tipo (fiori dell'inventario). */
-const FLOWER_COLORS = {
-  mazzo_rose: [0xc8102e, 0xe0284a, 0xa0102a],
-  crisantemi: [0xf2e6b8, 0xffffff, 0xf0d060],
-  gigli: [0xffffff, 0xfff3f6, 0xf6e7ff],
-  margherite: [0xffffff, 0xffffff, 0xffd24a],
-};
 
 export function buildCemetery(world, { signTexture, makeCanvas, asphaltTextures, seededRandom }) {
   const C = CEMETERY;
@@ -113,33 +108,46 @@ export function buildCemetery(world, { signTexture, makeCanvas, asphaltTextures,
   cross.position.set(x0, 5.5, C.roadZ);
   root.add(cross);
 
-  // Cipressi lungo il viale e lungo il muro (con collider)
-  const cypMat = std(0x2e4a2a, { roughness: 1, flatShading: true });
-  const trunkMat = std(0x4a3524, { roughness: 1 });
-  const cypress = (x, z, h = 8) => {
-    const t = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.2, 1.2, 6), trunkMat);
-    t.position.set(x, 0.6, z);
-    const crown = new THREE.Mesh(new THREE.ConeGeometry(0.85, h, 9), cypMat);
-    crown.position.set(x, 1.1 + h / 2, z);
-    crown.castShadow = true;
-    root.add(t, crown);
-    world.addStaticBox(x, 1, z, 0.3, 1, 0.3);
-  };
-  for (let x = x0 + 8; x < x1 - 14; x += 9) { cypress(x, C.roadZ - 4); cypress(x, C.roadZ + 4); }
+  // Cipressi lungo il viale e lungo il muro (con collider); davanti alla tomba di famiglia il viale resta libero
+  const trees = [];
+  const cypress = (x, z, h = 8) => { trees.push([x, z, h / 8]); world.addStaticBox(x, 1, z, 0.3, 1, 0.3); };
+  for (let x = x0 + 8; x < x1 - 14; x += 9) {
+    if (x < C.x + PLOT.x0 || x > C.x + PLOT.x1) cypress(x, C.roadZ - 4);
+    cypress(x, C.roadZ + 4);
+  }
   for (let x = x0 + 6; x < x1; x += 12) { cypress(x, z0 + 2, 6.5); cypress(x, z1 - 2, 6.5); }
+  {
+    const leaf = leafMaterial(0x8ea58a), dense = siteDetail().density, o = new THREE.Object3D();
+    const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.13, 0.2, 1.3, 9), std(0x4a3524, { roughness: 1 }), trees.length);
+    for (let v = 0; v < 2; v++) {
+      const own = trees.filter((t, i) => i % 2 === v), crowns = new THREE.InstancedMesh(cypressCrown(v, dense), leaf, own.length);
+      own.forEach(([x, z, k], i) => {
+        o.position.set(x, 0.72, z);
+        o.rotation.set(0, (x * 1.7 + z * 2.3) % 6.28, 0);
+        o.scale.set(0.92 + 0.08 * k, k * (0.96 + 0.08 * Math.abs(Math.sin(x * 3.1 + z))), 0.92 + 0.08 * k);
+        o.updateMatrix();
+        crowns.setMatrixAt(i, o.matrix);
+      });
+      crowns.castShadow = crowns.receiveShadow = true;
+      root.add(crowns);
+    }
+    o.rotation.set(0, 0, 0);
+    o.scale.set(1, 1, 1);
+    trees.forEach(([x, z], i) => { o.position.set(x, 0.62, z); o.updateMatrix(); trunks.setMatrixAt(i, o.matrix); });
+    trunks.castShadow = true;
+    root.add(trunks);
+  }
 
   // File di tombe (lapidi istanziate, un collider per fila)
   const stones = [];
   const rowsZ = [];
   for (let z = z0 + 6; z < z1 - 5; z += 4.2) if (Math.abs(z - C.roadZ) > 7) rowsZ.push(z);
   for (const rz of rowsZ) {
-    for (const [ax, bx] of [[x0 + 6, C.x - 33], [C.x - 27, C.x - 3], [C.x + 3, C.x + 27], [C.x + 33, x1 - 16]]) {
+    // Accanto al vialetto centrale le file lasciano il posto al recinto di famiglia
+    const plot = rz > C.roadZ - 9 + PLOT.z0 - 1.6 && rz < C.roadZ - 9 + PLOT.z1 + 1.6;
+    for (const [ax, bx] of [[x0 + 6, C.x - 33], [C.x - 27, plot ? C.x - 5.3 : C.x - 3], [plot ? C.x + 10.2 : C.x + 3, C.x + 27], [C.x + 33, x1 - 16]]) {
       if (bx - ax < 3) continue;
-      for (let x = ax; x <= bx; x += 2.4) {
-        // La tomba di famiglia occupa uno spazio libero vicino al viale
-        if (Math.abs(x - C.x) < 6 && Math.abs(rz - (C.roadZ - 9)) < 3) continue;
-        stones.push([x, rz, ((x * 13 + rz * 7) % 3 + 3) % 3]);
-      }
+      for (let x = ax; x <= bx; x += 2.4) stones.push([x, rz, ((x * 13 + rz * 7) % 3 + 3) % 3]);
       world.addStaticBox((ax + bx) / 2, 0.45, rz, (bx - ax) / 2 + 0.4, 0.45, 0.9);
     }
   }
@@ -196,61 +204,8 @@ export function buildCemetery(world, { signTexture, makeCanvas, asphaltTextures,
   chapDoor.position.set(chapX - 4.05, 1.4, C.roadZ);
   root.add(chapDoor);
 
-  // Tomba di famiglia di mamma e papà: basamento in marmo, due lapidi con i nomi, lume perpetuo e vasi per i fiori
-  const tz = C.roadZ - 9, tx = C.x;
-  const marble = std(0xf2efe8, { roughness: 0.3, metalness: 0.05 });
-  const base = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.35, 3), marble);
-  base.position.set(tx, 0.175, tz);
-  base.castShadow = base.receiveShadow = true;
-  root.add(base);
-  world.addStaticBox(tx, 0.5, tz - 0.4, 2.1, 0.5, 1.1);
-  const surname = (world.characterSurname || '').toUpperCase();
-  const plaqueTex = (title, sub) => {
-    const cv2 = makeCanvas(256, 320);
-    const q = cv2.getContext('2d');
-    q.fillStyle = '#f4f1ea'; q.fillRect(0, 0, 256, 320);
-    q.strokeStyle = '#b89a52'; q.lineWidth = 6; q.strokeRect(12, 12, 232, 296);
-    q.fillStyle = '#7a6a3a';
-    q.font = '700 30px Georgia, serif'; q.textAlign = 'center';
-    q.fillText('✝', 128, 70);
-    q.font = '600 36px Georgia, serif'; q.fillText(title, 128, 140);
-    q.font = 'italic 22px Georgia, serif'; q.fillText(sub, 128, 190);
-    q.font = '18px Georgia, serif'; q.fillText('Vi porto nel cuore', 128, 262);
-    const t = new THREE.CanvasTexture(cv2);
-    t.colorSpace = THREE.SRGBColorSpace;
-    return t;
-  };
-  for (const [sx, title] of [[-0.95, 'MAMMA'], [0.95, 'PAPÀ']]) {
-    const head = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.8, 0.22), marble);
-    head.position.set(tx + sx, 1.25, tz - 1.25);
-    head.castShadow = true;
-    root.add(head);
-    const pl = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.5), new THREE.MeshStandardMaterial({ map: plaqueTex(title, surname ? `Famiglia ${surname}` : 'Famiglia'), roughness: 0.4 }));
-    pl.position.set(tx + sx, 1.28, tz - 1.13);
-    root.add(pl);
-  }
-  // Lume perpetuo (emissivo, senza luci aggiunte)
-  const lampMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xff9a3a, emissiveIntensity: 1.8 });
-  const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.25, 10), lampMat);
-  lamp.position.set(tx, 0.5, tz - 1.05);
-  root.add(lamp);
-  // Vasi: i fiori portati dal giocatore compaiono qui
-  const vaseMat = std(0x8a7a4a, { metalness: 0.7, roughness: 0.35 });
-  const flowerSlots = [];
-  for (const sx of [-0.95, 0.95]) {
-    const v = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.1, 0.35, 12), vaseMat);
-    v.position.set(tx + sx, 0.52, tz - 0.6);
-    root.add(v);
-    const bunch = new THREE.Group();
-    bunch.position.set(tx + sx, 0.7, tz - 0.6);
-    bunch.visible = false;
-    root.add(bunch);
-    flowerSlots.push(bunch);
-  }
-  // Genuflessorio davanti alla tomba
-  const kneel = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.18, 0.45), std(0x5a3e2b));
-  kneel.position.set(tx, 0.12, tz + 1.6);
-  root.add(kneel);
+  // Tomba di famiglia (familyplot.js): mamma e papà e, accanto, nonna e nonno, affacciati sul viale
+  const family = buildFamilyPlot(world, root, { x: C.x, z: C.roadZ - 9, surname: (world.characterSurname || '').toUpperCase() });
 
   // Viale degli Illustri: tombe dei personaggi famosi realmente sepolti in città (famousgraves.js), tra i cipressi
   // del viale e la prima fila di lapidi. Le lapidi guardano il viale: [E] da lì legge la scheda (game.readFamousGrave).
@@ -384,32 +339,13 @@ export function buildCemetery(world, { signTexture, makeCanvas, asphaltTextures,
   world.mapData.landmarks = world.mapData.landmarks || [];
   world.mapData.landmarks.push({ x: x0 + 3, z: C.roadZ, type: 'cemetery', name: 'Cimitero' });
 
-  let flowerKind = null;
   return {
-    tomb: { px: tx, pz: tz + 1.9, facing: Math.PI },
+    /** Dove si ferma il taxi: davanti al cancello. */
+    taxiDoor: { id: 'cemetery', type: 'cemetery', name: 'Cimitero', x: x0 - 1.2, z: C.roadZ, nx: -1, nz: 0 },
+    /** Tombe di famiglia: { parents, grand } (punto dove inginocchiarsi, foto, fiori: familygraves.js). */
+    family,
     /** Tombe del Viale degli Illustri: { grave, px, pz, facing } (punto davanti alla lapide). */
     famous,
-    /** Mostra i fiori posati (tipo dell'inventario) o li toglie (null). */
-    setFlowers(kind) {
-      if (kind === flowerKind) return;
-      flowerKind = kind;
-      for (const b of flowerSlots) {
-        while (b.children.length) { const ch2 = b.children.pop(); ch2.geometry.dispose(); ch2.material.dispose(); }
-        b.visible = !!kind;
-        if (!kind) continue;
-        const cols = FLOWER_COLORS[kind] || FLOWER_COLORS.margherite;
-        for (let i = 0; i < 9; i++) {
-          const a = i * 2.4, r = 0.03 + (i % 3) * 0.04;
-          const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.32, 4), std(0x3f7a2a));
-          stem.position.set(Math.cos(a) * r * 0.6, 0.12, Math.sin(a) * r * 0.6);
-          const head = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), std(cols[i % cols.length], { roughness: 0.7 }));
-          head.position.set(Math.cos(a) * r, 0.3 + (i % 2) * 0.04, Math.sin(a) * r);
-          b.add(stem, head);
-        }
-      }
-    },
-    update(t) {
-      lampMat.emissiveIntensity = 1.6 + Math.sin(t * 9) * 0.25 + Math.sin(t * 5.3) * 0.15;
-    },
+    update(t, night) { family.update(t, night); },
   };
 }

@@ -72,9 +72,7 @@ export class DrunkEffect {
    * del fotogramma e prima della scena, nello stesso bersaglio (schermo o render target dell'effetto).
    */
   render(scene, camera, amount, time, trip = 0, pre = null) {
-    // trip 0..1.6: le sostanze più pesanti superano 1 (vortice, zoom e colori più forti; i mix restano limitati a 1)
-    this.material.uniforms.trip.value = Math.min(1.6, trip);
-    amount = Math.max(amount, Math.min(1, trip * 0.8));
+    amount = this.setUniforms(amount, time, trip);
     if (amount < 0.01) {
       this.draw(scene, camera, pre);
       return;
@@ -84,9 +82,23 @@ export class DrunkEffect {
     this.renderer.setRenderTarget(this.target);
     this.draw(scene, camera, pre);
     this.renderer.setRenderTarget(null);
-    this.material.uniforms.amount.value = Math.min(1, amount);
-    this.material.uniforms.time.value = time;
+    // Il materiale è condiviso con lo ShaderPass del post-processing (graphics-quality.js): qui legge il suo target
+    this.material.uniforms.tDiffuse.value = this.target.texture;
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /**
+   * Valori dell'effetto per questo fotogramma (usati anche dallo ShaderPass del post-processing, che passa da sé la
+   * scena in tDiffuse). Ritorna l'intensità effettiva: sotto 0,01 l'effetto non si disegna.
+   */
+  setUniforms(amount, time, trip = 0) {
+    // trip 0..1.6: le sostanze più pesanti superano 1 (vortice, zoom e colori più forti; i mix restano limitati a 1)
+    const u = this.material.uniforms;
+    u.trip.value = Math.min(1.6, trip);
+    amount = Math.max(amount, Math.min(1, trip * 0.8));
+    u.amount.value = Math.min(1, amount);
+    u.time.value = time;
+    return amount;
   }
 
   /** La scena, con l'eventuale passaggio preliminare sotto di essa (stessa pulizia, niente doppio clear). */

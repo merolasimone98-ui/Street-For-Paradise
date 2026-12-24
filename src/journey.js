@@ -9,23 +9,24 @@ import { SceneBase } from './sportscenes.js';
 import { makeHeldItem } from './characters.js';
 import {
   STATION, TRAIN_TYPES, SLOT_MIN, ARRIVE_LEAD, DWELL_MIN, RUN_MIN, routeInfo, slotInfo, stationName, clockOf,
-  destLabel, RENTALS, rentalDayPrice, hotelPrice,
+  destLabel, hotelPrice,
 } from './railway.js';
 import { PLANE_X, Landscape, CARRIAGE } from './carriage.js';
 import { CITIES, getCity, formatMoney } from './birthdata.js';
-import { PENALTIES, VEHICLE_MODELS, SERVICE_PRICES } from './items.js';
-import { licenseFor, LICENSES } from './licenses.js';
+import { PENALTIES, SERVICE_PRICES } from './items.js';
 import { audio } from './audio.js';
 import { fadeTo, toast } from './ui.js';
 import { multiplayer } from './multiplayer.js';
 import { tr, getLocale } from './i18n.js';
 import { HOTEL_ROOMS, hotelRoom, floorName } from './hotel.js';
+import { gameDate } from './calendar.js';
+import { setTicketData } from './walletart.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 /** Minuto assoluto di gioco (giorno 1 alle 00:00 = 0). */
 // Minuti assoluti di gioco per l'orario dei treni (da ospite in multiplayer col giorno dell'host: stessi treni per tutti)
-const absNow = (g) => ((g.railDay ? g.railDay() : g.day) - 1) * 1440 + g.hour * 60;
-const cityName = (id) => getCity(id).city;
+export const absNow = (g) => ((g.railDay ? g.railDay() : g.day) - 1) * 1440 + g.hour * 60;
+export const cityName = (id) => getCity(id).city;
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
 const WAKE_HOUR = 7; // come in game.js: sveglia dopo una notte in albergo
 const CHECKOUT_HOUR = 12; // check-out dell'albergo il giorno dopo l'ultima notte
@@ -37,14 +38,13 @@ export const fareFine = (price) => Math.max(100, Math.round((price * 0.5 + 50) /
 /** Velocità del paesaggio nella scena (m/s, accelerata) e velocità di crociera mostrata sui display di bordo. */
 export const RUN_SPEED = { AV: { vis: 46, kmh: 300 }, EC: { vis: 34, kmh: 160 }, NJ: { vis: 30, kmh: 140 }, RE: { vis: 26, kmh: 120 } };
 const TRAIN_COLORS = { AV: '#c8102e', EC: '#1f5fae', NJ: '#5a3a8a', RE: '#2a9d5c' };
-const KIND_NAMES = { car: 'Auto', car_small: 'Utilitaria', suv: 'SUV', sport: 'Auto sportiva', moto: 'Moto', scooter: 'Scooter', bike: 'Bicicletta' };
 
 /** Durata leggibile: "45 min", "3 h 20". */
-const fmtDur = (h) => {
+export const fmtDur = (h) => {
   const m = Math.max(1, Math.round(h * 60));
   return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : `${m} min`;
 };
-const classLabel = (cls, kind) => (kind === 'air' ? (cls === 1 ? 'Business' : 'Economy') : cls === 1 ? '1ª classe' : '2ª classe');
+export const classLabel = (cls, kind) => (kind === 'air' ? (cls === 1 ? 'Business' : 'Economy') : cls === 1 ? '1ª classe' : '2ª classe');
 const airportOf = (id) => `Aeroporto di ${cityName(id)}`;
 
 /**
@@ -88,6 +88,7 @@ export class RailwayService {
     this.banner = null;
     this.bannerT = 0;
     this.hitCooldown = 0;
+    this.printTicket(); // biglietto del salvataggio
     const S = this.station;
     if (!S) return;
     S.override = (s) => this.overrideFor(s);
@@ -101,7 +102,6 @@ export class RailwayService {
     w.spots.push(
       { kind: 'rail', x: S.ticketSpot.x, z: S.ticketSpot.z, r: 2.3, label: 'parlare con la biglietteria (biglietti, orari e rimborsi)', act: () => this.ticketOffice(false) },
       { kind: 'rail', x: S.machineSpot.x, z: S.machineSpot.z, r: 2.8, label: 'comprare un biglietto all\'emettitrice self-service', act: () => this.ticketOffice(true) },
-      { kind: 'rail', x: S.rentalSpot.x, z: S.rentalSpot.z, r: 2.3, label: () => this.rentalLabel(), act: () => this.rentalDesk() },
     );
   }
 
@@ -148,15 +148,51 @@ export class RailwayService {
     t.seat = 11 + ((s * 7) % 60);
   }
 
+  /** Seduti su una panchina della stazione: quando parte il tuo treno (o le prossime partenze, senza biglietto). */
+  benchInfo() {
+    const S = this.station;
+    if (!S) return '';
+    const now = absNow(this.game);
+    const t = this.game.state.ticket;
+    if (t && t.from === this.cityId) {
+      const left = Math.round(t.dep - now);
+      const what = `${t.code} ${t.num}`, dest = destLabel({ dest: t.to, kind: t.kind });
+      if (left <= DWELL_MIN) return `Il tuo treno ${what} per ${dest} è in imbarco al binario ${t.track + 1}: alzati e sali, parte alle ${clockOf(t.dep)}!`;
+      return `Il tuo treno ${what} per ${dest} parte alle ${clockOf(t.dep)} dal binario ${t.track + 1}: mancano ${left} min.`;
+    }
+    const next = S.departures(now, 4).filter((x) => !x.arrivalOnly && x.dep - now > 1).slice(0, 2);
+    if (!next.length) return 'Nessuna partenza in programma.';
+    const one = (x) => `${clockOf(x.dep)} ${x.code} ${x.num} per ${destLabel(x)} (binario ${x.track + 1})`;
+    return `Prossime partenze: ${next.map(one).join(' · ')}. Il biglietto si compra alla biglietteria.`;
+  }
+
   ticketValidFor(info) {
     const st = this.game.state, t = st.ticket;
     // Serve il biglietto «fisico» nell'inventario (lo ritira il capotreno durante il controllo)
     return t && t.from === this.cityId && t.to === info.dest && t.slot === info.s && st.has('biglietto_treno') ? t : null;
   }
 
+  /** Data di partenza nel calendario del giocatore (da ospite i minuti dei treni contano i giorni dell'host). */
+  depDate(t) {
+    const g = this.game, days = Math.floor(t.dep / 1440) + 1 - (g.railDay ? g.railDay() : g.day);
+    const d = gameDate(g.character, g.day + days);
+    return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+  }
+
+  /** Dati stampati sul biglietto che si tiene in mano (walletart.js). */
+  printTicket() {
+    const g = this.game, t = g.state.ticket;
+    setTicketData(t ? {
+      train: `${t.code} ${t.num}`, from: cityName(t.from), to: cityName(t.to), time: clockOf(t.dep), track: String(t.track + 1),
+      cls: String(t.cls), coach: String(t.coach), seat: String(t.seat), date: this.depDate(t),
+    } : null);
+    if (g.player.heldKind === 'ticket') { g.player.setHeld(null); g.player.updateHeld(g.state.equipped); }
+  }
+
   /** Il biglietto nell'inventario segue state.ticket (comprato, rimborsato, consumato). */
   syncTicketItem() {
     const g = this.game, st = g.state;
+    this.printTicket();
     const n = st.count('biglietto_treno');
     if (st.ticket && n === 0) st.addItem('biglietto_treno', 1);
     else if (!st.ticket && n > 0) {
@@ -208,6 +244,7 @@ export class RailwayService {
       if (now < t.dep + RUN_MIN + 2) t.locks.push({ s: t.slot, to: t.to });
       const old = clockOf(t.dep);
       this.assignSlot(t, this.pickSlot(t.to, now));
+      this.printTicket();
       if (this.station) this.station.lastBoardMin = -1;
       this.game.toast(`Hai perso il treno delle ${old}: il biglietto vale per il prossimo, alle ${clockOf(t.dep)} dal binario ${t.track + 1}.`, 5200);
     }
@@ -242,6 +279,25 @@ export class RailwayService {
       const mine = t && t.from === this.cityId && t.slot === x.s;
       return `<div class="rail-dep ${mine ? 'mine' : ''} ${rel >= 0 ? 'gone' : rel >= -DWELL_MIN ? 'boarding' : ''}"><b>${clockOf(x.dep)}</b><span class="rd-train">${x.code} ${x.num}</span><span class="rd-dest" data-notr>${esc(destLabel(x))}</span><span class="rd-track">${x.track + 1}</span><em>${status}</em></div>`;
     }).join('');
+  }
+
+  /** Orario esposto sul piazzale: prossime partenze e prossimi arrivi. */
+  timetable(kind = 'dep') {
+    const g = this.game, S = this.station;
+    if (!S) return;
+    const now = absNow(g), head = (dest) => `<div class="rail-dep head"><b>Ora</b><span>Treno</span><span>${dest}</span><span>Bin.</span><em>Stato</em></div>`;
+    const arr = S.arrivals(now, 8).map((x) => {
+      const rel = now - x.arr;
+      return `<div class="rail-dep ${rel >= 0 ? 'gone' : ''}"><b>${clockOf(x.arr)}</b><span class="rd-train">${x.code} ${x.num}</span><span class="rd-dest" data-notr>${esc(destLabel(x.origin))}</span><span class="rd-track">${x.track + 1}</span><em>${rel >= 0 ? 'Arrivato' : rel >= DWELL_MIN - ARRIVE_LEAD ? 'In arrivo' : 'In orario'}</em></div>`;
+    }).join('');
+    const dep = `<h4 class="dlg-sec">Partenze</h4><div class="rail-board">${head('Destinazione')}${this.departuresHtml(now, 10)}</div>`;
+    const arrivals = `<h4 class="dlg-sec">Arrivi</h4><div class="rail-board">${head('Provenienza')}${arr}</div>`;
+    g.dialogs.show({
+      title: '🕑 Orario dei treni',
+      subtitle: `${esc(S.name)} · ore ${g.clockText()}`,
+      wide: true,
+      body: `${kind === 'arr' ? arrivals + dep : dep + arrivals}<p class="muted">I biglietti si comprano alla biglietteria o alle emettitrici dell'atrio.</p>`,
+    });
   }
 
   ticketOffice(machine) {
@@ -353,18 +409,35 @@ export class RailwayService {
   }
 
   /**
-   * Valigia lasciata sul portavaligie della camera (state.hotel.bag): torna con te al check-out, quando parti in
-   * treno o in aereo dalla città e quando lasci la città dell'amico. Ritorna true se l'hai ripresa.
+   * Valigia lasciata sul portavaligie della camera (state.hotel.bag) e oggetti riposti nei cassetti: tornano con te al
+   * check-out, quando parti in treno o in aereo dalla città e quando lasci la città dell'amico. Ritorna che cosa hai
+   * ripreso: '' (niente), 'bag' (la valigia), 'things' (le cose nei cassetti) o 'all'.
    */
   collectHotelBag(say = true) {
-    const g = this.game, st = g.state, h = st.hotel;
-    if (!h || !h.bag) return false;
-    h.bag = false;
-    if (!st.has('valigia')) st.addItem('valigia', 1);
-    g.player.setLuggage(true);
-    if (g.hotelSvc) g.hotelSvc.syncBag();
-    if (say) g.toast('🧳 Hai ripreso la valigia dalla camera dell\'hotel.', 3400);
-    return true;
+    const g = this.game, st = g.state, h = st.hotel, bag = !!(h && h.bag);
+    let things = 0;
+    for (const box of st.drawersOf('hotel')) for (const it of box.slice()) things += st.moveItems(box, st.inventory, it.id, it.qty);
+    if (bag) {
+      h.bag = false;
+      if (!st.has('valigia')) st.addItem('valigia', 1);
+      g.syncLuggage();
+    }
+    if (say && bag && things) g.toast('🧳 Hai ripreso dalla camera dell\'hotel la valigia e le cose nei cassetti.', 3600);
+    else if (say && bag) g.toast('🧳 Hai ripreso la valigia dalla camera dell\'hotel.', 3400);
+    else if (say && things) g.toast('🗄️ Hai ripreso le tue cose dai cassetti della camera d\'hotel.', 3400);
+    return bag && things ? 'all' : bag ? 'bag' : things ? 'things' : '';
+  }
+
+  /** In camera è rimasto qualcosa di tuo: la valigia o degli oggetti nei cassetti. */
+  hotelHasThings() {
+    const st = this.game.state;
+    return !!(st.hotel && st.hotel.bag) || st.drawersOf('hotel').some((box) => box.length > 0);
+  }
+
+  /** Saluto della reception al check-out, con ciò che il facchino ti riporta (bagBack). */
+  checkoutToast() {
+    const back = { bag: ' Il facchino ti riporta la valigia.', things: ' Il facchino ti riporta le cose lasciate nei cassetti.', all: ' Il facchino ti riporta la valigia e le cose lasciate nei cassetti.' }[this.bagBack] || '';
+    this.game.toast(`🛎️ Grazie per aver soggiornato al Grand Hotel!${back}`, 3600);
   }
 
   /**
@@ -510,7 +583,7 @@ export class RailwayService {
             const room = s0.room;
             const refund = this.returnHotelKey();
             audio.click();
-            g.toast(this.bagBack ? '🛎️ Grazie per aver soggiornato al Grand Hotel! Il facchino ti riporta la valigia.' : '🛎️ Grazie per aver soggiornato al Grand Hotel!', 3600);
+            this.checkoutToast();
             render(refund > 0 ? `Check-out della camera ${room}: ti abbiamo rimborsato ${formatMoney(refund)}. Arrivederci!` : `Check-out della camera ${room}: chiave riconsegnata. Arrivederci!`);
           },
           returnkey: () => {
@@ -519,7 +592,7 @@ export class RailwayService {
             const room = h0.room;
             this.returnHotelKey();
             audio.click();
-            g.toast(this.bagBack ? '🛎️ Grazie per aver soggiornato al Grand Hotel! Il facchino ti riporta la valigia.' : '🛎️ Grazie per aver soggiornato al Grand Hotel!', 3600);
+            this.checkoutToast();
             render(`Chiave della camera ${room} riconsegnata. Arrivederci!`);
           },
           dupkey: () => {
@@ -535,135 +608,17 @@ export class RailwayService {
     render();
   }
 
-  /* ---------- Autonoleggio della stazione ---------- */
+  /* ---------- Autonoleggio (rentals.js) ---------- */
   rentals() {
-    return this.game.vehicles.list.filter((v) => v.rental && v.owner === 'player');
-  }
-
-  rentalLabel() {
-    const n = this.rentals().length;
-    return n ? `autonoleggio (${n} ${n === 1 ? 'veicolo' : 'veicoli'} a noleggio: restituzione)` : 'autonoleggio: auto, moto e Vespe a noleggio';
-  }
-
-  freeBay() {
-    const S = this.station;
-    for (const b of S.rentalBays) {
-      const busy = this.game.vehicles.list.some((v) => Math.hypot(v.body.position.x - b.x, v.body.position.z - b.z) < 2.8);
-      if (!busy) return b;
-    }
-    return null;
+    return this.game.rentals.mine();
   }
 
   damageFee(v) {
-    if (!v.rental || v.health >= 90) return 0;
-    return Math.round((((100 - v.health) / 100) * v.rental.price * 4) / 5) * 5;
+    return this.game.rentals.damageFee(v);
   }
 
-  rentalDesk() {
-    const g = this.game, d = g.dialogs, st = g.state, S = this.station;
-    if (!S) return;
-    const render = (msg = '') => {
-      const mine = this.rentals();
-      const desk = S.rentalSpot;
-      const rows = RENTALS.map((r) => {
-        const def = VEHICLE_MODELS[r.model];
-        if (!def) return '';
-        const price = rentalDayPrice(r, g.city);
-        return `<div class="shop-row">
-          <div class="shop-icon">${r.icon}</div>
-          <div class="shop-info"><b>${esc(def.name)}</b><span>${KIND_NAMES[def.kind] || 'Veicolo'}${def.cc ? ` · ${def.cc} cc` : ''} · casco e assicurazione inclusi</span>${licenseFor(st.licenses.held, r.model).ok ? '' : `<span class="warn">Serve la ${esc(LICENSES[licenseFor(st.licenses.held, r.model).need].name)}</span>`}</div>
-          <button class="btn-solid small" data-act="rent" data-m="${r.model}" ${mine.length >= 2 ? 'disabled' : ''}>Noleggia · ${formatMoney(price)}/giorno</button>
-        </div>`;
-      }).join('');
-      const current = mine.map((v) => {
-        const p = v.body.position;
-        const dist = Math.round(Math.hypot(p.x - desk.x, p.z - desk.z));
-        const fee = this.damageFee(v);
-        const can = dist <= 90 && g.driving !== v;
-        return `<div class="shop-row">
-          <div class="shop-icon">🔑</div>
-          <div class="shop-info"><b>${esc(v.name)}</b><span>${formatMoney(v.rental.price)}/giorno · a ${dist} m · condizioni ${Math.round(v.health)}%${fee ? ` · danni ${formatMoney(fee)}` : ''}</span></div>
-          <button class="btn-ghost small" data-act="ret" data-uid="${v.uid}" ${can ? '' : 'disabled'}>${can ? 'Restituisci' : 'Riportalo qui'}</button>
-        </div>`;
-      }).join('');
-      const away = g.vehicles.elsewhere();
-      const awayRows = away.map((s) => `<div class="shop-row"><div class="shop-icon">${s.inGarage ? '🏠' : '📍'}</div><div class="shop-info"><b>${esc(s.name)}</b><span>${s.inGarage ? 'Nel garage di casa' : 'Parcheggiato'} a ${esc(cityName(s.city))}</span></div></div>`).join('');
-      d.show({
-        title: '🔑 Autonoleggio · Rent a car',
-        subtitle: `${esc(S.name)} · si paga un giorno alla volta (alle 00:00 il giorno successivo)`,
-        wide: true,
-        body: `${msg ? `<p class="dlg-msg">${esc(msg)}</p>` : ''}${d.payToggleHtml()}
-          <div class="shop-list">${rows}</div>
-          ${current ? `<h4 class="dlg-h">I tuoi noleggi</h4><div class="shop-list">${current}</div>` : ''}
-          <p class="muted">I veicoli a noleggio non entrano nel garage di casa e non si vendono: restituiscili qui (entro 90 m dal chiosco). Partendo in treno vengono restituiti alla stazione in automatico.</p>
-          ${awayRows ? `<h4 class="dlg-h">I tuoi veicoli in altre città</h4><div class="shop-list">${awayRows}</div>` : ''}`,
-        handlers: {
-          pay: (x) => { d.payMethod = x.m; render(); },
-          rent: (x) => {
-            const r = RENTALS.find((y) => y.model === x.m);
-            const def = r && VEHICLE_MODELS[r.model];
-            if (!def) return;
-            if (this.rentals().length >= 2) { render('Puoi noleggiare al massimo due veicoli alla volta.'); return; }
-            // Il noleggio controlla la patente (bici e monopattini esclusi)
-            const lic = licenseFor(st.licenses.held, r.model);
-            if (!lic.ok) { audio.error(); render(`Per noleggiare ${def.name} serve la ${LICENSES[lic.need].name}: prenota l'esame in Motorizzazione.`); return; }
-            const bay = this.freeBay();
-            if (!bay) { render('Gli stalli del noleggio sono occupati: libera un posto e riprova.'); return; }
-            const price = rentalDayPrice(r, g.city);
-            if (!st.payWith(price, d.payMethod)) { audio.error(); render(d.payMethod === 'card' ? 'Saldo del conto insufficiente.' : 'Non hai abbastanza contanti.'); return; }
-            const color = def.colors[Math.floor(Math.random() * def.colors.length)];
-            const v = g.vehicles.add({ model: r.model, color, x: bay.x, z: bay.z, heading: bay.heading, owner: 'player', city: this.cityId, rental: { price, since: g.day, paid: g.day } });
-            v.teleport(bay.x, bay.z, bay.heading);
-            st.stats.rentals = (st.stats.rentals || 0) + 1;
-            audio.cash();
-            render(`${def.name}: pronto negli stalli del noleggio, sul lato ovest del piazzale. Sali con F.`);
-          },
-          ret: (x) => {
-            const v = this.rentals().find((y) => y.uid === x.uid);
-            if (!v) return;
-            if (g.driving === v) { render('Scendi dal veicolo prima di restituirlo.'); return; }
-            const p = v.body.position;
-            if (Math.hypot(p.x - desk.x, p.z - desk.z) > 90) { render('Riporta il veicolo al piazzale della stazione per restituirlo.'); return; }
-            const fee = this.damageFee(v);
-            if (fee) st.cash -= fee;
-            g.vehicles.remove(v);
-            render(fee ? `Veicolo restituito. Addebito per i danni: ${formatMoney(fee)}.` : 'Veicolo restituito in perfette condizioni. Grazie!');
-          },
-        },
-      });
-    };
-    render();
-  }
-
-  /** Alle 00:00 ogni noleggio costa un altro giorno (prima dalla carta, se basta il saldo, poi in contanti anche in debito). */
-  onNewDay() {
-    const g = this.game, st = g.state;
-    let total = 0;
-    for (const v of this.rentals()) {
-      if (v.rental.paid >= g.day) continue;
-      v.rental.paid = g.day;
-      total += v.rental.price;
-    }
-    if (!total) return;
-    if (st.bank.account && st.has('carta_credito') && st.bank.balance >= total) st.bank.balance -= total;
-    else st.cash -= total;
-    setTimeout(() => { if (!g.disposed) g.toast(`🔑 Autonoleggio: addebitati ${formatMoney(total)} per un altro giorno di noleggio.`, 3800); }, 2600);
-  }
-
-  /** Restituisce tutti i noleggi (partenza in treno o carro attrezzi): danni addebitati. */
   returnRentals(silent = false) {
-    const g = this.game, st = g.state;
-    let n = 0, fees = 0;
-    for (const v of this.rentals()) {
-      if (g.driving === v) continue;
-      const fee = this.damageFee(v);
-      fees += fee;
-      g.vehicles.remove(v);
-      n++;
-    }
-    if (fees) st.cash -= fees;
-    if (n && !silent) g.toast(`🔑 ${n === 1 ? 'Veicolo a noleggio restituito' : `${n} veicoli a noleggio restituiti`}${fees ? ` · danni ${formatMoney(fees)}` : ''}.`, 3200);
-    return n;
+    return this.game.rentals.returnAll(silent);
   }
 
   /**
@@ -680,12 +635,13 @@ export class RailwayService {
       st.ticket = null;
       this.syncTicketItem();
     }
-    const bag = !!(st.hotel && st.hotel.city === this.cityId) && this.collectHotelBag(false);
+    const bag = st.hotel && st.hotel.city === this.cityId ? this.collectHotelBag(false) : '';
     if (n || back || bag) {
       const parts = [];
       if (n) parts.push(n === 1 ? 'veicolo a noleggio restituito' : `${n} veicoli a noleggio restituiti`);
       if (back) parts.push(`biglietto del treno rimborsato (${formatMoney(back)})`);
-      if (bag) parts.push('valigia ripresa dalla camera dell\'hotel');
+      if (bag === 'bag' || bag === 'all') parts.push('valigia ripresa dalla camera dell\'hotel');
+      if (bag === 'things' || bag === 'all') parts.push('oggetti ripresi dai cassetti dell\'hotel');
       setTimeout(() => toast(`🔑 Lasci la città dell'amico: ${parts.join(' · ')}.`, 4200), 1500);
     }
   }
@@ -716,8 +672,8 @@ export class RailwayService {
       return;
     }
     const st = g.state;
-    // La valigia lasciata in camera parte con te
-    if (st.hotel && st.hotel.bag && st.hotel.city === this.cityId) this.collectHotelBag();
+    // La valigia e le cose lasciate in camera partono con te
+    if (st.hotel && st.hotel.city === this.cityId && this.hotelHasThings()) this.collectHotelBag();
     const ticket = this.ticketValidFor(info);
     const route = routeInfo(this.cityId, info.dest);
     const cls = ticket ? ticket.cls : 2;
@@ -883,7 +839,7 @@ export class RailwayService {
   placeArrival() {
     const g = this.game, st = g.state, S = this.station;
     const a = st.location && st.location.arrival;
-    if (!a) return false;
+    if (!a || a.code === 'FL') return false; // arrivo in aereo: ci pensa flights.js
     delete st.location.arrival;
     if (!S) return false;
     const now = absNow(g);
@@ -1151,7 +1107,7 @@ export class JourneyScene extends SceneBase {
   makeRackBag() {
     const C = this.C, s = C.playerSeat;
     const bag = makeHeldItem('suitcase');
-    bag.rotation.z = Math.PI / 2; // sul fianco: 22 cm di altezza
+    bag.rotation.z = -Math.PI / 2; // sdraiata: 22 cm di altezza
     const holder = new THREE.Group();
     holder.add(bag);
     holder.rotation.y = Math.PI / 2; // il lato lungo segue la carrozza

@@ -22,7 +22,7 @@ export const PRAYERS = {
       'Amen.',
     ],
   },
-  // Sulla tomba di mamma e papà (recitato tre volte)
+  // Sulle tombe di famiglia (recitato tre volte)
   eternoRiposo: {
     title: 'L\'eterno riposo',
     voice: 'f',

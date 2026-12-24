@@ -1,4 +1,7 @@
-// Stadi reali delle città di nascita e squadre famose (colori delle divise). Solo dati: usato da mondo e sport.
+// Stadi reali delle città di nascita e squadre famose (colori delle divise): usato da mondo e sport.
+import { CITIES } from './birthdata.js';
+import { tr } from './i18n.js';
+
 const T = (name, c1, c2) => ({ name, c1, c2 });
 /**
  * Stadio reale della città e squadre famose (la prima è quella del giocatore). Le altre sono le rivali più note
@@ -90,3 +93,10 @@ export const STADIUMS = {
 export function stadiumFor(cityId) {
   return STADIUMS[cityId] || STADIUMS.napoli;
 }
+
+const CITY_NAMES = new Set(CITIES.map((c) => c.city));
+/**
+ * Nome della squadra nella lingua del gioco («Bayern Monaco» → «Bayern Munich»). Se è uguale al nome di una città resta
+ * com'è: la Roma non diventa «Rome». A schermo va scritto dentro un elemento con data-notr.
+ */
+export const teamName = (name) => (CITY_NAMES.has(name) ? name : tr(name));

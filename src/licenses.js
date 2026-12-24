@@ -1,6 +1,6 @@
 // Patenti di guida: categorie, veicoli che richiedono ciascuna patente, costi degli esami, domande del quiz teorico
 // (vero/falso, come all'esame italiano) e targhe dei veicoli. Solo dati e funzioni pure: li usano i concessionari
-// (showroom.js), la Motorizzazione (dmv.js), i posti di blocco (checkpoint.js), l'inventario e il telefono.
+// (showroom.js), la Motorizzazione (dmv.js), i controlli su strada (roadcheck.js), l'inventario e il telefono.
 import { VEHICLE_MODELS, registerPrices } from './items.js';
 
 /** Categorie in ordine di presentazione. */

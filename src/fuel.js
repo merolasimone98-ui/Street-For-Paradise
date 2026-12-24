@@ -761,7 +761,7 @@ export class FuelService {
 
   nozzleToHand(job) {
     const sl = job.slot;
-    const hold = job.site.attendant.mesh.userData.holdR;
+    const hold = job.site.attendant.mesh.userData.holdMain; // la pistola dell'erogatore nella destra
     sl.nozzle.removeFromParent();
     sl.nozzle.position.set(0, -0.02, 0.03);
     sl.nozzle.rotation.set(0, 0, 0);

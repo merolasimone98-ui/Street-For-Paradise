@@ -45,12 +45,14 @@ const BTN = {
   horn: ['KeyH', '📯', 'tc-small'],
   lights: ['KeyT', '💡', 'tc-small'],
   wheelie: ['ShiftLeft', 'IMPENNA', 'tc-small tc-wide'],
+  handbrake: ['ShiftLeft', 'FRENO A MANO', 'tc-small tc-wide tc-hb'],
   stoppie: ['stoppie', 'STOPPIE', 'tc-small tc-wide'],
   gearUp: ['KeyE', 'M+', 'tc-small'],
   gearDown: ['KeyQ', 'M−', 'tc-small'],
   exit: ['KeyF', 'F', 'tc-small'],
   left: ['KeyA', '◀', 'tc-steer-btn'],
   right: ['KeyD', '▶', 'tc-steer-btn'],
+  glove: ['KeyO', '🗂️', 'tc-small'], // vano nel cruscotto: certificato di assicurazione
   // Frecce: Z sinistra, X quattro frecce, C destra (in bici e monopattino: braccio teso)
   blinkL: ['KeyZ', '⬅', 'tc-small tc-blink-btn'],
   hazard: ['KeyX', '⚠', 'tc-small tc-blink-btn'],
@@ -210,15 +212,17 @@ export class TouchControls {
   /** Pulsanti della modalità (a piedi, in auto, in moto/bici, con il cambio manuale). */
   layout(mode) {
     this.mode = mode;
-    // kind: foot | car | ride; sub: moto (moto e motorini), bike (bici e monopattini), quad, car
+    // kind: foot | car | ride; sub: moto (moto e motorini), bike (bici e monopattini), quad, car, race (monoposto da gara: niente freno a mano)
     const [kind, manual, sub] = mode.split(':');
-    const right = kind === 'foot' ? ['interact', 'vehicle', 'jump'] : ['brake', 'gas'];
+    const right = sub === 'photo' ? [] : kind === 'foot' ? ['interact', 'vehicle', 'jump'] : ['brake', 'gas']; // fotocamera: solo joystick e visuale
     const extra = [];
     if (kind === 'foot' && sub === 'pistol') extra.push('aim', 'fire');
     if (kind !== 'foot') {
       extra.push('exit', 'horn', 'lights');
       if (sub === 'moto') extra.push('wheelie', 'stoppie');
       else if (sub === 'bike') extra.push('wheelie');
+      else if (sub === 'car' || sub === 'quad') extra.push('handbrake'); // SHIFT sinistro: derapata
+      if (sub === 'car') extra.push('glove');
       if (manual === 'm') extra.push('gearDown', 'gearUp');
     }
     // Frecce sopra lo sterzo (bici e monopattini: braccio teso a sinistra o a destra, niente quattro frecce)
@@ -358,13 +362,13 @@ export class TouchControls {
     const hud = document.getElementById('hud');
     const v = g.driving;
     const racing = g.openUis && g.openUis.has('race');
-    const hudOn = hud && !hud.classList.contains('hidden') && (hud.style.visibility !== 'hidden' || (racing && v));
+    const hudOn = hud && !hud.classList.contains('hidden') && (hud.style.visibility !== 'hidden' || (racing && v) || g.phonecam.active);
     const show = this.active && !g.disposed && hudOn && g.blockingUis() === 0 && !g.transitioning && !g.paradise;
     this.show(!!show);
     if (!show) return;
     const kind = v ? (v.spec && v.spec.ride ? 'ride' : 'car') : 'foot';
     const pistol = !v && g.player && g.player.heldKind === 'pistol';
-    const sub = !v ? (pistol ? 'pistol' : '') : v.motorTwoWheel ? 'moto' : v.kind === 'bike' || v.kind === 'kick' ? 'bike' : v.kind === 'quad' ? 'quad' : 'car';
+    const sub = !v ? (g.phonecam.active ? 'photo' : pistol ? 'pistol' : '') : v.motorTwoWheel ? 'moto' : v.kind === 'bike' || v.kind === 'kick' ? 'bike' : v.kind === 'quad' ? 'quad' : v.race ? 'race' : 'car';
     const mode = `${kind}:${v && v.manual ? 'm' : 'a'}:${sub}`;
     if (mode !== this.mode) this.layout(mode);
     // Mira accesa: vale come il tasto destro tenuto premuto (Input.reset lo azzera aprendo una finestra)

@@ -1,10 +1,12 @@
 // Giocatore (corpo fisico Cannon + modello umano animato) e camera in terza persona.
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
-import { makePerson, makeHeldItem, makeHelmet, HumanAnimator, holdNodeFor } from './characters.js';
+import { makePerson, makeHeldItem, makeHelmet, HumanAnimator } from './characters.js';
+import { holdItem, releaseHeld, placeLuggage } from './meal.js';
 import { CLOTHES, ITEMS, HELMETS, RACE_HELMET } from './items.js';
 import { GROUPS } from './playerstate.js';
 import { disposeObject3D } from './ui.js';
+import { isPaper } from './walletart.js';
 
 export const PLAYER_RADIUS = 0.42;
 
@@ -14,6 +16,9 @@ function lerpAngle(a, b, t) {
   if (d < -Math.PI) d += Math.PI * 2;
   return a + d * t;
 }
+
+/** Oggetti che si tengono davanti a sé per mostrarli: banconote, biglietto del treno, documenti e carte. */
+export const isShown = (kind) => !!kind && isPaper(kind);
 
 /** Converte outfit (id dei vestiti) + personaggio in opzioni per makePerson. */
 export function lookFromOutfit(character, outfit, uniform = null) {
@@ -25,6 +30,7 @@ export function lookFromOutfit(character, outfit, uniform = null) {
       height: character.height || (character.sex === 'f' ? 1.66 : 1.78), skin: character.skin, hair: character.hair,
       sex: character.sex, hairStyle: character.hairStyle || (character.sex === 'f' ? 'long' : 'short'),
       shirt: 0x2b4f7e, sleeves: 'long', pants: 0x2b4f7e, shoes: 0x2a2a2a, cap: null, glasses: false, uniform: 'mechanic', beard: !!character.beard,
+      hands: true,
     };
   }
   return {
@@ -42,6 +48,7 @@ export function lookFromOutfit(character, outfit, uniform = null) {
     ring: outfit.ring && CLOTHES[outfit.ring] ? CLOTHES[outfit.ring] : null,
     glasses: !!(outfit.glasses && CLOTHES[outfit.glasses]),
     beard: !!character.beard, // dal barbiere
+    hands: true, // giocatore e amici: mani con le dita articolate e bocca che si apre
   };
 }
 
@@ -75,7 +82,9 @@ export class Player {
     this.rideStyle = null; // 'stand' (monopattino) | 'quad' | null
     this.kickPhase = null; // monopattino a spinta: fase della spinta con il piede (null = non spinge)
     this.signal = 0; // bici e monopattino: −1 braccio sinistro teso, 1 destro (svolta)
-    this.poseState = null; // stato dell'animatore imposto da una scena (es. 'stow' sul treno)
+    this.poseState = null; // stato dell'animatore imposto da una scena (es. 'stow' sul treno, 'stoop' sulla valigia)
+    this.stoop = null; // posa 'stoop': altezza del bacino, piedi e busto (storage.js)
+    this.luggageAway = false; // la valigia è aperta a terra: non si disegna in mano
     this.phoneFront = false; // prima persona al volante: il telefono si tiene davanti al petto
     this.prevVy = 0;
     this.onLand = null; // callback(velocitàImpatto)
@@ -109,11 +118,15 @@ export class Player {
     const held = this.heldKind;
     this.heldKind = null;
     this.heldMesh = null; // era nel vecchio modello (già liberato)
+    this.held = null;
     this.setHeld(held);
     const bag = this.luggage;
     this.luggage = false;
     this.luggageMesh = null;
+    const down = this.luggageDown;
+    this.luggageDown = false;
     this.setLuggage(bag);
+    this.parkLuggage(down);
     const helmet = this.helmetId;
     this.helmetId = null;
     this.showHelmet(helmet);
@@ -130,40 +143,74 @@ export class Player {
     if (h) head.add(makeHelmet(h.type, h.color, h.accent));
   }
 
-  /** Oggetto in mano: 'phone' ha la precedenza sull'oggetto equipaggiato. */
+  /**
+   * Oggetto in mano: 'phone' ha la precedenza sull'oggetto equipaggiato e durante un pasto resta il cibo (setMeal).
+   * Tutto va nella mano destra (principale); in sella il telefono passa alla sinistra, perché la destra resta
+   * sull'acceleratore. I cibi da due mani mettono il contenitore nella sinistra.
+   */
   setHeld(kind) {
-    if (this.heldKind === kind) return;
-    // Solo l'oggetto impugnato (la valigia nell'altra mano resta dov'è): la pistola va nella mano del lato −X
-    if (this.heldMesh) {
-      if (this.heldMesh.parent) this.heldMesh.parent.remove(this.heldMesh);
-      disposeObject3D(this.heldMesh);
-      this.heldMesh = null;
+    if (this.mealKind && kind !== 'phone') kind = this.mealKind;
+    else if (this.forcedHeld !== undefined) kind = this.forcedHeld; // portafoglio aperto: ciò che ne esce (o niente)
+    const ride = kind === 'phone' && this.pose === 'ride';
+    if (this.heldKind === kind && !!this.heldRide === ride) return;
+    // Solo l'oggetto impugnato: la valigia nella mano sinistra resta dov'è
+    releaseHeld(this.held, this.animator);
+    this.held = null;
+    this.heldMesh = null;
+    const u = this.mesh.userData;
+    for (const hold of [u.holdL, u.holdR]) {
+      for (const c of hold.children.slice()) {
+        if (c === this.luggageMesh || c.userData.keep) continue;
+        hold.remove(c);
+        disposeObject3D(c);
+      }
     }
-    const holdR = this.mesh.userData.holdR;
-    for (const c of holdR.children.slice()) { holdR.remove(c); disposeObject3D(c); }
     this.heldKind = kind;
+    this.heldRide = ride;
     if (kind) {
-      this.heldMesh = makeHeldItem(kind);
-      holdNodeFor(this.mesh, kind).add(this.heldMesh);
+      this.held = holdItem(this.mesh, this.animator, kind, ride, true);
+      this.heldMesh = this.held.mesh;
     }
   }
 
+  /** Pasto in corso (meal.js): 'hf:<id>' tiene il cibo in mano finché non si chiude con null. */
+  setMeal(kind) {
+    this.mealKind = kind;
+    if (kind) this.setHeld(kind);
+  }
+
+  /** Regia del cibo che hai in mano (userData.eat di handfood.js) oppure null. */
+  get heldRig() { return this.held ? this.held.rig : null; }
+
   updateHeld(equippedId) {
-    const kind = this.phone ? 'phone' : (equippedId && ITEMS[equippedId] && ITEMS[equippedId].hold) || null;
+    // La sigaretta accesa e il cacciavite nella serratura restano in mano fino alla fine del gesto (che richiama updateHeld)
+    if (this.workState === 'smoke' || this.workState === 'tinker') return;
+    let kind = this.phone ? 'phone' : (equippedId && ITEMS[equippedId] && ITEMS[equippedId].hold) || null;
+    if (kind === 'cash') kind = this.cashInHand > 0 ? `cash:${this.cashInHand}` : null; // contanti presi dal portafoglio (wallet.js)
     this.setHeld(kind);
   }
 
-  /** Bagaglio a mano nella mano sinistra (si vede a piedi; seduti, in auto o in sella resta accanto/nel bagagliaio). */
+  /** Bagaglio a mano nella mano sinistra (si vede a piedi; seduti, in auto o in sella resta accanto/nel bagagliaio):
+   *  la destra resta libera per telefono, cibo e oggetti. */
   setLuggage(on) {
     on = !!on;
     if (this.luggage === on && (!on || this.luggageMesh)) return;
     this.luggage = on;
-    const hold = this.mesh.userData.holdL;
-    if (this.luggageMesh) { hold.remove(this.luggageMesh); disposeObject3D(this.luggageMesh); this.luggageMesh = null; }
+    this.luggageDown = false;
+    this.animator.grasp.R = null;
+    if (this.luggageMesh) { this.luggageMesh.removeFromParent(); disposeObject3D(this.luggageMesh); this.luggageMesh = null; }
     if (on) {
       this.luggageMesh = makeHeldItem('suitcase');
-      hold.add(this.luggageMesh);
+      placeLuggage(this.mesh, this.animator, this.luggageMesh, false);
     }
+  }
+
+  /** Posa la valigia a terra accanto al piede sinistro (servono due mani per mangiare) o la riprende in mano. */
+  parkLuggage(down) {
+    down = !!(down && this.luggageMesh);
+    if (!!this.luggageDown === down) return;
+    this.luggageDown = down;
+    if (this.luggageMesh) placeLuggage(this.mesh, this.animator, this.luggageMesh, down);
   }
 
   setPosition(x, y, z, facing = 0) {
@@ -218,9 +265,9 @@ export class Player {
     let dz = fz * f + rz * s;
     const len = Math.hypot(dx, dz);
     const moving = len > 0.001;
-    this.running = moving && wantsRun && canRun && !this.phone;
+    this.running = moving && wantsRun && canRun && !this.phone && !this.mealPace;
     const agility = 0.88 + (this.stats.riflessi / 100) * 0.25;
-    const maxSpeed = (this.running ? 6.8 : this.phone ? 1.6 : 2.6) * agility;
+    const maxSpeed = (this.running ? 6.8 : this.phone ? 1.6 : this.mealPace || 2.6) * agility; // mangiando si cammina piano
     let tx = 0, tz = 0;
     if (moving) {
       dx /= len; dz /= len;
@@ -230,7 +277,7 @@ export class Player {
     const k = 1 - Math.exp(-(this.grounded ? 10 : 2.2) * dt);
     v.x += (tx - v.x) * k;
     v.z += (tz - v.z) * k;
-    if (input.consumePressed('Space') && this.grounded && !this.phone) {
+    if (input.consumePressed('Space') && this.grounded && !this.phone && !this.mealPace) {
       v.y = 5.4 + (this.stats.resistenza / 100) * 1.1;
       this.grounded = false;
     }
@@ -255,27 +302,30 @@ export class Player {
   }
 
   animate(dt) {
-    this.mesh.visible = this.pose !== 'hidden';
-    if (this.luggageMesh) this.luggageMesh.visible = (this.pose === 'auto' || this.pose === 'stand') && this.heldKind !== 'pistol';
+    this.mesh.visible = this.pose !== 'hidden' && !this.unseen; // unseen: stai guardando nella fotocamera del telefono
+    // La valigia resta nella sinistra anche con la pistola in pugno; si posa solo mentre prendi la mira a due mani
+    // (luggageAway: è aperta davanti a te, la disegna storage.js)
+    if (this.luggageMesh) this.luggageMesh.visible = (this.pose === 'auto' || this.pose === 'stand') && !this.aiming && !this.luggageAway;
     this.syncMesh();
     let state = 'auto';
     // Seduto: al computer dell'aula del quiz (workState 'type') mani su tastiera e mouse con la cinematica inversa
     if (this.pose === 'sit') state = this.workState === 'type' ? 'type' : 'sit';
-    else if (this.pose === 'lie') state = this.workState === 'under' ? 'under' : 'lie';
+    else if (this.pose === 'lie') state = this.workState === 'under' ? 'under' : this.fallState || 'lie'; // caduta: 'tumble' | 'sprawl' | 'rise
     else if (this.pose === 'ride') state = 'ride';
     else if (this.pose === 'drive') state = 'drive';
     else if (this.poseState) state = this.poseState; // es. 'stow' (bagaglio sulla cappelliera del treno)
     else if (this.workState) state = this.workState; // 'tinker' | 'hood' | 'give'
-    else if (this.drinkT != null) state = 'drink';
     else if (this.aiming) state = 'aim';
     else if (this.phone) state = 'phone';
-    // Con il telefono le gambe continuano a camminare, il braccio destro lo tiene davanti al viso.
+    // Con il telefono le gambe continuano a camminare, la mano destra lo tiene davanti al viso.
+    // In sella il telefono passa alla sinistra: rimetti l'oggetto nella mano giusta se la posa è cambiata.
+    if (this.heldKind === 'phone' && !!this.heldRide !== (this.pose === 'ride')) this.setHeld('phone');
     // animInput: lo stesso stato viene inviato agli amici in multiplayer (remoteplayers.js)
     this.animInput = {
       // poseSpeed: passi in una posa guidata (es. 'stand' mentre ti accomodi alla postazione del PC)
       speed: this.pose === 'auto' && !this.workState ? this.speed : this.pose === 'stand' ? this.poseSpeed || 0 : 0,
       grounded: this.grounded || this.pose !== 'auto',
-      state, drinkT: this.drinkT || 0, lean: this.rideLean || 0,
+      state, lean: this.rideLean || 0,
       pedal: this.pose === 'ride' && this.pedalPhase != null ? this.pedalPhase : null,
       // In sella: posa del mezzo ('stand' monopattino, 'quad'), spinta con il piede e braccio teso per svoltare
       rideStyle: this.pose === 'ride' ? this.rideStyle || null : null,
@@ -283,12 +333,22 @@ export class Player {
       signal: this.pose === 'ride' ? this.signal || 0 : 0,
       phone: this.phone && (this.pose === 'ride' || this.pose === 'drive') ? (this.phoneFront ? 'front' : true) : false,
       steer: this.pose === 'drive' ? this.rideSteer : 0,
-      luggage: !!this.luggageMesh && this.pose === 'auto' && this.heldKind !== 'pistol',
+      luggage: !!this.luggageMesh && !this.luggageDown && !this.luggageAway && (this.pose === 'auto' || this.pose === 'stand') && !this.aiming,
+      stoop: this.stoop || null, // chino sulla valigia o su un cassetto (storage.js)
       // Al volante: bersagli della cinematica inversa (Vehicle.driverPose); mira: inclinazione della camera
       drive: this.pose === 'drive' ? this.drivePose || null : null,
       aimPitch: this.aimPitch || 0,
-      grip: this.heldKind === 'pistol' ? 'pistol' : null,
+      grip: this.heldKind === 'pistol' ? 'pistol' : isShown(this.heldKind) ? 'show' : null,
       desk: this.pose === 'sit' && this.workState === 'type' ? this.deskPose || null : null,
+      // Sguardo: direzione della visuale rispetto al corpo (game.updateGaze); null = la testa segue solo la posa
+      gaze: this.gaze && this.gaze.on ? this.gaze : null,
+      // Caduta (game.updateKnockdown): a pancia in giù e avanzamento della rialzata
+      prone: this.pose === 'lie' && !!this.fallProne,
+      rise: this.fallRise || 0,
+      eat: this.eat || null, // pasto in corso: { rig, i, t } (meal.js)
+      offer: this.offer || 0, // braccio che porge ciò che hai in mano (wallet.js)
+      offerX: this.offerX || 0, read: !!this.readPaper, // foglio letto o porto dal finestrino, seduti in auto o in sella (insurance.js)
+      grips: this.pose === 'ride' || this.pose === 'drive' ? this.handGrips || null : null, // mani su volante o manubrio
     };
     this.animator.update(dt, this.animInput);
   }
@@ -296,6 +356,9 @@ export class Player {
   /** Imposta una posa statica (seduto/sdraiato/in sella) in una posizione precisa. */
   setPose(pose, position = null, facing = null) {
     this.pose = pose;
+    // Una nuova posa chiude la caduta in corso (game.bikeCrash la riapre subito dopo la posa 'lie')
+    this.fallState = null;
+    this.fallRise = 0;
     this.posePosition = position ? position.clone() : null;
     if (facing !== null) this.facing = facing;
     if (pose === 'lie' && position) {

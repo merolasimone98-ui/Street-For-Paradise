@@ -15,10 +15,15 @@ import { buildQuizRoom, buildLabQuizCorner } from './quizroom.js';
 import { QUIZ_TEC } from './musicquiz.js';
 import { buildPastry, buildFlorist, buildTobacco } from './townshops.js';
 import { buildSansevero } from './naples.js';
+import { buildBasilica } from './basilica.js';
 import { buildCarriage } from './carriage.js';
+import { buildAirCabin } from './aircabin.js';
 import { buildHotel } from './hotel.js';
 import { buildShowroom } from './showroom.js';
 import { buildDmvInterior } from './dmv.js';
+import { PBR, softBox, pillowGeometry } from './pbrtex.js';
+import { ChestOfDrawers, CHEST } from './storageart.js';
+import { officerLook } from './uniforms.js';
 
 export const INTERIOR_ORIGIN = new THREE.Vector3(4000, 0, 4000);
 /** Garage di casa: 4 box affiancati, muso verso la serranda (+Z). */
@@ -225,8 +230,8 @@ export class Interior {
   }
 
   /**
-   * Valigia (bagaglio a mano) in piedi accanto alla porta di casa: [E] per prenderla o lasciarla.
-   * Si vede solo quando non la porti (game.toggleLuggage aggiorna `luggageMesh.visible`).
+   * Valigia (bagaglio a mano) in piedi accanto alla porta di casa: [E] per aprirla o lasciarla, [F] per prenderla.
+   * Si vede solo a casa tua e quando non la porti (game.syncLuggage aggiorna `luggageMesh.visible`).
    */
   luggageCorner(x, z, rotY, ix, iz) {
     const bag = makeHeldItem('suitcase');
@@ -236,9 +241,26 @@ export class Interior {
     holder.position.set(x, 0, z);
     holder.rotation.y = rotY;
     holder.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    holder.userData.case = bag.userData.case;
+    holder.userData.yaw = Math.atan2(x - ix, z - iz); // verso in cui guardi quando la apri
     this.group.add(holder);
     this.luggageMesh = holder;
-    this.interact(ix, iz, () => (holder.visible ? 'prendere la valigia (bagaglio a mano)' : 'lasciare qui la valigia'), 'luggage', {}, 1.25);
+    this.interact(ix, iz, 'aprire la valigia', 'luggage', {}, 1.25);
+  }
+
+  /**
+   * Cassettiera con tre cassetti che si aprono davvero (storage.js): mobile di storageart.js nello stile della casa, un
+   * collider unico, azione 'drawers' solo a casa tua. rotY = verso in cui guarda il fronte.
+   */
+  chest(x, z, rotY, style) {
+    const art = new ChestOfDrawers(style), r = CHEST.D / 2 + 0.55;
+    art.root.position.set(x, 0, z);
+    art.root.rotation.y = rotY;
+    this.group.add(art.root);
+    this.addBody(CHEST.W, CHEST.H, CHEST.D, x, CHEST.H / 2, z, rotY);
+    this.chestUnit = { art, x: INTERIOR_ORIGIN.x + x, y: INTERIOR_ORIGIN.y, z: INTERIOR_ORIGIN.z + z, rotY };
+    this.interact(x + Math.sin(rotY) * r, z + Math.cos(rotY) * r, 'aprire i cassetti', 'drawers', {}, 1.0);
+    return art;
   }
 
   /**
@@ -322,7 +344,13 @@ export class Interior {
     if (shadow) {
       l.castShadow = true;
       l.shadow.mapSize.set(1024, 1024);
-      l.shadow.bias = -0.002;
+      // Profondità normalizzata su near-far: con far = 500 (predefinito) un bias di 0,002 valeva un metro e le ombre
+      // vicine sparivano. Così sono 4 cm, più la correzione lungo la normale per le superfici radenti
+      const far = distance || 60;
+      l.shadow.camera.near = 0.12; // chi passa proprio sotto la lampada non perde un pezzo d'ombra
+      l.shadow.camera.far = far;
+      l.shadow.bias = -0.04 / far;
+      l.shadow.normalBias = 0.025;
       l.shadow.radius = 4;
     }
     this.group.add(l);
@@ -657,8 +685,10 @@ const BUILDERS = {
   florist: (I) => buildFlorist(I),
   tobacco: (I) => buildTobacco(I),
   sansevero: (I) => buildSansevero(I),
+  basilica: (I, ctx) => buildBasilica(I, ctx), // monumenti con il biglietto: Duomo, San Pietro, chiese bizantine, moschee (basilica.js)
   /* ---------------- TRENO E ALBERGO (carriage.js) ---------------- */
   carriage: (I, ctx) => buildCarriage(I, ctx),
+  aircabin: (I, ctx) => buildAirCabin(I, ctx), // voli dall'aeroporto (flights.js)
   hotel: (I, ctx) => buildHotel(I, ctx),
   /* ---------------- CONCESSIONARI A PIÙ PIANI (showroom.js) ---------------- */
   garage: (I, ctx) => buildShowroom(I, 'garage', ctx),
@@ -739,7 +769,7 @@ const BUILDERS = {
       I.box(1.6, 0.9, 0.1, std(0x5a3e2b), bx, 0.65, -d / 2 + 0.1);
       I.box(0.5, 0.5, 0.45, std(0x5a3e2b), bx - 1.15, 0.25, -d / 2 + 0.35, { solid: true });
       I.light(bx - 1.15, 0.75, -d / 2 + 0.35, 0xffd39a, 2.5, { fixture: 'bulb' });
-      I.interact(bx - 1.25, bz + 0.5, 'dormire fino al mattino', 'sleep', { lie: I.toWorld(bx, 0.74, bz + 0.98), facing: 0 }, 1.6);
+      I.interact(bx - 1.25, bz + 0.5, 'dormire fino al mattino', 'sleep', { lie: I.toWorld(bx, 0.74, bz + 0.98), facing: 0, w: 1.6 }, 1.6);
     } else {
       I.interact(-w / 2 + 2.3, 1.2, 'dormire fino al mattino', 'sleep', { lie: I.toWorld(-w / 2 + 1.2, 0.34, 2.15), facing: 0 }, 1.6);
     }
@@ -752,6 +782,8 @@ const BUILDERS = {
       color: { rich: 0xeae4d8, middle: 0x6b4a32, worker: 0x8c6a4a, poor: 0x7a6a55 }[tier] || 0x6b4a32,
       metal: tier === 'rich' ? 0xc9a646 : 0x9a8f80,
     });
+    // Cassettiera per le tue cose, contro la parete di destra
+    I.chest(w / 2 - 0.25, tier === 'rich' ? -1.7 : 0, -Math.PI / 2, tier);
     // Calendario da parete
     I.calendar(-w / 2 + 0.03, 1.65, -d / 2 + 2.0, Math.PI / 2);
     I.interact(-w / 2 + 1.0, -d / 2 + 2.0, 'guardare il calendario', 'calendar', {}, 1.2);
@@ -830,8 +862,9 @@ const BUILDERS = {
     // Stanza di ricovero: letto, monitor, flebo e tenda (dove arrivi in barella)
     const bx = 6.4, bz = 4.9;
     I.box(2.1, 0.5, 1.0, std(0xdfe6e4, { metalness: 0.3, roughness: 0.4 }), bx, 0.25, bz, { solid: true, shadow: true });
-    I.box(2.0, 0.16, 0.92, std(0xffffff, { roughness: 1 }), bx, 0.58, bz);
-    I.box(0.5, 0.1, 0.62, std(0xf4f6ff, { roughness: 1 }), bx + 0.7, 0.71, bz);
+    // Materasso con il lenzuolo di cotone e cuscino imbottito (tessuto PBR): la testa ci affonda appena
+    I.mesh(softBox(2.0, 0.16, 0.92, 0.035, 3), PBR.fabric(0xf6f8f7, { rep: 26 }), bx, 0.58, bz).castShadow = true;
+    I.mesh(pillowGeometry(0.58, 0.04, 0.4, 0.018, 0.5, 5), PBR.fabric(0xf4f6ff, { rough: 0.86, rep: 26 }), bx + 0.68, 0.68, bz).castShadow = true;
     I.box(0.06, 0.8, 1.0, frame, bx + 1.05, 0.65, bz);
     const monitor = new THREE.MeshStandardMaterial({ color: 0x050a08, emissive: 0x3dff8a, emissiveIntensity: 0.9 });
     I.box(0.45, 0.32, 0.05, std(0x1b1d20), bx + 1.15, 1.45, bz - 0.75);
@@ -846,7 +879,11 @@ const BUILDERS = {
     I.box(2.8, 0.03, 0.03, frame, bx - 0.1, 2.28, bz - 1.4);
     I.sign('RICOVERO', '#9df5dc', 1.6, 0.35, bx, 2.6, d / 2 - 0.02, Math.PI);
     // Coordinate (locali) usate dalla sequenza della barella
-    I.ward = { bed: { x: bx, z: bz }, entrance: { x: 0, z: d / 2 - 1.6 }, side: { x: bx - 1.6, z: bz + 0.1 }, doctor: { x: bx, z: bz - 1.0 } };
+    // bed: centro, lunghezza e piano del materasso, mezza larghezza del telaio, verso della posa sdraiata (testa a +X)
+    I.ward = {
+      bed: { x: bx, z: bz, len: 2.0, top: 0.66, halfW: 0.5, facing: -Math.PI / 2 },
+      entrance: { x: 0, z: d / 2 - 1.6 }, side: { x: bx - 1.6, z: bz + 0.1 }, doctor: { x: bx, z: bz - 1.0 },
+    };
     return { w, d, h };
   },
 
@@ -1417,9 +1454,8 @@ const BUILDERS = {
     return { w, d, h };
   },
 
-  cathedral(I, ctx) {
-    return BUILDERS.church(I, { ...ctx, variant: 'cathedral' });
-  },
+  // Cattedrale della città: stesso costruttore delle basiliche (basilica.js), in uno stile diverso dal monumento
+  cathedral: (I, ctx) => buildBasilica(I, ctx),
 
   chapel(I, ctx) {
     return BUILDERS.church(I, { ...ctx, variant: 'chapel' });
@@ -1638,7 +1674,7 @@ const BUILDERS = {
     for (const x of [-4, 0, 4]) I.light(x, h - 0.2, -1, 0xeef6ff, 10, { fixture: 'panel', shadow: x === 0 });
     I.box(5, 1.15, 0.9, std(0x1b2a4a, { roughness: 0.4 }), 0, 0.575, -2, { solid: true, shadow: true });
     I.box(5.1, 0.05, 1.0, std(0xe9e9e9, { roughness: 0.3 }), 0, 1.17, -2);
-    I.npc({ uniform: 'police', shirt: 0x2c4a7a, pants: 0x1b2a4a, sleeves: 'long' }, 0.3, -3, 0);
+    I.npc(officerLook('polizia', () => 0.35), 0.3, -3, 0);
     I.sign('POLIZIA · ACCETTAZIONE DENUNCE', '#8fc0ff', 4.2, 0.45, 0, h - 0.4, -d / 2 + 0.03, 0, 'rgba(10,20,50,0.95)');
     // Celle
     const bars = std(0x4a4f57, { metalness: 0.8, roughness: 0.35 });
@@ -1680,7 +1716,7 @@ function houseBed(I, bx, bz, frameColor, quiltColor, rotY = 0) {
   const sw = Math.abs(Math.sin(rotY)) > 0.5;
   I.addBody(sw ? 2.1 : 1.6, 0.6, sw ? 1.6 : 2.1, bx, 0.3, bz);
   const fx = Math.sin(rotY), fz = Math.cos(rotY);
-  I.interact(bx + fx * 1.0 + fz * 1.2, bz + fz * 1.0 - fx * 1.2, 'dormire fino al mattino', 'sleep', { lie: I.toWorld(bx + fx * 0.45, 0.74, bz + fz * 0.45), facing: rotY }, 1.6);
+  I.interact(bx + fx * 1.0 + fz * 1.2, bz + fz * 1.0 - fx * 1.2, 'dormire fino al mattino', 'sleep', { lie: I.toWorld(bx + fx * 0.45, 0.74, bz + fz * 0.45), facing: rotY, w: 1.6 }, 1.6);
 }
 
 /** Interni alternativi delle case in vendita: loft, rustico, famiglia, design. */
@@ -1747,6 +1783,7 @@ function buildHouseVariant(I, variant, hsh) {
     I.plant(-w / 2 + 0.6, d / 2 - 0.7, 1.4);
     I.plant(w / 2 - 0.6, -d / 2 + 3.9, 1.1);
     I.wardrobe(-3.2, -d / 2 + 0.31, 0, { w: 1.6, color: 0x2b2b2e, metal: 0xc9ced3 });
+    I.chest(w / 2 - 0.25, 2.2, -Math.PI / 2, 'loft');
   } else if (variant === 'rustic') {
     // Travi a vista, camino acceso, tavolo in legno massello, credenza
     for (let i = -2; i <= 2; i++) I.box(0.25, 0.25, d, std(0x4a3324, { roughness: 0.8 }), i * 2.2, h - 0.15, 0);
@@ -1775,6 +1812,7 @@ function buildHouseVariant(I, variant, hsh) {
     I.box(2.0, 1.0, 0.55, std(0x6b4a30, { roughness: 0.6 }), w / 2 - 1.2, 0.5, d / 2 - 2.4, { solid: true });
     houseBed(I, w / 2 - 1.3, -d / 2 + 1.3, 0x6b4a30, pick([0x8d6a4f, 0x4a5a3a, 0x8a3b3b], 4));
     I.wardrobe(1.5, -d / 2 + 0.31, 0, { w: 1.6, color: 0x5a3e2b });
+    I.chest(w / 2 - 0.25, 0.3, -Math.PI / 2, 'rustic');
   } else if (variant === 'family') {
     // Parete divisoria con passaggio: zona giorno e cameretta con due letti singoli
     const px = 1.6;
@@ -1797,6 +1835,7 @@ function buildHouseVariant(I, variant, hsh) {
     // Cameretta: letto dei genitori + due letti singoli colorati e giocattoli
     houseBed(I, w / 2 - 1.3, -d / 2 + 1.3, 0x6b4a32, 0x2f4a6b);
     I.wardrobe(2.75, -d / 2 + 0.31, 0, { w: 1.4, color: 0xe9e4da, metal: 0xb9bec4 });
+    I.chest(w / 2 - 0.25, 0.4, -Math.PI / 2, 'family');
     for (const [x, c] of [[px + 0.9, 0xd62828], [px + 0.9, 0x3a86ff]].slice(0, 2)) {
       const z = c === 0xd62828 ? d / 2 - 1.4 : d / 2 - 2.6;
       I.box(1.9, 0.35, 0.9, std(0xf2f2f2, { roughness: 0.6 }), x + 0.6, 0.175, z, { solid: true });
@@ -1832,6 +1871,7 @@ function buildHouseVariant(I, variant, hsh) {
     I.box(4.06, 0.05, 0.7, std(0x111111, { roughness: 0.15 }), -w / 2 + 2.3, 0.925, -d / 2 + 0.35);
     houseBed(I, w / 2 - 1.4, -d / 2 + 1.4, 0x1d1d1f, pick([0xd8c8ad, 0x2f4a6b], 6));
     I.wardrobe(2.0, -d / 2 + 0.31, 0, { w: 1.3, color: 0xf4f2ee, metal: 0x1d1d1f });
+    I.chest(-0.6, -d / 2 + 0.25, 0, 'design');
     I.plant(-w / 2 + 0.6, d / 2 - 0.6, 1.5);
     I.plant(w / 2 - 0.6, -d / 2 + 3.2, 1.3);
   }
@@ -1915,18 +1955,26 @@ function buildDiner(I, ctx, kind) {
   const porcelain = std(0xffffff, { roughness: 0.15 });
   const glassMat = new THREE.MeshPhysicalMaterial({ color: 0xe8f4ff, roughness: 0.02, transparent: true, opacity: 0.35, ior: 1.5 });
   const napkinMat = std(0xf2ede2, { roughness: 1 });
-  /** Coperto: piatto, forchetta a sinistra, coltello e cucchiaio a destra, bicchiere e tovagliolo. dir = +1 verso +Z. */
-  const placeSetting = (tx, tz, dir, plate = true) => {
-    const z = tz + dir * 0.32;
+  /**
+   * Coperto del commensale seduto in (tx + ax·0.8, tz + az·0.8) e rivolto verso il centro del tavolo: piatto,
+   * forchetta e tovagliolo a sinistra, coltello e cucchiaio a destra, bicchiere in alto a destra.
+   */
+  const placeSetting = (tx, tz, ax, az, plate = true) => {
+    const px = tx + ax * 0.32, pz = tz + az * 0.32;
+    const rx = az, rz = -ax; // destra del commensale
+    // lat > 0 verso la sua destra, dep > 0 verso il centro del tavolo
+    const at = (lat, dep) => [px + rx * lat - ax * dep, pz + rz * lat - az * dep];
+    const flat = (wd, ln, mat, lat, dep, y) => { const [x, z] = at(lat, dep); return ax ? I.box(ln, 0.006, wd, mat, x, y, z) : I.box(wd, 0.006, ln, mat, x, y, z); };
     // Sul posto del giocatore il piatto lo porta il cameriere (niente piatto doppio)
-    if (plate) I.mesh(new THREE.CylinderGeometry(0.15, 0.11, 0.018, 24), porcelain, tx, 0.808, z).castShadow = false;
-    const side = dir; // la destra del commensale seduto sul lato dir
-    const fork = I.box(0.018, 0.006, 0.19, silver, tx + side * 0.2, 0.803, z);
-    const knife = I.box(0.016, 0.006, 0.21, silver, tx - side * 0.2, 0.803, z);
-    const spoon = I.box(0.02, 0.006, 0.17, silver, tx - side * 0.25, 0.803, z);
+    if (plate) I.mesh(new THREE.CylinderGeometry(0.15, 0.11, 0.018, 24), porcelain, px, 0.808, pz).castShadow = false;
+    const fork = flat(0.018, 0.19, silver, -0.2, 0, 0.803);
+    const knife = flat(0.016, 0.21, silver, 0.2, 0, 0.803);
+    const spoon = flat(0.02, 0.17, silver, 0.25, 0, 0.803);
     for (const c of [fork, knife, spoon]) c.castShadow = false;
-    I.box(0.1, 0.01, 0.1, napkinMat, tx + side * 0.29, 0.805, z + dir * 0.02).castShadow = false;
-    I.mesh(new THREE.CylinderGeometry(0.035, 0.028, 0.11, 12), glassMat, tx - side * 0.17, 0.855, z - dir * 0.17).castShadow = false;
+    const [nx, nz] = at(-0.29, -0.02);
+    I.box(0.1, 0.01, 0.1, napkinMat, nx, 0.805, nz).castShadow = false;
+    const [gx, gz] = at(0.17, 0.17);
+    I.mesh(new THREE.CylinderGeometry(0.035, 0.028, 0.11, 12), glassMat, gx, 0.855, gz).castShadow = false;
   };
   const seatDiner = (tx, tz, dir) => {
     // dir = −1: seduto sul lato −Z guardando +Z; +1: lato +Z guardando −Z
@@ -1951,23 +1999,40 @@ function buildDiner(I, ctx, kind) {
     I.mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.14, 8), std(0x5a1a14, { roughness: 0.1 }), tx - 0.06, 0.87, tz);
     I.chair(tx, tz + 0.8, Math.PI, 0x5a3a24);
     I.chair(tx, tz - 0.8, 0, 0x5a3a24);
-    placeSetting(tx, tz, -1);
-    placeSetting(tx, tz, 1, idx % 2 === 1);
     // Metà dei tavoli è occupata da coppie di clienti (due NPC seduti l'uno di fronte all'altro)
     if (idx % 2 === 1) {
+      placeSetting(tx, tz, 0, -1);
+      placeSetting(tx, tz, 0, 1);
       seatDiner(tx, tz, -1);
       seatDiner(tx, tz, 1);
-    } else {
-      const seatIndex = I.seats.length;
-      I.seats.push({
-        seat: I.toWorld(tx, 0.5, tz + 0.8),
-        facing: Math.PI,
-        table: I.toWorld(tx, 0.8, tz),
-        plate: I.toWorld(tx, 0.81, tz + 0.32),
-        waiterSpot: I.toWorld(tx + (tx < 0 ? 1.1 : -1.1), 0, tz + 0.6),
-      });
-      I.interact(tx, tz + 1.5, 'sederti al tavolo', 'seat', { index: seatIndex }, 1.1);
+      return;
     }
+    // Tavolo libero per il giocatore e gli amici: 4 posti distinti (+Z, +X, −Z, −X: il vicino a destra è il posto
+    // successivo). Il cameriere arriva dal corridoio centrale; al posto verso il muro passa dietro la sedia.
+    const tableNo = I.seats.length / 4;
+    const ad = tx < 0 ? 1 : -1; // verso il corridoio centrale
+    I.chair(tx + 0.8, tz, -Math.PI / 2, 0x5a3a24);
+    I.chair(tx - 0.8, tz, Math.PI / 2, 0x5a3a24);
+    [[0, 1], [1, 0], [0, -1], [-1, 0]].forEach(([ax, az], seatNo) => {
+      placeSetting(tx, tz, ax, az, false);
+      const wall = ax === -ad;
+      let spot, via = null;
+      if (az) spot = [tx + ad * 0.75, tz + az * 1.3];
+      else if (!wall) spot = [tx + ad * 1.5, tz + 0.55];
+      else { via = I.toWorld(tx - ad * 1.35, 0, tz + 1.45); spot = [tx - ad * 1.35, tz + 0.45]; }
+      I.seats.push({
+        tableNo, seatNo,
+        seat: I.toWorld(tx + ax * 0.8, 0.5, tz + az * 0.8),
+        facing: Math.atan2(-ax, -az),
+        table: I.toWorld(tx, 0.8, tz),
+        plate: I.toWorld(tx + ax * 0.32, 0.81, tz + az * 0.32),
+        toward: { x: ax, z: az },
+        right: { x: az, z: -ax },
+        waiterSpot: I.toWorld(spot[0], 0, spot[1]),
+        waiterVia: via,
+      });
+    });
+    I.interact(tx, tz, 'sederti al tavolo', 'seat', { table: tableNo }, 1.65);
   });
   I.plant(-w / 2 + 0.7, d / 2 - 0.8, 1.2);
   I.plant(w / 2 - 0.7, d / 2 - 0.8, 1.2);

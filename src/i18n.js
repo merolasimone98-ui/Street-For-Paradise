@@ -115,6 +115,9 @@ function translateDate(k) {
   if (m && dayIdx(m[1]) >= 0 && monIdx(m[3]) >= 0 && IT_DAYS.includes(m[1].toLowerCase())) return `${DAYS[L][dayIdx(m[1])]} ${m[2]}${dot} ${MONTHS[L][monIdx(m[3])]} ${m[4]}`;
   m = k.match(/^(\d{1,2})\s([A-Za-z]{3,})\s(\d{4})$/);
   if (m && monIdx(m[2]) >= 0) return `${m[1]}${dot} ${mShort(monIdx(m[2]))} ${m[3]}`;
+  // Titolo del calendario: "Aprile 2027" (mese al nominativo, dal dizionario)
+  m = k.match(/^([A-Z][a-z]{4,8})\s(\d{4})$/);
+  if (m && monIdx(m[1]) >= 0 && lookup(m[1]) !== undefined) return `${lookup(m[1])} ${m[2]}`;
   return null;
 }
 

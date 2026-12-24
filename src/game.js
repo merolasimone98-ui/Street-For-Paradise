@@ -4,6 +4,11 @@ import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { CityWorld, DayCycle, homeDoorFor } from './world.js';
 import { Player, CameraRig } from './player.js';
+import { WalletService } from './wallet.js';
+import { StorageService } from './storage.js';
+import { torchGlow } from './tools.js';
+import { MealService, DRUNK_FAINT } from './meal.js';
+import { handFoodInfo } from './handfood.js';
 import { HUD } from './hud.js';
 import { Input, isTypingTarget } from './input.js';
 import { AutoSaver } from './save.js';
@@ -12,12 +17,14 @@ import { Interior, INTERIOR_ORIGIN } from './interiors.js';
 import { PlayerState, GROUPS } from './playerstate.js';
 import { ITEMS, itemInfo, SERVICE_PRICES, PENALTIES, TAXI_FARE, applyCityPrices } from './items.js';
 import { VehicleManager, KIND_LABEL } from './vehicle.js';
-import { NpcManager, pickHomelessSpots } from './npcs.js';
+import { NpcManager, pickHomelessSpots, groundUnder, obstacleDist } from './npcs.js';
+import { rootFromHips, riseCurve, hipLift } from './characters.js';
 import { RestaurantService } from './restaurant.js';
 import { Dialogs } from './dialogs.js';
 import { EscMenu, TabMenu } from './menus.js';
 import { Paradise } from './paradise.js';
 import { loadSettings, onSettingsChange, pixelRatioFor } from './settings.js';
+import { graphicsOf, applySceneGraphics, updateSceneGraphics, getPipeline, LoadGovernor } from './graphics-quality.js';
 import { audio } from './audio.js';
 import { $, toast, fadeTo, disposeObject3D } from './ui.js';
 import { Conversation } from './conversation.js';
@@ -29,27 +36,40 @@ import { Workshop } from './workshop.js';
 import { VEHICLE_MODELS } from './items.js';
 import { HomeGarage } from './garage.js';
 import { TrafficManager } from './traffic.js';
+import { Fleet } from './fleet.js';
 import { HospitalCare } from './hospital.js';
 import { LAKE_SPOT } from './world.js';
 import { RADIO_STATIONS } from './audio.js';
 import { PLAZA, SIDEWALK_H, HALF, CELL, ROAD, BLOCK, isSignalized } from './world.js';
-import { setNameCity } from './names.js';
+import { keepName, setNameCity } from './names.js';
+import { releaseTextures } from './pbrtex.js';
 import { PrayerReader } from './prayers.js';
 import { Procession } from './procession.js';
 import { TaxiService } from './taxi.js';
 import { saintForLevel } from './saints.js';
-import { SportsCenter, stadiumFor, weekKey } from './sports.js';
+import { SportsCenter, stadiumFor } from './sports.js';
 import { ArtsStudio } from './arts.js';
 import { MusicQuiz } from './musicquiz.js';
 import { InfernoScene } from './inferno.js';
 import { openFoodTruck } from './streetfood.js';
 import { BlessingService } from './blessing.js';
+import { BasilicaService } from './basilicalife.js';
+import { BASILICAS } from './basilicadata.js';
+import { VisitService } from './visits.js';
+import { TownHallService } from './townhall.js';
+import { InsuranceService } from './insurance.js';
+import { FamilyGraves } from './familygraves.js';
+import { FLOOD } from './floodlight.js';
+import { BEACON } from './policecar.js';
 import { RailwayService } from './journey.js';
 import { clockOf } from './railway.js';
 import { RaceService } from './racing.js';
 import { multiplayer, MP_HOME_SLOTS } from './multiplayer.js';
 import { RemotePlayers } from './remoteplayers.js';
 import { PassengerService } from './passenger.js';
+import { TaxiRideService } from './taxiride.js';
+import { DuelService } from './duel.js';
+import { BenchService } from './benches.js';
 import { HotelWindows } from './portal.js';
 import { mpPanel, mpChat } from './mpui.js';
 import { compareText } from './i18n.js';
@@ -58,14 +78,23 @@ import { TouchControls } from './touch.js';
 import { HotelService, hotelRoom, floorName } from './hotel.js';
 import { ShowroomService, SHOWROOM_TYPES } from './showroom.js';
 import { DmvService } from './dmv.js';
-import { CheckpointService } from './checkpoint.js';
+import { PatrolService } from './patrols.js';
+import { UsedMarket } from './usedmarket.js';
 import { TowService } from './towtruck.js';
 import { NavService } from './navigator.js';
 import { WitnessService } from './witness.js';
 import { HintService } from './hints.js';
+import { SiteService } from './bigbuild.js';
+import { RentalService } from './rentals.js';
+import { FlightService } from './flights.js';
+import { CityLod } from './citylod.js';
+import { friendSlots, friendsHere, slotHolder, slotLost, friendName } from './slots.js';
 import { licenseFor, licenseList, LICENSES } from './licenses.js';
 
 const LOOT_ITEMS = ['torcia', 'coperta', 'kit_pronto_soccorso', 'candela'];
+// Caduta del giocatore (updateKnockdown/poseKnockdown): appoggi riusati a ogni fotogramma
+const _kRoot = new THREE.Vector3(), _kRc = {};
+const KNOCK_RISE = 1.15;
 
 // 1 giorno di gioco = 1 ora reale: 1440 minuti di gioco in 3600 secondi reali.
 const GAME_MINUTES_PER_SECOND = 1440 / 3600;
@@ -79,23 +108,21 @@ const THEFT_AURA = PENALTIES.theftAura;
 const SHOT_NOISE = 70;
 const ALARM_NOISE = 45;
 const CHAINSAW_NOISE = 55;
+const RUNOVER_NOISE = 20; // tonfo e urla di un investimento
 // Finestre che lasciano il mouse libero ma NON fermano il personaggio (si cammina e si guida)
-const NON_BLOCKING_UI = new Set(['tab', 'phone', 'race']);
+const NON_BLOCKING_UI = new Set(['tab', 'phone', 'race', 'photo']);
 // Finestre con grafica propria (gare, scene, viaggio): l'HUD del gioco si nasconde
-const HUD_HIDDEN_UI = new Set(['sport', 'inferno', 'scene', 'race', 'journey', 'pc']);
-// Finestre che non rilasciano il Pointer Lock (in gara la visuale col mouse resta attiva)
-const KEEP_LOCK_UI = new Set(['race']);
-const DRUNK_FAINT = 50; // oltre il 50% di ubriachezza si sviene
+const HUD_HIDDEN_UI = new Set(['sport', 'inferno', 'scene', 'race', 'journey', 'pc', 'wallet', 'store', 'scope', 'organ', 'glove', 'photo']);
+// Finestre che non rilasciano il Pointer Lock (in gara e con la fotocamera del telefono la visuale col mouse resta attiva)
+const KEEP_LOCK_UI = new Set(['race', 'photo']);
 const DRUNK_DECAY = 0.12; // punti di ubriachezza smaltiti al secondo
-const DRINK_SIPS = 3;
-const SIP_TIME = 1.6;
-const CHURCH_TYPES = ['church', 'cathedral', 'chapel'];
+const CHURCH_TYPES = ['church', 'cathedral', 'chapel', 'basilica'];
 
 const SURFACE_BY_DOOR = {
   home: 'wood', hospital: 'tile', market: 'tile', bank: 'marble', bar: 'wood', garage: 'tile', weapons: 'wood',
   clothing: 'wood', pharmacy: 'tile', restaurant: 'wood', pizzeria: 'tile', church: 'marble', police: 'tile',
-  cathedral: 'marble', chapel: 'marble', house: 'wood', workshop: 'asphalt', homegarage: 'asphalt', barber: 'tile', helmets: 'tile', sports: 'tile', stadium: 'grass', dance: 'wood', music: 'wood',
-  hotel: 'marble', carriage: 'tile', quizroom: 'tile', motodealer: 'tile', bikeshop: 'tile', dmv: 'tile',
+  cathedral: 'marble', chapel: 'marble', basilica: 'marble', house: 'wood', workshop: 'asphalt', homegarage: 'asphalt', barber: 'tile', helmets: 'tile', sports: 'tile', stadium: 'grass', dance: 'wood', music: 'wood',
+  hotel: 'marble', carriage: 'tile', aircabin: 'tile', quizroom: 'tile', motodealer: 'tile', bikeshop: 'tile', dmv: 'tile',
 };
 
 export class Game {
@@ -152,7 +179,7 @@ export class Game {
     this.openUis = new Set();
     this.stepPhase = 0;
     this.shotCooldown = 0;
-    this.drinking = null;
+    this.meal = new MealService(this); // pasto in corso: cibo e bevande con il gesto vero
     this.drunkView = 0;
 
     // Scena e fisica (la camera vede lontano: colline e montagne all'orizzonte)
@@ -160,6 +187,10 @@ export class Game {
     this.camera = new THREE.PerspectiveCamera(this.settings.fov, window.innerWidth / window.innerHeight, 0.08, 2600);
     this.physics = new CANNON.World({ gravity: new CANNON.Vec3(0, -20, 0) });
     this.physics.broadphase = new CANNON.SAPBroadphase(this.physics);
+    // Memoria dei contatti rada: quella di serie cresce col quadrato dei corpi (oltre mille in città) e azzerarla a ogni
+    // passo costava più di tutte le collisioni
+    this.physics.collisionMatrix = new CANNON.ObjectCollisionMatrix();
+    this.physics.collisionMatrixPrevious = new CANNON.ObjectCollisionMatrix();
     this.physics.allowSleep = false;
     this.physics.solver.iterations = 12;
     this.physics.solver.tolerance = 0.0005;
@@ -210,8 +241,14 @@ export class Game {
     this.npcs.spawnHomeless(pickHomelessSpots(this.world, rng, 5));
     // Pedoni in più dopo i senzatetto: la sequenza casuale di quelli esistenti non cambia
     this.npcs.spawnPedestrians(PEDESTRIANS - 40);
-    // Traffico: auto, scooter, Vespe e moto guidati da NPC
-    this.traffic = new TrafficManager(this, seededRandom((seed ^ 0x7a11c) >>> 0));
+    // Traffico: auto, scooter, Vespe e moto guidati da NPC. Quanti sono dipende dal preset grafico; da lontano e per le
+    // auto in sosta lungo i marciapiedi si disegnano istanze leggere della stessa carrozzeria (fleet.js)
+    const gfx = graphicsOf(loadSettings());
+    this.governor = new LoadGovernor();
+    this.fleet = new Fleet(this.world.root, this.world.parkedDecor, gfx.tier !== 'low');
+    this.traffic = new TrafficManager(this, seededRandom((seed ^ 0x7a11c) >>> 0), gfx.crowd.cars);
+    this.fleet.warm(TrafficManager.models);
+    this.npcs.join(this); // passanti: folla leggera attorno a te (passersby.js, folk.js)
     // Guida: radio (−1 = spenta), abbaglianti, clacson, caduta dalla moto
     this.radioIdx = -1;
     this.highBeam = false;
@@ -233,9 +270,8 @@ export class Game {
     this.racing = new RaceService(this);
     // Distributori di benzina: benzinaio (pieno servito), riserva e tanica d'emergenza
     this.petrol = new FuelService(this);
-    // Motorizzazione (esami di teoria e di guida), posti di blocco della polizia, soccorso stradale
+    // Motorizzazione (esami di teoria e di guida), soccorso stradale
     this.dmv = new DmvService(this);
-    this.checkpoint = new CheckpointService(this);
     this.tow = new TowService(this);
     // Navigatore GPS: meta scelta sulla mappa, frecce sull'asfalto, percorso sulla minimappa
     this.nav = new NavService(this);
@@ -243,6 +279,23 @@ export class Game {
     this.witness = new WitnessService(this);
     // Suggerimenti dei comandi solo quando servono (niente elenco fisso di tasti sullo schermo)
     this.hints = new HintService(this);
+    // Portafoglio: contanti, documenti e carte da tirare fuori con le mani
+    this.state.ensureDocs(this.day); // scadenza dei primi documenti (li rinnova il Comune)
+    this.wallet = new WalletService(this);
+    // Valigia e cassetti: oggetti riposti e ripresi con le mani
+    this.storage = new StorageService(this);
+    // Grandi edifici visitabili dal vivo (aeroporto, Comune, assicurazione): porte automatiche, scale mobili, ascensori
+    this.sites = new SiteService(this);
+    this.rentals = new RentalService(this); // autonoleggio di stazione e aeroporto con i veicoli esposti
+    // Voli di linea dall'aeroporto
+    this.flights = new FlightService(this);
+    this.visits = new VisitService(this); // biglietto e orari dei monumenti sacri
+    this.townhall = new TownHallService(this); // sportelli del Comune: numeri, coda, documenti
+    this.insurance = new InsuranceService(this); // Agenzia Assicurativa, polizze e certificato nel cruscotto [O]
+    this.patrols = new PatrolService(this); // pattuglie e posti di blocco di Polizia e Carabinieri
+    this.market = new UsedMarket(this); // PassaMano: vendita dell'usato dal telefono (crea anche this.phonecam)
+    this.graves = new FamilyGraves(this); // cimitero: tombe di mamma e papà e dei nonni
+    this.player.updateHeld(this.state.equipped);
     this.redLightPrev = null;
     this.redLightCooldown = 0;
     this.tripView = 0;
@@ -279,7 +332,7 @@ export class Game {
     }
 
     // Appena arrivato in treno: si scende sulla banchina accanto al treno (da ospite no: il viaggio resta nel tuo salvataggio)
-    const arrived = this.guest ? false : this.railway.placeArrival();
+    const arrived = this.guest ? false : this.railway.placeArrival() || this.flights.placeArrival();
 
     this.hud = new HUD(this.world);
     this.hud.setCharacter(this.character, this.homeCity, this.family, this.city);
@@ -304,6 +357,14 @@ export class Game {
     this.remotes = new RemotePlayers(this);
     // Passeggero sul mezzo di un amico (F accanto a un mezzo guidato da un amico)
     this.passenger = new PassengerService(this);
+    // Taxi condiviso: fino a 2 amici salgono sul taxi chiamato da un altro (che sceglie la destinazione)
+    this.taxiRide = new TaxiRideService(this);
+    this.duel = new DuelService(this); // sfide tra amici al Centro Polisportivo
+    this.benches = new BenchService(this); // panchine con posti distinti (piazza, parchi, lungomare, stazione)
+    // Posto occupato (ristorante, panchina, PC…) e gara in corso: arrivano agli amici nello stato (slots.js)
+    this.mpSlot = null;
+    this.mpSport = null;
+    this.heldSlot = null; // posto tenuto finché dura la posa: preghiera, poltrona, banco d'esame, letto (holdSlot)
     // Grand Hotel: finestre della hall visibili dai due lati (la strada dalla hall, la hall dalla strada)
     this.portal = new HotelWindows(this);
     mpChat.attach(this);
@@ -311,6 +372,7 @@ export class Game {
       multiplayer.on('clock', (h) => this.syncClock(h)),
       multiplayer.on('roster', () => this.syncGuestHomes()),
       multiplayer.on('status', () => { this.syncGuestHomes(); this.mpNoPause(); }),
+      multiplayer.on('event', (e) => this.onMpEvent(e)),
     ];
 
     this.el = { ctp: $('click-to-play'), ctpTitle: $('ctp-title'), ctpSub: $('ctp-sub') };
@@ -343,7 +405,7 @@ export class Game {
       return;
     }
     this.showClickToPlay(
-      arrived ? (this.abroad ? `Benvenuto a ${this.city.city}` : `Bentornato a ${this.city.city}`) : save ? 'Bentornato' : `${this.character.name}, 18 anni`,
+      arrived ? (this.abroad ? `Benvenuto a ${this.city.city}` : `Bentornato a ${this.city.city}`) : save ? 'Bentornato' : `${keepName(this.character.name)}, 18 anni`,
       save
         ? `${this.city.city} · ${this.currentPlaceName()} · ${formatMoney(this.state.cash)}`
         : `${this.city.city}. Esci di casa con ${formatMoney(this.state.cash)} in tasca. Clicca per iniziare.`,
@@ -445,6 +507,12 @@ export class Game {
   }
 
   /** Domenica o festa (giorno rosso): da ospite quella dell'host, così la chiesa è uguale per tutta la stanza. */
+  /** Data del calendario di un giorno di gioco, come sui documenti (gg/mm/aaaa). */
+  docDate(day) {
+    const d = gameDate(this.character, day);
+    return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+  }
+
   festiveToday() {
     if (this.guest && multiplayer.clockFestive != null) return !!multiplayer.clockFestive;
     return !!dayInfo(this.today()).red;
@@ -486,7 +554,7 @@ export class Game {
 
   /** Zona per il multiplayer: 'o' all'aperto, 'i:tipo@x,z' dentro un edificio, 'x' altrove (Paradiso, Inferno, viaggi). */
   mpArea() {
-    if (this.paradise || this.inferno || (this.railway && this.railway.trip) || this.openUis.has('journey')) return 'x';
+    if (this.paradise || this.inferno || (this.railway && this.railway.trip) || (this.flights && this.flights.trip) || this.openUis.has('journey')) return 'x';
     if (this.interior) {
       const d = this.currentDoor;
       return d ? `i:${d.type}@${Math.round(d.x)},${Math.round(d.z)}` : 'x';
@@ -544,6 +612,7 @@ export class Game {
   leaveGuestWorld() {
     if (!this.guest || this.disposed || !this.railway) return;
     this.railway.leaveGuestWorld();
+    this.flights.leaveGuestWorld();
   }
 
   /**
@@ -559,7 +628,7 @@ export class Game {
     if (mpChat.isOpen) mpChat.close();
     if (this.tabMenu.phoneOpen) { this.tabMenu.closePhone(); return false; }
     if (this.tabMenu.isOpen) { this.closeTabMenu(); return false; }
-    if (this.blockingUis() > 0 || this.transitioning || this.drinking || this.convo.isOpen) return false;
+    if (this.blockingUis() > 0 || this.transitioning || this.convo.isOpen) return false;
     this.openTabMenu();
     return this.tabMenu.isOpen;
   }
@@ -589,7 +658,7 @@ export class Game {
     if (!multiplayer.inRoom || e.repeat || mpChat.isOpen || isTypingTarget(e.target)) return false;
     const enter = e.code === 'Enter' || e.code === 'NumpadEnter';
     if (!enter && e.code !== 'KeyY' && !(e.code === 'KeyT' && !this.driving)) return false;
-    if (this.blockingUis() > 0 || this.transitioning || this.convo.isOpen || this.tabMenu.isOpen || this.paradise) return false;
+    if (this.blockingUis() > 0 || this.transitioning || this.convo.isOpen || this.tabMenu.isOpen || this.paradise || this.phonecam.active) return false;
     e.preventDefault();
     return mpChat.open();
   }
@@ -617,13 +686,15 @@ export class Game {
         if (this.lockBlockingUis()) { document.exitPointerLock(); return; }
         this.el.ctp.classList.add('hidden');
         this.input.enabled = true;
+      } else if (this.phonecam.active) {
+        this.phonecam.close(); // ESC mentre fotografi: si torna all'annuncio
       } else if (!this.disposed && !this.exiting && this.lockBlockingUis() === 0 && !this.transitioning) {
         // ESC durante il gioco: si apre la mappa a schermo intero (il gioco NON va in pausa).
         this.openMap();
       }
     };
     this._onLockError = () => {
-      if (this.disposed || this.lockBlockingUis() || this.touch.active) return;
+      if (this.disposed || this.lockBlockingUis() || this.touch.active || this.phonecam.active) return;
       this.showClickToPlay('Clicca per riprendere', '');
     };
     this._onCtpClick = () => this.requestLock();
@@ -648,11 +719,16 @@ export class Game {
         this.resume();
       } else if (e.code === 'Tab') {
         e.preventDefault();
-        if (!e.repeat && this.blockingUis() === 0 && !this.transitioning && !this.drinking && !this.convo.isOpen) this.openTabMenu();
+        if (!e.repeat && this.blockingUis() === 0 && !this.transitioning && !this.convo.isOpen) this.openTabMenu();
       } else if (e.code === 'Escape' && this.tabMenu.phoneOpen && !this.locked && this.blockingUis() === 0) {
         // ESC con il telefono in mano (mouse libero): si ripone il telefono
         e.preventDefault();
         this.tabMenu.closePhone();
+      } else if (e.code === 'Escape' && this.freeUi && !e.repeat && !e.defaultPrevented && !this.locked && !this.openUis.size && !this.transitioning) {
+        // Mouse già libero (telefono riposto, finestra chiusa): ESC apre la mappa come durante il gioco.
+        // freeUi = niente finestre già nel fotogramma prima: l'ESC che ne chiude una non apre anche la mappa
+        e.preventDefault();
+        this.openMap();
       }
     };
 
@@ -756,6 +832,24 @@ export class Game {
     if (this.escMenu && this.escMenu.isOpen) this.escMenu.render();
   }
 
+  /**
+   * Eventi di gioco degli amici (multiplayer.sendEvent): taxi condiviso, conto offerto al ristorante, sfide sportive.
+   * I dati arrivano già ripuliti (oggetto semplice, poco testo); ogni servizio controlla di nuovo ciò che usa.
+   */
+  onMpEvent(e) {
+    if (this.disposed || !e || !e.id || e.id === multiplayer.selfId) return;
+    const { id, k, d } = e;
+    if (k === 'taxi') this.taxiRide.onEvent(id, d);
+    else if (k === 'treat') {
+      // Pasto offerto da un amico: se non sei al suo tavolo con il conto aperto, la sua quota torna a lui
+      if (this.restaurant) this.restaurant.treated(id, d);
+      else multiplayer.sendEvent('thanks', { r: 1 }, [id]);
+    } else if (k === 'thanks') RestaurantService.thanks(this, id, d);
+    else if (k === 'organo') { if (this.basilica) this.basilica.onEvent(d); }
+    else if (k === 'usato') this.market.net.onEvent(id, d);
+    else if (this.duel) this.duel.onEvent(id, k, d);
+  }
+
   openMap() {
     if (this.disposed || this.escMenu.isOpen || this.paradise) return;
     if (this.tabMenu.isOpen) { this.tabMenu.close(); this.openUis.delete('tab'); }
@@ -799,7 +893,7 @@ export class Game {
   }
 
   /** Notifica sul telefono (in alto a destra) con suono: app e testo. */
-  notify(app, text, icon = '📱') {
+  notify(app, text, icon = '📱', raw = false, from = '') {
     let box = document.getElementById('phone-notifs');
     if (!box) {
       box = document.createElement('div');
@@ -811,6 +905,13 @@ export class Game {
     el.innerHTML = `<div class="pn-icon">${icon}</div><div><b></b><span></span></div>`;
     el.querySelector('b').textContent = app;
     el.querySelector('span').textContent = text;
+    if (raw) el.querySelector('span').dataset.notr = ''; // testo scritto da un amico: non si traduce
+    if (from) { // chi scrive sta in un elemento suo: così la frase si traduce intera
+      const who = document.createElement('i');
+      who.dataset.notr = '';
+      who.textContent = `${from}: `;
+      el.querySelector('span').prepend(who);
+    }
     box.appendChild(el);
     while (box.children.length > 3) box.firstChild.remove();
     audio.phoneNotify();
@@ -831,13 +932,30 @@ export class Game {
     this.rig.invertY = s.invertY;
     this.camera.fov = s.fov;
     this.camera.updateProjectionMatrix();
-    this.dayCycle.setShadows(s.shadows !== 'off', s.shadows === 'low' ? 1024 : 2048);
-    const pr = pixelRatioFor(s.quality);
+    // Qualità grafica (preset o Personalizzato): ombre, riflessi, nebbia e materiali della città
+    const gfx = graphicsOf(s);
+    applySceneGraphics(this, gfx);
+    if (!this.lod) this.lod = new CityLod(this.scene, this.world.root);
+    this.lod.setTier(gfx.tier); // dettagli lontani più piccoli di un paio di pixel: non si disegnano
+    // Fumo delle gomme: meno sbuffi con il preset Basso (dettagli dei materiali spenti)
+    this.vehicles.smoke.rate = gfx.detail ? 1 : 0.55;
+    const pr = pixelRatioFor(gfx.quality);
     if (Math.abs(this.renderer.getPixelRatio() - pr) > 0.01) {
       this.renderer.setPixelRatio(pr);
       this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     }
     this.hud.setMinimapVisible(s.showMinimap);
+    this.fleet.setRich(gfx.tier !== 'low');
+    this.crowdTier = gfx.crowd;
+    this.applyDensity();
+  }
+
+  /** Quanti mezzi e passanti: dal preset grafico, meno se il dispositivo non tiene il passo (LoadGovernor). */
+  applyDensity() {
+    const c = this.crowdTier, k = this.governor.k;
+    this.traffic.setCount(c.cars * k);
+    this.npcs.setCrowd({ people: Math.round(c.people * k), full: c.full * (0.55 + 0.45 * k), reach: c.reach });
+    this.patrols.setCount(c.patrols);
   }
 
   /* =====================================================================
@@ -854,7 +972,7 @@ export class Game {
       facing = sp.facing;
     } else if (this.interior && this.currentDoor) {
       const spot = this.world.doorExitSpot(this.currentDoor);
-      p = { x: spot.x, y: SIDEWALK_H + 0.45, z: spot.z };
+      p = { x: spot.x, y: SIDEWALK_H + 0.45 + spot.y, z: spot.z };
       facing = spot.facing;
     } else if (this.driving) {
       const ex = this.safeExitPoint(this.driving);
@@ -863,6 +981,11 @@ export class Game {
       // Passeggero di un amico: si riparte a piedi nel punto in cui eri (il mezzo è suo)
       const v = this.passenger.vehicle;
       const ex = v ? this.passenger.exitPoint(v, this.passenger.ride.s) : this.player.feet;
+      p = { x: ex.x, y: 0.65, z: ex.z };
+    } else if (this.taxiRide && this.taxiRide.active) {
+      // Nel taxi di un amico: si riparte a piedi accanto al taxi
+      const v = this.taxiRide.vehicle;
+      const ex = v ? this.taxiRide.exitPoint(v, this.taxiRide.ride.s) : this.player.feet;
       p = { x: ex.x, y: 0.65, z: ex.z };
     }
     return { x: +p.x.toFixed(2), y: +(p.y - 0.45).toFixed(2), z: +p.z.toFixed(2), facing: +(facing || 0).toFixed(3) };
@@ -897,6 +1020,9 @@ export class Game {
     // (le finestre del Grand Hotel decidono prima quale zona si vede attraverso il vetro)
     this.portal.update();
     this.remotes.update(dt);
+    this.duel.update(dt);
+    this.benches.update(dt);
+    this.updateHeldSlot(dt);
     if (this.paradise) {
       this.paradise.update(dt);
       return;
@@ -906,7 +1032,8 @@ export class Game {
     // Tastiera attiva se nessuna finestra "bloccante" è aperta (inventario e telefono lasciano camminare e guidare);
     // la visuale col mouse richiede invece il Pointer Lock.
     const control = this.blockingUis() === 0;
-    const look = control && (this.locked || this.touch.active);
+    const look = control && (this.locked || this.touch.active || this.phonecam.active);
+    this.updateSkidSound(running);
 
     if (running) {
       this.playTime += dt;
@@ -917,6 +1044,10 @@ export class Game {
         // Passeggero: niente movimento a piedi, si segue il mezzo dell'amico
         this.passenger.update(dt);
         this.vehicles.update(dt, null, null);
+      } else if (this.taxiRide.active) {
+        // Nel taxi di un amico: si segue il taxi, la destinazione la sceglie lui
+        this.taxiRide.update(dt);
+        this.vehicles.update(dt, null, null);
       } else {
         this.updateOnFoot(dt, control);
         // Anche a piedi i veicoli vanno aggiornati: si fermano e diventano statici (non scivolano se li urti)
@@ -924,11 +1055,11 @@ export class Game {
       }
       if (!this.interior) {
         // Le auto del traffico rallentano e si fermano anche davanti agli amici e ai loro mezzi
-        // e dietro il carro attrezzi e la volante del posto di blocco
+        // e dietro il carro attrezzi e la pattuglia che ti sta controllando
         const mpObs = this.remotes.obstacles();
-        const svcObs = this.tow.truck || this.checkpoint.cp ? [...this.tow.obstacles(), ...this.checkpoint.obstacles()] : null;
+        const svcObs = [...(this.tow.truck ? this.tow.obstacles() : []), ...this.patrols.obstacles(), ...this.market.obstacles()];
         this.traffic.update(dt, {
-          pos: this.mapPosition(), night: this.lastNight || 0, police: mpObs.length || svcObs ? [...this.police.cars, ...mpObs, ...(svcObs || [])] : this.police.cars,
+          pos: this.mapPosition(), night: this.lastNight || 0, police: mpObs.length || svcObs.length ? [...this.police.cars, ...mpObs, ...svcObs] : this.police.cars,
           vehicle: this.driving, onFoot: this.driving ? null : this.player.feet,
         });
       }
@@ -939,13 +1070,24 @@ export class Game {
       this.taxi.update(dt);
       this.petrol.update(dt);
       this.dmv.update(dt);
-      this.checkpoint.update(dt);
+      this.patrols.update(dt);
       this.tow.update(dt);
       this.checkRedLight(dt);
       this.hospital.update(dt);
       // Gare dell'Autodromo (IA cinematica, fuori pista, limitatore) e treni prima del passo della fisica
       if (this.racing.session) this.racing.update(dt);
       this.railway.update(dt);
+      this.sites.update(dt);
+      this.rentals.update(dt);
+      this.flights.update(dt);
+      this.visits.update();
+      this.townhall.update(dt);
+      this.insurance.update(dt);
+      this.graves.update();
+      this.market.update(dt);
+      this.convo.tick(dt);
+      // I mezzi degli amici investono i passanti che vedi tu (solo la caduta, nessuna conseguenza per te)
+      if (!this.interior) for (const rv of this.remotes.vehicleList()) this.checkPedestrianHits(rv, dt, false);
       this.physics.step(1 / 60, dt, 5);
       if (!this.driving && this.player.bodyInWorld && this.player.body.position.y < -20) {
         const sp = this.world.getSpawn();
@@ -960,7 +1102,10 @@ export class Game {
       else if (this.state.aura <= 0.001 && this.canStartInferno()) this.startInferno();
       this.checkHealth();
     }
-    if (control && running) {
+    if (this.phonecam.active) {
+      this.phonecam.update(dt); // scatti e inquadratura: niente interazioni con [E] e [F]
+      audio.chainsaw(false);
+    } else if (control && running) {
       // C = scheda del personaggio (alla guida C è la freccia destra: lo consuma updateVehicleExtras prima)
       if (!this.driving && this.input.consumePressed('KeyC')) this.hud.toggleCard();
       this.input.consumePressed('Tab'); // TAB è gestito dal listener della tastiera
@@ -979,7 +1124,7 @@ export class Game {
       audio.chainsaw(false);
     }
     // Recupero: se il mouse non è catturato e nessun menu è aperto, l'invito a cliccare deve essere sempre visibile.
-    if (!this.locked && !this.touch.active && this.lockBlockingUis() === 0 && !this.transitioning && this.el.ctp.classList.contains('hidden')) {
+    if (!this.locked && !this.touch.active && !this.phonecam.active && this.lockBlockingUis() === 0 && !this.transitioning && this.el.ctp.classList.contains('hidden')) {
       this.showClickToPlay('Clicca per riprendere', '');
     }
     const mouse = look ? this.input.consumeMouse() : { dx: 0, dy: 0, wheel: 0 };
@@ -996,6 +1141,7 @@ export class Game {
     if (this.arts) this.arts.update(running ? dt : 0);
     if (this.musicQuiz) this.musicQuiz.update(running ? dt : 0);
     if (this.hotelSvc) this.hotelSvc.update(running ? dt : 0);
+    if (this.basilica) this.basilica.update(running ? dt : 0);
     if (this.showroom) this.showroom.update(running ? dt : 0);
     this.blessing.update(running ? dt : 0);
     if (running) this.police.update(dt);
@@ -1005,22 +1151,28 @@ export class Game {
     this.railway.sync();
     if (this.racing.session) this.racing.sync(dt);
     this.police.sync(dt);
-    if (!this.interior) this.traffic.sync(dt);
+    if (!this.interior) { this.traffic.sync(dt); this.patrols.sync(dt); }
+    this.market.sync(dt);
     this.taxi.sync(dt);
     if (running && !this.interior) {
       const mpCars = this.remotes.vehicleList();
+      // Le sprite del fumo non sono illuminate: di notte il fumo delle gomme resta scuro
+      this.vehicles.smoke.light = 1 - 0.72 * (this.lastNight || 0);
       this.vehicles.updateSmoke(dt, this.mapPosition(), mpCars.length ? [...this.police.cars, ...mpCars] : this.police.cars);
     }
     this.updateShotFx(dt);
     if (this.driving) this.placeRider(dt);
     // Passeggero di un amico: seduto al suo posto sul mezzo appena posato
     if (this.passenger.active) this.passenger.place();
+    if (this.taxiRide.active) this.taxiRide.place();
     // In taxi: il giocatore è nascosto sul sedile posteriore e la sua posizione segue l'auto
     if (this.taxi.car && (this.taxi.riding || this.taxi.state === 'boarded')) {
       const tp = this.taxi.car.body.position;
       this.player.setPose('hidden', new THREE.Vector3(tp.x, 0, tp.z), this.taxi.h);
     }
+    this.updateGaze();
     this.player.animate(running ? dt : 0);
+    this.poseKnockdown();
     if (this.arts) this.arts.afterAnimate();
     this.nav.update(running ? dt : 0);
     if (running) this.witness.update(dt);
@@ -1030,7 +1182,8 @@ export class Game {
     // Camera (terza o prima persona; in auto la prima persona mostra l'abitacolo)
     let focus = this.player.feet;
     const carFP = !!(this.driving && this.driving.cockpit && !this.driving.spec.ride);
-    const inTaxi = !!(this.taxi.car && (this.taxi.riding || this.taxi.state === 'boarded'));
+    const friendTaxi = this.taxiRide.active ? this.taxiRide.vehicle : null;
+    const inTaxi = !!(this.taxi.car && (this.taxi.riding || this.taxi.state === 'boarded')) || !!friendTaxi;
     // Seduti al PC dell'aula del quiz: prima persona sugli occhi del personaggio (rotellina disattivata)
     const pcSeat = !!(this.musicQuiz && this.musicQuiz.fpActive);
     this.rig.allowFirstPerson = (!this.driving && this.player.pose === 'auto') || carFP || inTaxi || pcSeat;
@@ -1043,9 +1196,9 @@ export class Game {
     } else if (inTaxi) {
       // Sedile posteriore del taxi: sempre in prima persona, l'abitacolo (cruscotto e sedili) è visibile
       this.rig.firstPerson = true;
-      focus = this.taxi.eyeWorld().clone();
+      focus = friendTaxi ? this.taxiRide.eyeWorld() : this.taxi.eyeWorld().clone();
       eyeOverride = 0;
-      this.taxi.car.updateCockpit(true);
+      (friendTaxi || this.taxi.car).updateCockpit(true);
     } else if (this.driving) {
       const vp = this.driving.position;
       focus = new THREE.Vector3(vp.x, vp.y, vp.z);
@@ -1058,7 +1211,7 @@ export class Game {
         eyeOverride = 0;
       }
       this.driving.speedUnit = this.settings.speedUnit;
-      this.driving.updateCockpit(carFP && this.rig.fpBlend > 0.3);
+      this.driving.updateCockpit((carFP && this.rig.fpBlend > 0.3) || this.insurance.closeup);
       this.mouseIdle = mouse.dx || mouse.dy ? 0 : this.mouseIdle + dt;
       if (this.mouseIdle > 1.2 && Math.abs(this.driving.speed) > 2) {
         const behind = this.driving.heading + (this.driving.speed < 0 ? 0 : Math.PI);
@@ -1079,13 +1232,21 @@ export class Game {
         this.rig.yaw += d * Math.min(1, dt * 2.5);
       }
     }
+    // Caduta: la camera segue il bacino (in volo, a terra e mentre ti rialzi) e si abbassa con lui
+    const kd = this.knockdown;
+    if (kd && kd.focus && !this.driving) {
+      const sc = this.player.mesh.userData.scale || 1;
+      focus = kd.focus.clone();
+      if (eyeOverride == null) eyeOverride = THREE.MathUtils.clamp((kd.hip.y - kd.ground) / sc + 0.75, 0.9, 1.7) * sc;
+    }
     const eye = eyeOverride ?? 1.7 * this.player.mesh.userData.scale;
     this.rig.aim = !!this.player.aiming;
+    this.phonecam.look(mouse);
     this.rig.update(dt, mouse, focus, eye);
     // Gare, premiazioni e lezioni guidano la camera (inquadrature cinematografiche)
     if (this.cameraOverride) this.cameraOverride(dt, this.camera);
     // Zoom della mira; un'inquadratura cinematografica può stringere il campo visivo (teleobiettivo: cameraOverride.fov)
-    const fov = ((this.cameraOverride && this.cameraOverride.fov) || this.settings.fov) * (1 - 0.3 * (this.rig.aimBlend || 0));
+    const fov = (this.phonecam.fov || (this.cameraOverride && this.cameraOverride.fov) || this.settings.fov) * (1 - 0.3 * (this.rig.aimBlend || 0));
     if (Math.abs(this.camera.fov - fov) > 0.05) {
       this.camera.fov = fov;
       this.camera.updateProjectionMatrix();
@@ -1098,19 +1259,34 @@ export class Game {
     }
     const fp = this.rig.fpBlend > 0.5;
     // Prima persona: testa e collo nascosti (al volante si vedono braccia, mani e gambe)
-    this.player.mesh.userData.head.visible = !fp;
-    if (this.player.mesh.userData.neck) this.player.mesh.userData.neck.visible = !fp;
+    const noHead = (fp && !this.townhall.face) || this.wallet.closeup || this.storage.closeup || this.flights.closeup || this.insurance.closeup || (!!this.basilica && this.basilica.eyes);
+    this.player.mesh.userData.head.visible = !noHead;
+    if (this.player.mesh.userData.neck) this.player.mesh.userData.neck.visible = !noHead;
+    if (!this.interior && !this.paradise && !this.inferno) this.lod.update(dt, this.camera); else this.lod.rest();
     if (fp && this.player.pose === 'auto') this.player.facing = this.rig.yaw + Math.PI;
     const light = this.dayCycle.update(this.hour, focus);
-    this.lastNight = light.night;
-    this.renderer.toneMappingExposure += (this.dayCycle.exposure - this.renderer.toneMappingExposure) * Math.min(1, dt * 2);
+    this.lastNight = FLOOD.value = BEACON.night = light.night; // proiettori dei monumenti, aloni dei lampeggianti
+    updateSceneGraphics(this, getPipeline(), light.night); // insegne più luminose di sera col bloom
+    // Guardando da vicino il portafoglio o la valigia gli occhi si abituano: di notte si vede comunque ciò che hai davanti
+    const adapt = this.interior ? 1 : 1 + Math.max(this.wallet.view * (0.2 + 1.7 * light.night), this.storage.view * 1.5 * light.night, this.phonecam.night(light.night) - 1);
+    this.renderer.toneMappingExposure += (this.dayCycle.exposure * adapt - this.renderer.toneMappingExposure) * Math.min(1, dt * 2);
     this.updateHeadlights(light.night);
+    // Traffico lontano e auto in sosta: istanze scelte per distanza e inquadratura, con la camera già al suo posto
+    if (!this.interior && !this.paradise) {
+      this.fleet.begin(this.camera, null, light.night);
+      this.traffic.draw(this.fleet);
+      this.fleet.end();
+      this.npcs.draw(this.camera);
+      if (running && this.governor.frame(performance.now())) this.applyDensity();
+    }
     for (const c of this.police.cars) c.setLights(light.night > 0.3 ? 1 : 0, c.speed < 1);
     this.world.updateTraffic(this.elapsed, light.night);
     this.updateAmbience(dt);
 
     const mapPos = this.mapPosition();
     const today = this.today();
+    this.tabMenu.tickPhone();
+    this.freeUi = !this.openUis.size && !this.convo.isOpen;
     this.hud.update(dt, {
       money: this.state.cash, age: this.age, day: this.day, hour: this.hour,
       date: formatDate(today), redDay: dayInfo(today).red,
@@ -1119,7 +1295,7 @@ export class Game {
       health: this.state.health, maxHealth: this.state.maxHealth, stamina: this.state.stamina, maxStamina: this.state.maxStamina,
       exhausted: this.state.exhausted, aura: this.state.aura, auraLevel: this.state.auraLevel,
       drunk: this.state.drunk, vehicle: this.driving,
-      stars: this.police.stars, starsBlink: this.police.blinking, police: this.interior ? [] : this.police.dots(),
+      stars: this.police.stars, starsBlink: this.police.blinking, police: this.interior ? [] : [...this.police.dots(), ...this.patrols.dots()],
       friends: this.tow.truck ? [...this.remotes.friendDots(), ...this.tow.dots()] : this.remotes.friendDots(),
       nav: this.nav.hudInfo(),
       crosshair: !!this.player.aiming && ((this.rig.aimBlend || 0) > 0.5 || this.rig.fpBlend > 0.5),
@@ -1146,48 +1322,250 @@ export class Game {
     return this.player.helmetId ? 0.5 : 1;
   }
 
-  bikeCrash(v) {
+  /**
+   * Caduta di sella: impennata (vola all'indietro e atterra sulla schiena), stoppie o pedone investito (vola oltre
+   * il manubrio e atterra a pancia in giù). Il volo parte dal bacino del pilota e si ferma prima di un muro.
+   * victim = la persona investita (checkPedestrianHits).
+   */
+  bikeCrash(v, victim = null) {
     const helm = this.helmetFactor(); // prima di scendere (scendendo il casco si toglie)
     const kind = v.crash;
     v.crash = null;
     const speed = Math.abs(v.speed);
     const h = v.heading;
+    const pm = this.player.mesh;
+    pm.updateMatrixWorld(true);
+    const hip0 = pm.userData.hips.getWorldPosition(new THREE.Vector3());
     v.wheelie = v.stoppie = v.wheelieVel = v.stoppieVel = 0;
     this.exitVehicle();
     v.speed = 0;
     v.body.velocity.set(0, 0, 0);
     v.fallen = true;
     v.applyDamage(6 + speed * 0.6);
-    // Il pilota vola all'indietro (impennata) o in avanti (stoppie) e resta a terra qualche istante
-    const dir = kind === 'stoppie' ? 1 : -1;
-    const dist = 1.6 + Math.min(4, speed * 0.25);
-    const p = v.body.position;
-    let x = p.x + Math.sin(h) * dist * dir, z = p.z + Math.cos(h) * dist * dir;
+    const dir = kind === 'wheelie' ? -1 : 1;
+    const pitch0 = dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+    const fx = Math.sin(h) * dir, fz = Math.cos(h) * dir;
+    let dist = 1.6 + Math.min(4, speed * 0.25);
+    // La testa arriva circa un metro oltre il bacino: un muro o un'auto sulla traiettoria accorciano il volo
+    const free = obstacleDist(this.physics, hip0.x, hip0.y, hip0.z, hip0.x + fx * (dist + 1), hip0.y, hip0.z + fz * (dist + 1), v.body);
+    if (free < dist + 1) dist = free - 1;
+    let x = hip0.x + fx * dist, z = hip0.z + fz * dist;
     const ex = this.safeExitPoint(v);
-    if (!Number.isFinite(x) || Math.hypot(x - ex.x, z - ex.z) > 8) { x = ex.x; z = ex.z; }
+    if (dist < 1.2 || !Number.isFinite(x) || Math.hypot(x - ex.x, z - ex.z) > 8) { x = ex.x; z = ex.z; dist = Math.hypot(x - hip0.x, z - hip0.z); }
+    const ground = groundUnder(this.physics, x, z, hip0.y + 1, this.interior ? 0 : 0.02);
     const dmg = Math.round((10 + speed * 1.1) * helm);
     this.state.damage(dmg);
-    this.state.changeHappiness(-6, kind === 'stoppie' ? 'Caduta in stoppie' : 'Ti sei schienato in impennata');
+    this.state.changeHappiness(-6, kind === 'pedestrian' ? 'Caduta: hai investito un passante' : kind === 'stoppie' ? 'Caduta in stoppie' : 'Ti sei schienato in impennata');
+    const aura = victim ? this.runOverAura(v) : 0;
     audio.crash(1.2);
     audio.hurt();
-    this.player.setPhysicsEnabled(false);
-    this.player.setPose('lie', new THREE.Vector3(x, (this.interior ? 0 : 0.02) + 0.12, z), h + (dir > 0 ? 0 : Math.PI));
-    this.knockdown = { t: 0, dur: 1.9, x, z, facing: h };
-    this.toast(kind === 'stoppie'
-      ? `Stoppie esagerato: sei volato oltre il manubrio! −${dmg} salute. Rialza ${v.name} con F.`
-      : `Ti sei schienato in impennata! −${dmg} salute. Rialza ${v.name} con F.`, 3600);
+    const pl = this.player;
+    pl.setPhysicsEnabled(false);
+    pl.setPose('lie', new THREE.Vector3(hip0.x, ground, hip0.z), h);
+    pl.fallState = 'tumble';
+    pl.fallProne = pitch0 > 0;
+    pl.fallRise = 0;
+    this.knockdown = {
+      phase: 'fly', t: 0, T: THREE.MathUtils.clamp(0.35 + dist * 0.05, 0.4, 0.7), apex: 0.3 + speed * 0.03,
+      h0: hip0.clone(), h1: new THREE.Vector3(x, ground + 0.12, z), yaw: h, pitch: 0, pitch0, roll: 0, ground, lie: 1.3,
+      hip: hip0.clone(), focus: new THREE.Vector3(hip0.x, ground, hip0.z),
+    };
+    this.toast(kind === 'pedestrian' && this.isOfficer(victim)
+      ? `Hai investito un agente: siete caduti tutti e due! −${dmg} salute, −${aura} Aura. Rialza ${v.name} con F.`
+      : kind === 'pedestrian'
+      ? `Hai investito un passante: siete caduti tutti e due! −${dmg} salute, −${aura} Aura. Rialza ${v.name} con F.`
+      : kind === 'stoppie'
+        ? `Stoppie esagerato: sei volato oltre il manubrio! −${dmg} salute. Rialza ${v.name} con F.`
+        : `Ti sei schienato in impennata! −${dmg} salute. Rialza ${v.name} con F.`, 3600);
+    if (victim) this.runOverCrime(victim, v);
   }
 
+  /** Caduta del giocatore: volo, a terra, rialzata (pancia in giù: a carponi e in ginocchio; schiena: seduto). */
   updateKnockdown(dt) {
     const k = this.knockdown;
     if (!k) return;
+    const pl = this.player;
+    // Una scena (svenimento, ospedale, viaggio) ha preso il controllo del personaggio: la caduta finisce qui
+    if (this.transitioning) { this.knockdown = null; pl.fallState = null; return; }
+    if (!k.phase) {
+      // Caduta semplice dal mezzo di un amico (passenger.js): sulla schiena per k.dur secondi, poi si rialza
+      const f = k.facing ?? pl.facing;
+      const ground = groundUnder(this.physics, k.x, k.z, (pl.posePosition ? pl.posePosition.y : 0) + 1.5, this.interior ? 0 : 0.02);
+      const hipH = pl.mesh.userData.hipHeight;
+      Object.assign(k, {
+        phase: 'lie', t: 0, lie: k.dur || 1.5, yaw: f, pitch: -Math.PI / 2, pitch0: -Math.PI / 2, roll: 0, ground,
+        hip: new THREE.Vector3(k.x - Math.sin(f) * hipH, ground + 0.12, k.z - Math.cos(f) * hipH), focus: new THREE.Vector3(),
+      });
+    }
     k.t += dt;
-    if (k.t < k.dur) return;
-    this.knockdown = null;
-    this.player.setPose('auto');
-    this.player.setPhysicsEnabled(true);
-    this.player.setPosition(k.x, this.interior ? 0 : 0.25, k.z, k.facing);
-    this.player.updateHeld(this.state.equipped);
+    const sc = pl.mesh.userData.scale || 1;
+    let state = 'sprawl', rise = 0;
+    if (k.phase === 'fly') {
+      const u = Math.min(1, k.t / k.T);
+      k.hip.lerpVectors(k.h0, k.h1, u);
+      k.hip.y += 4 * u * (1 - u) * k.apex;
+      const e = Math.min(1, u / 0.8);
+      k.pitch = k.pitch0 * e * (2 - e);
+      k.roll = Math.sin(k.t * 9) * 0.25 * (1 - u);
+      state = 'tumble';
+      if (u >= 1) { k.phase = 'lie'; k.t = 0; k.roll = 0; audio.land(1.3); }
+    } else if (k.phase === 'lie' && k.t >= k.lie) {
+      k.phase = 'rise';
+      k.t = 0;
+      k.ox = k.hip.x;
+      k.oz = k.hip.z;
+      k.dy0 = k.hip.y - (k.ground + 0.12);
+    }
+    if (k.phase === 'rise') {
+      const kk = Math.min(1, k.t / KNOCK_RISE);
+      riseCurve(_kRc, kk, k.pitch0 > 0, sc);
+      k.hip.set(k.ox + Math.sin(k.yaw) * _kRc.s * sc, k.ground + _kRc.y + k.dy0 * (1 - _kRc.a), k.oz + Math.cos(k.yaw) * _kRc.s * sc);
+      k.pitch = _kRc.p;
+      k.roll = 0;
+      k.ra = _kRc.a;
+      state = 'rise';
+      rise = kk;
+      if (kk >= 1) {
+        this.knockdown = null;
+        pl.setPose('auto');
+        pl.setPhysicsEnabled(true);
+        pl.setPosition(k.hip.x, k.ground - 0.03, k.hip.z, k.yaw);
+        pl.updateHeld(this.state.equipped);
+        return;
+      }
+    }
+    pl.fallState = state;
+    pl.fallProne = k.pitch0 > 0;
+    pl.fallRise = rise;
+    k.focus.set(k.hip.x, k.ground, k.hip.z);
+  }
+
+  /** Dopo l'animazione: la radice del modello segue il bacino della caduta (inclinato, a terra, mentre si rialza). */
+  poseKnockdown() {
+    const k = this.knockdown;
+    if (!k || !k.hip || this.driving || this.transitioning) return;
+    const pl = this.player, m = pl.mesh;
+    const sc = m.userData.scale || 1;
+    const hipH = m.userData.hips.position.y * sc;
+    // Rialzata: il bacino segue l'altezza reale dell'animazione (piedi e ginocchia restano sul terreno)
+    if (k.phase === 'rise') k.hip.y = k.ground + hipLift(m.userData.hips.position.y, sc) + k.dy0 * (1 - (k.ra ?? 0));
+    rootFromHips(_kRoot, k.hip.x, k.hip.y, k.hip.z, k.yaw, k.pitch, hipH, k.roll);
+    if (pl.posePosition) pl.posePosition.copy(_kRoot); else pl.posePosition = _kRoot.clone();
+    m.position.copy(_kRoot);
+    m.rotation.set(k.pitch, k.yaw, k.roll, 'YXZ');
+    pl.facing = k.yaw;
+  }
+
+  /** Persone che un mezzo può investire (quelle attorno a te): pedoni, senzatetto, spacciatori, agenti, processione. */
+  hitCandidates() {
+    const out = [];
+    const add = (n) => { if (n && n.mesh.visible) out.push(n); };
+    if (this.npcs) {
+      for (const n of this.npcs.pedestrians) if (n.full || n.dist < 80) out.push(n);
+      for (const n of this.npcs.homeless) add(n);
+      for (const n of this.npcs.dealers || []) add(n);
+    }
+    for (const o of this.police.officers) if (o.state !== 'cuff') add(o);
+    out.push(...this.patrols.people(), ...this.market.people());
+    if (this.procession.npcs.length) {
+      add(this.procession.priest);
+      for (const n of this.procession.npcs) add(n);
+    }
+    return out;
+  }
+
+  /**
+   * Investimenti: chi è davanti al muso del mezzo v (dietro, in retromarcia) viene sbalzato e cade (Npc.hitBy).
+   * In auto e in quad né tu né il mezzo subite danni (solo un sobbalzo); in moto, scooter e bici cadete tutti e due:
+   * restituisce la persona investita e il chiamante fa cadere il pilota (altrimenti null). L'Aura si perde sempre e
+   * chi ti ha visto chiama la polizia (runOverCrime). mine = false per i mezzi degli amici (solo la caduta).
+   */
+  checkPedestrianHits(v, dt, mine = true) {
+    if (this.interior || !this.npcs || Math.abs(v.speed) < 0.6) return null;
+    const s = v.spec;
+    const p = v.body.position;
+    const h = v.heading;
+    const fx = Math.sin(h), fz = Math.cos(h);
+    const vel = v.body.velocity;
+    const vFwd = vel.x * fx + vel.z * fz, vLat = vel.x * fz - vel.z * fx;
+    const two = !!(s.ride && !s.wide);
+    const halfW = (two ? 0.32 : s.wid / 2) + 0.42 + Math.abs(vLat) * dt * 1.6;
+    const halfL = s.len / 2 + 0.38;
+    const reach = Math.abs(vFwd) * dt * 1.6 + 0.05;
+    const front = v.speed >= 0 ? 1 : -1;
+    const sp = Math.abs(v.speed);
+    const me = this.player.feet;
+    const box = halfL + reach + halfW;
+    for (const n of this.hitCandidates()) {
+      const dx = n.pos.x - p.x, dz = n.pos.z - p.z;
+      if (Math.abs(dx) > box || Math.abs(dz) > box || Math.abs(n.pos.y - p.y) > 1.6) continue;
+      const lz = dx * fx + dz * fz, lx = dx * fz - dz * fx;
+      if (Math.abs(lx) > halfW || lz * front < -halfL || lz * front > halfL + reach) continue;
+      if (!mine && n.inConversation) continue;
+      const quiet = !mine && Math.hypot(n.pos.x - me.x, n.pos.z - me.z) > 45;
+      if (n.fall && n.fall.phase !== 'rise') {
+        // Già a terra: il mezzo lo spinge di lato invece di passargli sopra
+        const side = Math.sign(lx) || 1;
+        let px = fz * side + fx * front * 0.5, pz = -fx * side + fz * front * 0.5;
+        const pl = Math.hypot(px, pz) || 1;
+        px /= pl;
+        pz /= pl;
+        if (n.nudge(px, pz, 1.5 + 0.35 * sp) && !quiet) audio.bodyHit(0.5);
+        continue;
+      }
+      if (sp <= 1.5) {
+        // A passo d'uomo nessuna caduta: si scansa spaventato
+        if (mine && !n.fall) this.npcs.startle(p.x, p.z, Math.hypot(dx, dz) + 0.5);
+        continue;
+      }
+      // Direzione dell'urto: in avanti, un po' di lato se l'hai preso con l'angolo del muso
+      const lat = Math.sign(lx) * Math.min(1, Math.abs(lx) / halfW) * 0.35;
+      let hx = fx * front + fz * lat, hz = fz * front - fx * lat;
+      const hl = Math.hypot(hx, hz) || 1;
+      hx /= hl;
+      hz /= hl;
+      if (!this.npcs.hit(n, hx, hz, sp, { ride: two, skip: v.body, player: mine, quiet })) continue;
+      if (!quiet) audio.bodyHit(two ? 0.8 : 1);
+      if (!mine) continue;
+      if (two) return n;
+      // In auto (o in quad) l'urto non fa danni né a te né al mezzo: solo un sobbalzo
+      v.noImpactT = 0.25;
+      vel.x *= 0.95;
+      vel.z *= 0.95;
+      this.state.changeHappiness(-4, 'Hai investito un passante');
+      // Più persone investite di seguito: un solo avviso con il totale
+      if (!(this.hitSum && this.hitSum.until > this.elapsed)) this.hitSum = { n: 0, aura: 0, until: 0 };
+      const sum = this.hitSum;
+      sum.n++;
+      sum.aura += this.runOverAura(v);
+      sum.until = this.elapsed + 3;
+      this.toast(this.isOfficer(n) ? `Hai investito un agente! −${sum.aura} Aura.` : sum.n === 1
+        ? `Hai investito un passante! −${sum.aura} Aura. Fermati a soccorrerlo.`
+        : `Hai investito ${sum.n} passanti! −${sum.aura} Aura. Fermati a soccorrerli.`, 2600);
+      this.runOverCrime(n, v);
+    }
+    return null;
+  }
+
+  /** Hai investito qualcuno con il mezzo v: l'Aura si perde sempre, meno in bici e in monopattino. Ritorna quanta. */
+  runOverAura(v) {
+    const aura = v.kind === 'bike' || v.kind === 'kick' ? PENALTIES.runOverBikeAura : PENALTIES.runOverAura;
+    this.state.changeAura(-aura, 'Hai investito un passante');
+    return aura;
+  }
+
+  /** Un agente a piedi: sceso da una volante, di una pattuglia o di un posto di blocco. */
+  isOfficer(n) { return !!n && (!!n.officer || this.police.officers.includes(n)); }
+
+  /**
+   * Investimento e polizia: chiama il testimone più vicino che ti ha visto (witness.js) o, se non ti fermi a
+   * soccorrerla, la vittima appena si rialza. Bici e monopattini: niente polizia. Un agente investito la chiama subito.
+   */
+  runOverCrime(n, v) {
+    if (this.isOfficer(n)) { this.police.report(2, 'Investimento di un agente', { by: 'police' }); return; }
+    if (v.kind === 'bike' || v.kind === 'kick') return;
+    const p = v.body.position;
+    this.witness.crime(PENALTIES.runOverStars, 'Investimento di un passante', { pos: { x: p.x, y: n.pos.y, z: p.z }, noise: RUNOVER_NOISE, victim: n });
   }
 
   /** Clacson, abbaglianti e radio del veicolo guidato. */
@@ -1206,6 +1584,8 @@ export class Game {
         multiplayer.sendHorn(true, hornKind); // gli amici vicini lo sentono
       }
     } else if (this.hornOn) this.hornOff();
+    // Vano nel cruscotto [O]: certificato di assicurazione da riporre, leggere o mostrare agli agenti
+    if (control && this.input.consumePressed('KeyO')) this.insurance.pressO();
     // Abbaglianti [T]
     if (control && this.input.consumePressed('KeyT')) {
       this.highBeam = !this.highBeam;
@@ -1299,7 +1679,7 @@ export class Game {
 
   updateOnFoot(dt, control) {
     const st = this.state;
-    const blocked = !control || !!this.action || !!this.drinking || this.convo.isOpen || this.player.pose !== 'auto' || !!this.player.workState;
+    const blocked = !control || !!this.action || this.meal.still || this.convo.isOpen || this.player.pose !== 'auto' || !!this.player.workState;
     const canRun = !st.exhausted && st.stamina > 1 && st.drunk < 35 && !this.player.aiming;
     const noInput = { down: () => false, consumePressed: () => false };
     const wasGrounded = this.player.grounded;
@@ -1332,6 +1712,29 @@ export class Game {
     return f.y > SIDEWALK_H * 0.5 ? 'sidewalk' : 'asphalt';
   }
 
+  /**
+   * Stridio delle gomme (freno a mano, derapata): il mezzo che guidi e, più piano con la distanza, quelli degli amici;
+   * si spegne in pausa, scendendo e negli interni.
+   */
+  updateSkidSound(on = true) {
+    let k = 0, speed = 0;
+    if (on && !this.interior) {
+      const v = this.driving;
+      if (v && v.skid > 0.03) { k = v.skid; speed = Math.hypot(v.speed, v.slip || 0); }
+      const me = this.mapPosition(); // alla guida: il mezzo, non il corpo del giocatore
+      for (const r of this.remotes.vehicleList()) {
+        if (!(r.skid > 0.05) || !r.mesh.visible) continue;
+        const p = r.body.position;
+        const near = r.skid * THREE.MathUtils.clamp(1 - Math.hypot(p.x - me.x, p.z - me.z) / 70, 0, 1);
+        if (near > k) { k = near; speed = Math.abs(r.speed); }
+      }
+    }
+    if (k < 0.03) k = 0;
+    if (!k && !this._skidSound) return;
+    audio.tireSkid(k, speed);
+    this._skidSound = k > 0;
+  }
+
   updateDriving(dt, control) {
     const v = this.driving;
     // Esame di guida con un mezzo a marce (dmv.js): cambio manuale anche con l'automatico nelle impostazioni
@@ -1339,13 +1742,17 @@ export class Game {
     // Senza controllo (pausa, inventario TAB, finestre aperte) il mezzo va in folle e rallenta da solo:
     // nessun freno né retromarcia "fantasma".
     // Durante il pieno dal benzinaio il mezzo resta fermo (in folle) finché la pistola non torna all'erogatore
+    // Moto, motorini, bici e monopattini: SHIFT fa impennare. Auto e quad: SHIFT sinistro è il freno a mano.
+    const twoWheel = !!v.spec.ride && !v.spec.wide;
     const ctl = control && !this.petrol.holds(v) ? {
       throttle: this.input.down('KeyW', 'ArrowUp'),
       brake: this.input.down('KeyS', 'ArrowDown'),
       // Sotto effetto di sostanze lo sterzo devia da solo (highSteer, vedi updateHigh)
       steer: THREE.MathUtils.clamp((this.input.down('KeyA', 'ArrowLeft') ? 1 : 0) - (this.input.down('KeyD', 'ArrowRight') ? 1 : 0) + (this.highSteer || 0), -1, 1),
-      handbrake: this.input.down('Space'),
-      wheelie: this.input.down('ShiftLeft', 'ShiftRight'),
+      // Freno a mano: SHIFT sinistro (o SPAZIO); su auto e quad blocca le ruote posteriori e fa derapare.
+      // Le monoposto da gara non lo hanno su SHIFT (resta lo SPAZIO di sempre).
+      handbrake: this.input.down('Space') || (!twoWheel && !v.race && this.input.down('ShiftLeft')),
+      wheelie: twoWheel && this.input.down('ShiftLeft', 'ShiftRight'),
       stoppie: this.input.down('ControlLeft'),
       gearUp: v.manual && !this.petrol.promptOn && this.input.consumePressed('KeyE'),
       gearDown: v.manual && this.input.consumePressed('KeyQ'),
@@ -1355,6 +1762,9 @@ export class Game {
     this.vehicles.update(dt, v, ctl);
     // Impennata o stoppie esagerati: il mezzo si ribalta e il pilota cade
     if (v.crash) { this.bikeCrash(v); return; }
+    // Pedone investito: in auto cade solo lui; in moto, scooter e bici cadete tutti e due
+    const victim = this.checkPedestrianHits(v, dt);
+    if (victim) { v.crash = 'pedestrian'; this.bikeCrash(v, victim); return; }
     // Fari: anabbaglianti di notte, abbaglianti con T, luci di stop in frenata
     const night = this.lastNight || 0;
     v.setLights(this.highBeam ? 2 : night > 0.3 ? 1 : 0, (ctl.brake && v.speed > -0.3) || ctl.handbrake);
@@ -1424,7 +1834,7 @@ export class Game {
     return this._spread;
   }
 
-  /** Fari del veicolo guidato: SpotLight reale di notte (sempre in scena, intensità 0 di giorno). */
+  /** Fari del veicolo guidato e torcia in mano: una sola SpotLight reale (sempre in scena, intensità 0 di giorno). */
   updateHeadlights(night) {
     if (!this.headlight) {
       this.headlight = new THREE.SpotLight(0xfff1d6, 0, 60, 0.5, 0.45, 1.6);
@@ -1434,7 +1844,8 @@ export class Game {
     const v = this.driving;
     const high = !!(v && this.highBeam);
     const on = v && !this.interior && (night > 0.3 || (high && night > 0.12)) && !v.broken;
-    if (!on) { this.headlight.intensity = 0; return; }
+    this.headlight.penumbra = v ? 0.45 : 0.75;
+    if (!on) { this.updateTorch(v ? 0 : night); return; }
     const h = v.heading;
     const p = v.body.interpolatedPosition;
     const front = v.spec.ride ? 0.6 : v.spec.len / 2;
@@ -1447,6 +1858,37 @@ export class Game {
     this.headlight.target.updateMatrixWorld();
     const k = Math.min(1, Math.max(0, night - 0.12) * 3);
     this.headlight.intensity = (v.spec.ride ? 160 : 260) * (high ? 2.6 : 1) * k;
+  }
+
+  /** Torcia in mano di notte: il fascio parte dalla parabola e segue la visuale, entro l'ampiezza naturale del polso. */
+  updateTorch(night) {
+    const pl = this.player, L = this.headlight, tool = pl && pl.heldKind === 'flashlight' && pl.held ? pl.held.mesh : null, on = !!tool && !this.interior && night > 0.12;
+    if (tool) torchGlow(tool, on ? 1 : 0);
+    if (!on) { L.intensity = 0; this.torchAim = null; return; }
+    const rig = this.rig, look = rig.yaw + Math.PI - pl.facing, d = Math.atan2(Math.sin(look), Math.cos(look)); // la camera guarda verso −yaw
+    const yaw = pl.facing + THREE.MathUtils.clamp(Math.abs(d) > 2.4 ? 0 : d, -0.9, 0.9), pitch = THREE.MathUtils.clamp(rig.firstPerson ? -rig.pitch : -0.1 - (rig.pitch - 0.22) * 0.45, -0.6, 0.35);
+    const A = (this.torchAim ||= { yaw, pitch, wall: 45, near: 9, n: 0 }), k = 0.14;
+    A.yaw += Math.atan2(Math.sin(yaw - A.yaw), Math.cos(yaw - A.yaw)) * k;
+    A.pitch += (pitch - A.pitch) * k;
+    tool.updateWorldMatrix(true, false);
+    tool.localToWorld(L.position.set(0, -0.02, 0.125));
+    const beam = L.target.position.set(Math.sin(A.yaw) * Math.cos(A.pitch), Math.sin(A.pitch), Math.cos(A.yaw) * Math.cos(A.pitch));
+    // Distanza di ciò che illumina (muri ogni 6 fotogrammi, terreno dal conto): da vicino l'occhio si abitua, niente macchie bianche
+    if (--A.n <= 0) {
+      const far = this.shooter.far;
+      this.shooter.set(L.position, beam);
+      this.shooter.far = 9;
+      const hit = this.shooter.intersectObjects(this.world.collidables, false)[0];
+      this.shooter.far = far;
+      A.wall = hit ? hit.distance : 45;
+      A.n = 6;
+    }
+    A.near += (Math.min(9, A.wall, A.pitch < -0.05 ? Math.max(0.6, L.position.y - pl.feet.y) / -Math.sin(A.pitch) : 9) - A.near) * 0.12;
+    beam.multiplyScalar(12).add(L.position);
+    L.target.updateMatrixWorld();
+    L.distance = 45;
+    L.angle = 0.4;
+    L.intensity = 240 * (Math.max(0.8, A.near) / 9) ** 1.6 * Math.min(1, (night - 0.12) * 3);
   }
 
   buildShotFx() {
@@ -1487,14 +1929,17 @@ export class Game {
     const targets = [];
     if (this.interior) targets.push(this.interior.group);
     else {
-      for (const n of [...this.npcs.pedestrians, ...this.npcs.homeless]) if (n.mesh.visible) targets.push(n.mesh);
+      for (const n of [...this.npcs.pedestrians, ...this.npcs.homeless]) if (n.full && n.mesh.visible) targets.push(n.mesh);
       for (const v of this.vehicles.list) targets.push(v.mesh);
-      for (const c of this.police.cars) targets.push(c.mesh);
-      targets.push(...this.traffic.meshes());
+      for (const c of [...this.police.cars, ...this.patrols.cars()]) targets.push(c.mesh);
+      for (const o of [...this.patrols.people(), ...this.market.people()]) if (o.full) targets.push(o.mesh);
+      targets.push(...this.traffic.meshes(), ...this.fleet.meshes());
       targets.push(...this.world.collidables);
     }
     const hits = this.shooter.intersectObjects(targets, true).filter((h) => h.distance > 1.2);
-    const hit = hits[0];
+    // Passanti lontani (istanze leggere di folk.js): il raggio si prova contro la loro sagoma
+    const small = this.interior ? null : this.npcs.rayHit(this.shooter.ray.origin, this.shooter.ray.direction, hits[0] ? hits[0].distance : this.shooter.far);
+    const hit = small ? { point: small.point, distance: small.distance, object: null } : hits[0];
     const end = hit ? hit.point : this.shooter.ray.at(this.shooter.far, new THREE.Vector3());
     this.tracer.geometry.setFromPoints([hand, end]);
     this.flash.position.copy(hand);
@@ -1508,16 +1953,19 @@ export class Game {
     }
     let owner = hit ? hit.object : null;
     while (owner && !owner.userData.npc && !owner.userData.vehicle) owner = owner.parent;
-    const npc = owner && owner.userData.npc;
-    const veh = owner && owner.userData.vehicle;
+    const npc = small ? small.npc : owner && owner.userData.npc;
+    // Mezzi istanziati (lontani o in sosta): colpiti ma senza ammaccature
+    const far = hit && !small ? Fleet.refOf(hit) : null;
+    const veh = (owner && owner.userData.vehicle) || (far && ((far.pts && this.traffic.promote(far)) || { owner: far.pts ? 'traffic' : 'npc', applyDamage() {} }));
     if (npc || veh) this.hitMarkT = 0.25; // mirino: segno di colpo a segno
     if (npc) {
-      npc.knockDown(15);
+      this.npcs.knockDown(npc, 15);
       audio.hurt();
       audio.voice(npc.look && npc.look.sex === 'f', 4);
       st.changeAura(-8, `Hai sparato a ${npc.name} (5° comandamento: non uccidere)`);
       // L'Aura si perde sempre; la polizia arriva solo se qualcuno ti vede (o la vittima quando si rialza)
-      this.witness.crime(3, 'Hai ferito una persona', { noise: SHOT_NOISE, victim: npc });
+      if (npc.officer) this.police.report(3, 'Hai sparato alla polizia', { by: 'police' });
+      else this.witness.crime(3, 'Hai ferito una persona', { noise: SHOT_NOISE, victim: npc });
     } else if (veh) {
       audio.ricochet();
       veh.applyDamage(7);
@@ -1556,11 +2004,31 @@ export class Game {
       const f = this.player.feet;
       let n = 0;
       for (const p of this.npcs.pedestrians) if (Math.abs(p.pos.x - f.x) < 18 && Math.abs(p.pos.z - f.z) < 18) n++;
-      crowd = Math.min(1, n / 4);
+      crowd = Math.min(1, n / 6);
     } else if (this.currentDoor && ['restaurant', 'pizzeria', 'bar', 'market', 'hospital'].includes(this.currentDoor.type)) {
       crowd = 0.8;
     }
     audio.setCrowd(crowd);
+  }
+
+  /**
+   * Sguardo del personaggio: la testa (e un filo di busto) segue la direzione della visuale, mouse o dito,
+   * rispetto al corpo. L'animatore la filtra con una molla lenta e la limita agli angoli del collo.
+   * Spento in prima persona (la testa è nascosta), nelle inquadrature guidate, in mira e sdraiati.
+   */
+  updateGaze() {
+    const pl = this.player, rig = this.rig;
+    const g = pl.gaze || (pl.gaze = { yaw: 0, pitch: 0, on: false });
+    g.on = !this.cameraOverride && !rig.firstPerson && (rig.fpBlend || 0) < 0.5 && !pl.aiming
+      && pl.pose !== 'lie' && pl.pose !== 'hidden' && !this.taxi.riding;
+    if (!g.on) return;
+    const d = this._gazeDir || (this._gazeDir = new THREE.Vector3());
+    pl.mesh.getWorldDirection(d);
+    const body = Math.atan2(d.x, d.z);
+    const look = rig.yaw + Math.PI; // la camera guarda verso (−sin yaw, −cos yaw)
+    g.yaw = Math.atan2(Math.sin(look - body), Math.cos(look - body));
+    // Camera più alta del normale = sguardo verso il basso, più bassa = verso l'alto
+    g.pitch = (rig.pitch - 0.22) * 0.55;
   }
 
   /** Posizione del pilota (sella o abitacolo) sincronizzata col veicolo. */
@@ -1568,6 +2036,7 @@ export class Game {
     if (!this._seatV) { this._seatV = new THREE.Vector3(); this._seatQ = new THREE.Quaternion(); }
     const v = this.driving;
     const pl = this.player;
+    pl.handGrips = v.handGrips();
     // Alla guida in mano resta solo il telefono (aperto dall'inventario): gli altri oggetti vanno in tasca
     pl.setHeld(pl.phone ? 'phone' : null);
     if (v.spec.ride) {
@@ -1605,8 +2074,8 @@ export class Game {
       const fp = this.rig.fpBlend > 0.3;
       pl.phoneFront = fp;
       pl.setPose('drive', seat, v.heading);
-      // Con il telefono in mano (in terza persona) i vetri si schiariscono: braccio e smartphone si vedono bene
-      const want = pl.phone && !fp ? 1 : 0;
+      // Con il telefono o il cibo in mano (in terza persona) i vetri si schiariscono: braccio e gesto si vedono bene
+      const want = ((pl.phone || this.meal.active) && !fp) || this.insurance.busy ? 1 : 0;
       this.cabinReveal = dt > 0 ? (this.cabinReveal || 0) + (want - (this.cabinReveal || 0)) * Math.min(1, dt * 5) : want;
       v.setCabinReveal(this.cabinReveal);
     }
@@ -1644,97 +2113,34 @@ export class Game {
       }
     }
     this.deliveries = this.deliveries.filter((d) => d.t > 0);
-    if (this.drinking) this.updateDrinking(dt);
+    this.meal.update(dt);
+    this.wallet.update(dt);
+    this.storage.update(dt);
   }
 
   /* =====================================================================
      Bar: bevande consumate al bancone e ubriachezza
      ===================================================================== */
   startDrink(drink) {
-    if (this.drinking || this.transitioning) return;
-    this.rig.firstPerson = false;
-    this.player.phone = false;
-    this.player.setHeld('glass:' + drink.color);
-    this.player.drinkT = 0;
-    this.drinking = { drink, t: 0, dur: DRINK_SIPS * SIP_TIME, sip: -1 };
-    this.toast(`Il barista ti serve: ${drink.name}`, 1800);
+    const ok = this.meal.start({
+      id: drink.id, name: drink.name, drink: true, heal: drink.heal || 0, stamina: drink.stamina || 0, alcohol: drink.alcohol || 0,
+      happy: drink.alcohol ? 2.5 : 1.5, why: `Al bar: ${drink.name}`,
+    });
+    this.toast(ok ? `Il barista ti serve: ${drink.name}` : 'Finisci prima quello che stai facendo.', 1800);
   }
 
-  /** Street food "Mangia qui": il piatto in mano, tre morsi (stessa animazione del bere), poi salute, energia e Felicità. */
+  /** Street food «Mangia qui»: il piatto in mano, un boccone dopo l'altro; salute ed energia a ogni morso, poi la Felicità. */
   startEating(food) {
-    if (this.drinking || this.transitioning) return false;
-    this.rig.firstPerson = false;
-    this.player.phone = false;
-    this.player.setHeld('food:' + food.color);
-    this.player.drinkT = 0;
-    this.drinking = { drink: food, food: true, t: 0, dur: DRINK_SIPS * SIP_TIME, sip: -1 };
-    this.toast(`Buon appetito: ${food.name}`, 1800);
-    return true;
+    const ok = this.meal.start({
+      ...food, drink: handFoodInfo(food.id).drink,
+      happy: Math.max(1, Math.min(4, (food.heal || 0) / 6)) + (food.happy || 0), why: `Street food: ${food.name}`,
+    });
+    if (ok) this.toast(`Buon appetito: ${food.name}`, 1800);
+    return ok;
   }
 
-  updateDrinking(dt) {
-    const d = this.drinking;
-    d.t += dt;
-    const sip = Math.floor(d.t / SIP_TIME);
-    this.player.drinkT = (d.t % SIP_TIME) / SIP_TIME;
-    if (d.food) {
-      if (sip !== d.sip && sip < DRINK_SIPS) {
-        d.sip = sip;
-        setTimeout(() => { if (!this.disposed) audio.eat(); }, SIP_TIME * 450);
-        const held = this.player.mesh.userData.holdR.children[0];
-        const bite = held && held.getObjectByName('food');
-        if (bite) bite.scale.setScalar(Math.max(0.35, 1 - sip * 0.25));
-      }
-      this.hud.setProgress(Math.min(1, d.t / d.dur), `Mangi: ${d.drink.name}`);
-      if (d.t >= d.dur) this.finishEating();
-      return;
-    }
-    if (sip !== d.sip && sip < DRINK_SIPS) {
-      d.sip = sip;
-      setTimeout(() => { if (!this.disposed) audio.drink(); }, SIP_TIME * 450);
-      // Il liquido nel bicchiere cala a ogni sorso
-      const glass = this.player.mesh.userData.holdR.children[0];
-      const liquid = glass && glass.getObjectByName('liquid');
-      if (liquid) liquid.scale.y = Math.max(0.15, 1 - sip / DRINK_SIPS);
-    }
-    this.hud.setProgress(Math.min(1, d.t / d.dur), `Bevi: ${d.drink.name}`);
-    if (d.t >= d.dur) this.finishDrink();
-  }
-
-  finishEating() {
-    const f = this.drinking.drink;
-    const st = this.state;
-    this.drinking = null;
-    this.player.drinkT = null;
-    this.hud.setProgress(null);
-    this.player.updateHeld(st.equipped);
-    st.heal(f.heal || 0);
-    if (f.stamina) st.restoreStamina(f.stamina);
-    st.changeHappiness(Math.max(1, Math.min(4, (f.heal || 0) / 6)) + (f.happy || 0), `Street food: ${f.name}`);
-    this.toast(`${f.name}: +${f.heal || 0} salute${f.stamina ? ` · +${f.stamina} energia` : ''} · +Felicità`, 2600);
-  }
-
-  finishDrink() {
-    const d = this.drinking.drink;
-    const st = this.state;
-    this.drinking = null;
-    this.player.drinkT = null;
-    this.hud.setProgress(null);
-    this.player.updateHeld(st.equipped);
-    if (d.stamina) st.restoreStamina(d.stamina);
-    if (d.heal) st.heal(d.heal);
-    st.changeHappiness(d.alcohol ? 2.5 : 1.5, `Al bar: ${d.name}`);
-    if (d.alcohol) {
-      st.drunk = Math.min(100, st.drunk + d.alcohol);
-      st.changeAura(-PENALTIES.substanceAura, `Hai bevuto alcol (${d.name})`);
-      if (st.drunk > DRUNK_FAINT) { this.faint('drunk'); return; }
-      this.toast(st.drunk > 35
-        ? `Ubriachezza ${Math.round(st.drunk)}%: la testa gira forte… oltre il ${DRUNK_FAINT}% svieni!`
-        : `${d.name}: ubriachezza ${Math.round(st.drunk)}%.`, 2600);
-    } else {
-      this.toast(`${d.name}: rinfrescante!${d.stamina ? ` (+${d.stamina} stamina)` : ''}`, 2000);
-    }
-  }
+  /** Pasto o bevuta in corso (oppure null). */
+  get drinking() { return this.meal.active; }
 
   updateDrunk(dt) {
     const st = this.state;
@@ -1799,7 +2205,8 @@ export class Game {
     }
   }
 
-  newDay() {
+  /** Un giorno in più; quiet = giorno passato in prigione, senza gli avvisi su feste e Messa. */
+  newDay(quiet = false) {
     this.day++;
     this.daysSinceBirthday++;
     if (this.daysSinceBirthday >= 365) {
@@ -1808,8 +2215,12 @@ export class Game {
       this.toast(`Buon compleanno! Ora hai ${this.age} anni.`, 3500);
     }
     this.checkChurchAbsence();
-    // Autonoleggio: un altro giorno di noleggio per i veicoli presi alla stazione
-    if (this.railway) this.railway.onNewDay();
+    // Autonoleggio: un altro giorno di noleggio per i veicoli non ancora restituiti
+    if (this.rentals) this.rentals.onNewDay();
+    // Avvisi di scadenza: polizze dei veicoli e documenti del Comune
+    this.insurance.newDay();
+    this.graves.newDay();
+    this.townhall.newDay();
     // Aura a zero: penalità di € 1.000 al giorno finché non risali (i contanti possono andare in debito)
     if (this.state.aura <= 0.05) {
       const pen = SERVICE_PRICES.zeroAuraPenalty;
@@ -1825,6 +2236,7 @@ export class Game {
         a.group.rotation.z = 0;
       }
     }
+    if (quiet) return;
     const info = dayInfo(this.today());
     if (info.feast) setTimeout(() => { if (!this.disposed) this.toast(`Oggi è ${info.feast}: vai a Messa per +5 Aura extra!`, 4200); }, 3800);
     if (info.feast === 'Venerdì Santo') setTimeout(() => { if (!this.disposed) this.toast('Alle 18 la processione parte dalla Piazza del Monumento e arriva alla Cattedrale: partecipa e prega con i fedeli (+10 Aura).', 5200); }, 8200);
@@ -1867,12 +2279,17 @@ export class Game {
      Interazioni [E] e veicoli [F]
      ===================================================================== */
   updateInteraction() {
-    if (this.transitioning || this.action || this.drinking || this.knockdown) {
+    if (this.transitioning || this.action || this.knockdown) {
       this.hud.hidePrompt();
       return;
     }
     // Quiz di Tecnologia Musicale: mentre ti siedi o ti alzi alla postazione nessuna interazione
     if (this.musicQuiz && this.musicQuiz.busy) {
+      this.hud.hidePrompt();
+      return;
+    }
+    // Ti stai rialzando dalla valigia o dal cassetto
+    if (this.storage.busy) {
       this.hud.hidePrompt();
       return;
     }
@@ -1890,6 +2307,13 @@ export class Game {
       return;
     }
     if (this.taxi.state === 'boarded') { this.hud.hidePrompt(); return; }
+    // Nel taxi di un amico: solo [F] per scendere (la destinazione la sceglie chi l'ha chiamato)
+    if (this.taxiRide.active) {
+      this.hud.setPrompts(null, 'scendere dal taxi');
+      this.input.consumePressed('KeyE');
+      if (this.input.consumePressed('KeyF')) this.taxiRide.requestLeave();
+      return;
+    }
     // Passeggero sul mezzo di un amico: solo [F] per scendere
     if (this.passenger.active) {
       this.hud.setPrompts(null, `scendere dal mezzo di ${this.passenger.ride.name}`);
@@ -1923,6 +2347,8 @@ export class Game {
       // Al PC dell'aula del quiz: [E] accende (tenendo premuto) o usa il computer, [F] ti alzi
       if (this.musicQuiz && this.musicQuiz.seated) this.musicQuiz.considerSeated(consider, (l, a) => { fLabel = l; fAction = a; });
       if (this.restaurant && this.restaurant.canStand) consider(0, 'alzarti', () => this.restaurant.stand());
+      // Seduto su una panchina: in stazione [E] il tuo treno, [F] ti alzi
+      if (this.benches.seated) this.benches.considerSeated(consider, (l, a) => { fLabel = l; fAction = a; });
       // Seduto nel banco della chiesa: Messa con [E], alzarsi con [F]
       if (this.pewSeat) {
         if (this.state.daily.mass !== this.day) consider(0, 'partecipare alla Santa Messa', () => this.attendMass());
@@ -1943,6 +2369,8 @@ export class Game {
         const d = Math.hypot(feet.x - it.x, feet.z - it.z);
         if (d > it.radius) continue;
         const label = typeof it.label === 'function' ? it.label() : it.label;
+        const alt = it.alt ? it.alt() : null; // seconda azione con [F] (es. riprendere la valigia che [E] apre)
+        if (alt) { fLabel = alt.label; fAction = alt.act; }
         if (!label) continue;
         consider(d, it.action === 'pray' ? this.prayLabel(label) : it.action === 'statue' ? this.statueLabel(it.data.kind) : it.action === 'confess' ? this.confessLabel() : label, () => this.runInteraction(it));
       }
@@ -1957,6 +2385,7 @@ export class Game {
           const p = v.body.position;
           consider(Math.hypot(feet.x - p.x, feet.z - p.z) - 1.5, `modificare ${v.name} (tuning)`, () => this.dialogs.tuning(v));
         }
+        this.market.consider(feet, consider); // l'acquirente entrato con te a vedere il veicolo
       }
     } else {
       if (this.player.grounded) {
@@ -1970,6 +2399,8 @@ export class Game {
           } else if (door.type === 'homegarage') {
             const n = this.garage.vehicles().length;
             consider(dist, `entrare nel garage · ${n}/${this.garage.capacity} box occupati`, () => this.enterBuilding(door));
+          } else if (door.type === 'basilica') {
+            consider(dist, this.visits.doorLabel(), () => this.visits.enter(door));
           } else {
             consider(dist, `entrare · ${door.name}`, () => this.enterBuilding(door));
           }
@@ -1981,13 +2412,8 @@ export class Game {
         const d = Math.hypot(feet.x - s.px, feet.z - s.pz);
         if (d < 2.0) consider(d - 0.3, this.statueLabel(s.kind), () => this.prayAtShrine(s));
       }
-      // Cimitero: tomba di mamma e papà
-      // La tomba di mamma e papà è nel cimitero della città natale
-      const tomb = !this.abroad && this.world.cemetery && this.world.cemetery.tomb;
-      if (tomb) {
-        const d = Math.hypot(feet.x - tomb.px, feet.z - tomb.pz);
-        if (d < 1.8) consider(d - 0.2, this.graveLabel(), () => this.visitParentsGrave());
-      }
+      // Cimitero della città natale: tombe di mamma e papà e dei nonni (familygraves.js)
+      for (const t of this.graves.near(feet)) consider(t.d - 0.2, this.graves.label(t.id), () => this.graves.visit(t.id));
       // Viale degli Illustri: tombe dei personaggi famosi sepolti in città (scheda con nome, anni, ruolo e biografia)
       for (const fg of (this.world.cemetery && this.world.cemetery.famous) || []) {
         const d = Math.hypot(feet.x - fg.px, feet.z - fg.pz);
@@ -1996,10 +2422,17 @@ export class Game {
       // Punti d'interesse all'aperto: furgoncini dello street food, stazione, autodromo…
       for (const sp of this.world.spots || []) {
         const d = Math.hypot(feet.x - sp.x, feet.z - sp.z);
-        if (d < sp.r) consider(d - 0.1, this.spotLabel(sp), () => this.runSpot(sp));
+        if (d >= sp.r || (sp.y != null && Math.abs(feet.y - sp.y) > 1.4)) continue; // edifici a più piani: solo il proprio
+        const label = this.spotLabel(sp);
+        if (label) consider(d - 0.1 + (sp.bias || 0), label, () => this.runSpot(sp));
       }
       // Stazione: salire sul treno in banchina («Imbarco»)
       this.railway.consider(feet, consider);
+      // Panchine: piazza, parchi, lungomare, banchine e atrio della stazione (posti distinti con gli amici)
+      this.benches.consider(feet, consider);
+      this.rentals.consider(feet, consider);
+      this.market.consider(feet, consider); // PassaMano: acquirente o amico all'appuntamento davanti al garage
+      this.flights.consider(feet, consider); // pontile: salire a bordo del tuo volo
       // Distributori: parlare con il benzinaio (pieno del tuo mezzo alle pompe, tanica d'emergenza)
       this.petrol.considerOnFoot(feet, consider);
       // Napoli: murales di Maradona
@@ -2019,10 +2452,13 @@ export class Game {
       if (dealer) consider(Math.hypot(feet.x - dealer.pos.x, feet.z - dealer.pos.z) - 0.2, `parlare con ${dealer.name} (spacciatore)`, () => this.dialogs.dealerShop(dealer));
       const npc = this.npcs.nearest(feet.x, feet.z, 2.0);
       if (npc && npc.downT > 0) {
-        consider(Math.hypot(feet.x - npc.pos.x, feet.z - npc.pos.z), `soccorrere ${npc.name}`, () => this.helpDowned(npc));
+        // Solo a terra e fermo (non mentre vola o si sta già rialzando)
+        if (npc.canBeHelped()) consider(Math.hypot(feet.x - npc.pos.x, feet.z - npc.pos.z), `soccorrere ${npc.name}`, () => this.helpDowned(npc));
       } else if (npc) {
         const d = Math.hypot(feet.x - npc.pos.x, feet.z - npc.pos.z);
-        if (npc.kind === 'homeless') consider(d, `aiutare ${npc.name}`, () => this.dialogs.donate(npc));
+        // Con le banconote in mano [E] le dà alla persona vicina
+        if (this.wallet.cash > 0) consider(d - 0.2, `dare ${formatMoney(this.wallet.cash)} a ${npc.name}`, () => this.wallet.give(npc));
+        else if (npc.kind === 'homeless') consider(d, `aiutare ${npc.name}`, () => this.dialogs.donate(npc));
         else consider(d + 0.3, `parlare con ${npc.name}`, () => this.convo.open(npc));
       }
       const v = this.vehicles.nearest(feet.x, feet.z, 1.6);
@@ -2049,6 +2485,10 @@ export class Game {
       fLabel = 'salire sul taxi (sedile posteriore)';
       fAction = () => this.taxi.board();
     }
+    // Taxi chiamato da un amico, fermo ad aspettare: [F] per salire (fino a 3 passeggeri, posti distinti)
+    if (!fAction && !this.driving && !this.interior && this.player.grounded) {
+      this.taxiRide.consider(feet, (label, act) => { fLabel = label; fAction = act; });
+    }
     // Mezzo guidato da un amico (multiplayer): [F] per salire come passeggero
     if (!fAction && !this.driving && !this.interior && this.player.grounded) {
       this.passenger.consider(feet, (label, act) => { fLabel = label; fAction = act; });
@@ -2061,7 +2501,7 @@ export class Game {
   /** Etichetta del prompt [E] per un punto d'interesse all'aperto (world.spots). */
   spotLabel(sp) {
     if (sp.kind === 'food') return `ordinare da ${sp.truck.name} (street food)`;
-    return typeof sp.label === 'function' ? sp.label() : sp.label || '';
+    return typeof sp.label === 'function' ? sp.label(this) : sp.label || '';
   }
 
   runSpot(sp) {
@@ -2078,7 +2518,7 @@ export class Game {
       case 'bank': this.dialogs.bank(); break;
       case 'atm': this.dialogs.atm(); break;
       case 'wardrobe': this.dialogs.wardrobe(); break;
-      case 'seat': if (this.restaurant) this.restaurant.sit(it.data.index); break;
+      case 'seat': if (this.restaurant) this.restaurant.sitTable(it.data.table ?? 0); break;
       case 'sleep':
         if (this.currentDoor && this.currentDoor.type === 'house' && !st.houses.includes(this.currentDoor.house.id)) {
           this.toast('Questa casa non è tua: comprala per poterci dormire.', 2600);
@@ -2094,7 +2534,8 @@ export class Game {
         this.sleep(it.data);
         break;
       case 'hoteldesk': this.railway.hotelDesk(); break;
-      case 'luggage': this.toggleLuggage(); break;
+      case 'luggage': this.useLuggage('home'); break;
+      case 'drawers': this.openDrawers(); break;
       case 'hotel': if (this.hotelSvc) this.hotelSvc.interact(it); break;
       case 'bar': this.dialogs.barMenu((drink) => this.startDrink(drink)); break;
       case 'sellcar': this.dialogs.sellVehicle(); break;
@@ -2112,13 +2553,13 @@ export class Game {
       case 'confess': this.confess(); break;
       case 'animacristi': {
         const p = this.interior.toWorld(it.data.x, 0, it.data.z);
-        this.prayAnimaChristi(() => this.player.setPosition(p.x, 0.02, p.z, Math.PI));
+        this.prayAnimaChristi({ key: 'ac', x: p.x, y: 0.02, z: p.z, facing: Math.PI, offs: [0, 0.8, -0.8] });
         break;
       }
       case 'statue': {
         this.markChurchVisit();
         const p = this.interior.toWorld(it.data.x, 0, it.data.z);
-        this.prayAtStatue(it.data.kind, () => this.player.setPosition(p.x, 0.02, p.z, it.data.facing));
+        this.prayAtStatue(it.data.kind, { key: it.data.kind === 'madonna' ? 'sm' : 'sc', x: p.x, y: 0.02, z: p.z, facing: it.data.facing, offs: [0, 0.7, -0.7] });
         break;
       }
       case 'pew': this.sitInPew(it.data.pew); break;
@@ -2138,6 +2579,9 @@ export class Game {
       case 'sport': if (this.sportsCenter) this.sportsCenter.reception(it.data.sports); break;
       case 'dance': if (this.arts) this.arts.danceDesk(); break;
       case 'music': if (this.arts) this.arts.musicDesk(it.data && it.data.i); break;
+      case 'priest': if (this.basilica) this.basilica.talk(); break;
+      case 'churchstory': if (this.basilica) this.basilica.story(); break;
+      case 'organ': if (this.basilica) this.basilica.organ(); break;
       case 'police':
         this.dialogs.message('Stazione di Polizia', st.aura < 30
           ? 'Agente: «Ti teniamo d\'occhio. Rigare dritto conviene a tutti.»'
@@ -2151,6 +2595,12 @@ export class Game {
   }
 
   /* ---------- Chiesa: banchi, Messa, preghiera, candele, confessione, Paradiso ---------- */
+  /** Monumento visitabile che è una moschea (Istanbul, Sarajevo): niente campane né visita in chiesa. */
+  isMosque(door) {
+    const b = door && door.type === 'basilica' ? BASILICAS[this.city.id] : null;
+    return !!b && b.rite === 'islam';
+  }
+
   /** Si siede in un posto libero del banco (per la Messa bisogna essere seduti). */
   sitInPew(pew) {
     // Posti liberi: né fedeli né amici della stanza multiplayer già seduti lì
@@ -2245,7 +2695,8 @@ export class Game {
     const st = this.state;
     this.markChurchVisit();
     const p = this.interior.toWorld(data.x || 0, 0, data.z || 0);
-    this.player.setPosition(p.x, 0.02, p.z + 0.3, Math.PI);
+    // Con gli amici all'altare ognuno si inginocchia al suo posto (al centro, poi a destra e a sinistra)
+    if (!this.kneelAt({ key: 'kn', x: p.x, y: 0.02, z: p.z + 0.3, facing: Math.PI, offs: [0, -0.8, 0.8] })) return;
     // Fine della processione del Venerdì Santo (in cattedrale) o domenica: Padre Nostro e Ave Maria recitati
     const inCathedral = this.currentDoor && this.currentDoor.type === 'cathedral';
     if (inCathedral && this.procession.arrivedToday && st.daily.processionPrayer !== this.day) {
@@ -2313,7 +2764,8 @@ export class Game {
 
   /** Edicola in città (Madonna o crocifisso): in ginocchio davanti alla statua. */
   prayAtShrine(s) {
-    this.prayAtStatue(s.kind, () => this.player.setPosition(s.px, s.y + 0.02, s.pz, s.facing));
+    const n = Math.max(0, this.world.shrines.indexOf(s));
+    this.prayAtStatue(s.kind, { key: `sh:${n}`, x: s.px, y: s.y + 0.02, z: s.pz, facing: s.facing, offs: [0, 0.75, -0.75] });
   }
 
   /** Preghiere del giorno davanti alla Madonna (kind 'madonna') o al crocifisso ('crucifix'): { n, max }. */
@@ -2333,12 +2785,12 @@ export class Game {
    * Davanti alla Madonna si recita l'Ave Maria, davanti al Crocifisso il Padre Nostro (testo a schermo e voce):
    * arrivando all'Amen +3 Aura, al massimo 2 volte al giorno per ciascuna statua.
    */
-  async prayAtStatue(kind, place) {
+  async prayAtStatue(kind, spot) {
     if (this.action || this.prayers.active || this.inferno) return;
     const st = this.state;
     const { key, n, max } = this.statueCount(kind);
     const madonna = kind === 'madonna';
-    if (place) place();
+    if (spot && !this.kneelAt(spot)) return;
     this.player.workState = 'pray';
     const ok = await this.prayers.recite([madonna ? 'aveMaria' : 'padreNostro'], { heading: madonna ? 'Davanti alla Madonna' : 'Davanti al Crocifisso' });
     if (this.disposed) return;
@@ -2357,7 +2809,7 @@ export class Game {
     this.toast(`Amen. (+${PENALTIES.statuePrayerAura} Aura · ${n + 1}/${max} oggi)`, 3000);
   }
 
-  /** Candela votiva dall'inventario: la posi e la accendi nella zona delle candele (+1 Aura, max 5 al giorno). */
+  /** Candela votiva dall'inventario: la posi e la accendi nella zona delle candele (+1 Aura, tetto di 5 al giorno in comune con le offerte). */
   lightVotiveCandle() {
     const st = this.state;
     this.markChurchVisit();
@@ -2365,17 +2817,13 @@ export class Game {
       this.toast(`Non hai candele votive: comprale al minimarket (${formatMoney(ITEMS.candela.price)}) o riscatta la ricompensa del Livello 1 Aura.`, 3400);
       return;
     }
-    const today = st.daily.candleDay === this.day ? st.daily.candleCount || 0 : 0;
     if (!this.interior.lightCandle || !this.interior.lightCandle()) { this.toast('Il ripiano delle candele è pieno.', 2000); return; }
     st.removeItem('candela', 1);
-    st.daily.candleDay = this.day;
-    st.daily.candleCount = today + 1;
     audio.candle();
-    if (today < 5) {
-      st.changeAura(1, 'Hai acceso una candela votiva', true);
+    if (st.changeAuraCapped('church', this.day, PENALTIES.offeringAura, 'Hai acceso una candela votiva')) {
       this.toast('Accendi una candela votiva per i tuoi genitori. (+1 Aura)', 2600);
     } else {
-      this.toast('Accendi un\'altra candela. (Oggi hai già ricevuto il massimo di Aura dalle candele)', 3000);
+      this.toast('Accendi un\'altra candela. (Oggi hai già ricevuto il massimo di Aura da offerte e candele)', 3000);
     }
   }
 
@@ -2413,6 +2861,10 @@ export class Game {
     const st = this.state;
     this.markChurchVisit();
     if (st.daily.confession === this.day) { this.toast('Ti sei già confessato oggi: torna domani.', 2400); return; }
+    // Multiplayer: un sacerdote, un penitente alla volta
+    const inside = slotHolder(this, 'cf:0');
+    if (inside) { this.toast(`Il confessionale è occupato da ${friendName(inside)}: aspetta il tuo turno.`, 2800); return; }
+    this.holdSlot('cf:0', 'pray');
     this.player.workState = 'pray';
     audio.voice(false, 6);
     const ok = await this.prayers.recite(['attoDiDolore'], { heading: 'Confessione · davanti al confessionale' });
@@ -2437,53 +2889,6 @@ export class Game {
     this.dialogs.famousGrave(fg.grave);
   }
 
-  /* ---------- Cimitero: fiori e tre «L'eterno riposo» sulla tomba dei genitori ---------- */
-  graveLabel() {
-    const st = this.state;
-    const done = st.cemetery.week === weekKey(this.day, this.today());
-    const flower = Object.keys(ITEMS).find((id) => ITEMS[id].flower && st.has(id));
-    if (done) return 'fermarti in silenzio davanti alla tomba di mamma e papà (questa settimana hai già pregato)';
-    return flower ? `posare i fiori e recitare tre «L'eterno riposo» per mamma e papà (+${PENALTIES.graveAura} Aura)` : 'pregare sulla tomba di mamma e papà (porta dei fiori dal fiorista)';
-  }
-
-  async visitParentsGrave() {
-    if (this.action || this.prayers.active || this.inferno) return;
-    const st = this.state;
-    const tomb = this.world.cemetery.tomb;
-    const wk = weekKey(this.day, this.today());
-    const flower = Object.keys(ITEMS).find((id) => ITEMS[id].flower && st.has(id));
-    this.player.setPosition(tomb.px, 0.05, tomb.pz, tomb.facing);
-    if (st.cemetery.week === wk) {
-      this.player.workState = 'pray';
-      this.action = {
-        t: 0, dur: 4, text: 'Resti in silenzio davanti alla tomba di mamma e papà…',
-        onDone: () => { this.player.workState = null; st.changeHappiness(1, 'Ricordo dei genitori'); this.toast('Questa settimana hai già pregato per loro: torna la prossima settimana con dei fiori.', 3200); },
-      };
-      return;
-    }
-    if (!flower) {
-      this.toast('Porta dei fiori per mamma e papà: li trovi dal Fiorista (✿ sulla mappa).', 3200);
-      return;
-    }
-    // Posa i fiori nei vasi, poi tre «L'eterno riposo» in ginocchio
-    st.removeItem(flower, 1);
-    st.cemetery.flowers = flower;
-    this.world.cemetery.setFlowers(flower);
-    audio.candle();
-    this.player.workState = 'pray';
-    const ok = await this.prayers.recite(['eternoRiposo', 'eternoRiposo', 'eternoRiposo'], { heading: 'Sulla tomba di mamma e papà' });
-    if (this.disposed) return;
-    this.player.workState = null;
-    if (!ok) { this.toast('Hai posato i fiori. Recita le tre preghiere fino all\'Amen per ricevere l\'Aura.', 3200); return; }
-    st.cemetery.week = wk;
-    st.stats.prayers++;
-    st.changeAura(PENALTIES.graveAura, 'Hai pregato con i fiori sulla tomba di mamma e papà', true);
-    st.changeHappiness(6, 'Hai portato i fiori ai tuoi genitori');
-    audio.churchBells(1);
-    this.toast(`Amen. Senti mamma e papà vicini, nel tuo cuore. (+${PENALTIES.graveAura} Aura)`, 3800);
-    this.autosaver.saveNow();
-  }
-
   /* ---------- Napoli: murales di Maradona e Cristo Velato ---------- */
   admireMural() {
     const st = this.state;
@@ -2495,10 +2900,10 @@ export class Game {
   }
 
   /** «Anima di Cristo» davanti al Cristo Velato: testo completo e voce maschile, +2 Aura una volta al giorno. */
-  async prayAnimaChristi(place) {
+  async prayAnimaChristi(spot) {
     if (this.action || this.prayers.active || this.inferno) return;
     const st = this.state;
-    if (place) place();
+    if (spot && !this.kneelAt(spot)) return;
     this.player.workState = 'pray';
     const ok = await this.prayers.recite(['animaDiCristo'], { heading: 'Cappella Sansevero · davanti al Cristo Velato' });
     if (this.disposed) return;
@@ -2520,11 +2925,13 @@ export class Game {
     st.removeItem(id, 1);
     st.stats.smoked = (st.stats.smoked || 0) + 1;
     this.player.workState = 'smoke';
+    this.player.setHeld('cigarette');
     this.puffSmoke(5);
     this.action = {
       t: 0, dur: 5, text: 'Fumi una sigaretta…',
       onDone: () => {
         this.player.workState = null;
+        this.player.updateHeld(st.equipped);
         st.damage(2);
         st.restoreStamina(-15);
         st.changeHappiness(1, 'Pausa sigaretta');
@@ -2683,13 +3090,14 @@ export class Game {
       value = 5000;
       reason = `Hai regalato un veicolo a ${npc.name}`;
     }
-    st.changeAura(aura, reason + ' (opera di carità)', exact);
-    const gained = exact ? aura : aura * 0.7;
+    // Tetto giornaliero in comune a soldi, cibo, oggetti, vestiti e veicoli: oltre, resta la gioia di aver aiutato
+    const gained = st.changeAuraCapped('homeless', this.day, exact ? aura : aura * 0.7, reason + ' (opera di carità)');
+    if (!gained) st.changeHappiness(1, reason);
     // Ringraziamento proporzionato al valore del dono (voce più lunga ed entusiasta)
     this.lastThanks = this.thanksFor(value, homeless);
     audio.voice(npc.look && npc.look.sex === 'f', Math.min(16, 5 + Math.round(Math.log2(value + 1) * 1.5)));
     if (value >= 100) audio.cheer();
-    this.toast(`${npc.name}: «${this.lastThanks}» (+${gained.toFixed(1)} Aura)`, 3200);
+    this.toast(gained ? `${npc.name}: «${this.lastThanks}» (+${gained.toLocaleString('it-IT', { maximumFractionDigits: 1 })} Aura)` : `${npc.name}: «${this.lastThanks}» (oggi hai già ricevuto il massimo di Aura dai doni)`, 3400);
   }
 
   /** Frase di ringraziamento in base al valore del dono. */
@@ -2708,15 +3116,7 @@ export class Game {
     const st = this.state;
     const it = ITEMS[id];
     if (!it || !st.has(id)) return '';
-    if (it.cat === 'cibo') {
-      st.removeItem(id, 1);
-      st.heal(it.heal || 0);
-      if (it.stamina) st.restoreStamina(it.stamina);
-      // Il cibo buono mette di buon umore (più è sostanzioso, più fa piacere)
-      st.changeHappiness(Math.max(0.5, Math.min(4, (it.heal || 0) / 6)) + (it.happy || 0), it.happy ? `Un dolce: ${it.name}` : `Hai mangiato: ${it.name}`);
-      if (['acqua', 'caffe'].includes(id)) audio.drink(); else audio.eat();
-      return `Hai consumato: ${it.name} (+${it.heal || 0} salute${it.stamina ? `, +${it.stamina} stamina` : ''}).`;
-    }
+    if (it.cat === 'cibo') return this.meal.useItem(id);
     if (it.cat === 'illegali') {
       st.removeItem(id, 1);
       st.high = Math.min(220, st.high + (it.high || 60));
@@ -2730,16 +3130,32 @@ export class Game {
       return `${it.name}: tutto inizia a girare e a cambiare colore… Non metterti alla guida!`;
     }
     if (it.fuelCan) return this.petrol.pourCan(id);
+    if (it.treat) return this.useTreat(id);
     if (it.smoke) return this.smokeCigarette(id);
     if (it.cat === 'medicinali') {
       if (st.health >= st.maxHealth - 0.5) return 'Sei già in piena salute.';
       st.removeItem(id, 1);
-      this.healOverTime = { total: it.heal, remaining: it.heal, t: 0, name: it.name };
-      if (it.stamina) st.restoreStamina(it.stamina);
+      const effect = () => {
+        this.healOverTime = { total: it.heal, remaining: it.heal, t: 0, name: it.name };
+        if (it.stamina) st.restoreStamina(it.stamina);
+      };
+      // Compresse e sciroppo si mandano giù con il gesto; cerotti e kit agiscono subito
+      if (this.meal.medicine(id, effect)) { audio.pills(false); return ''; }
+      effect();
       audio.pills();
       return `${it.name}: la salute si ripristina in 3 secondi.`;
     }
     return '';
+  }
+
+  /** Profumo, crema, rossetto o rivista: un piccolo piacere, una volta al giorno per ogni oggetto. */
+  useTreat(id) {
+    const st = this.state, it = ITEMS[id], used = (st.daily.treats ||= {});
+    if (used[id] === this.day) return it.verb === 'Leggi' ? 'Per oggi hai già letto abbastanza.' : 'Per oggi basta così.';
+    used[id] = this.day;
+    if (it.verb === 'Leggi') audio.paper(); else audio.spray();
+    st.changeHappiness(it.treat, it.name);
+    return it.verb === 'Leggi' ? 'Un bell\'articolo di viaggi: ti senti già altrove. +Felicità' : `${it.name}: ti senti meglio. +Felicità`;
   }
 
   refreshOutfit() {
@@ -2856,9 +3272,17 @@ export class Game {
 
   /** Soccorrere una persona a terra: si rialza e ringrazia. */
   helpDowned(npc) {
-    npc.downT = 0.01;
-    this.state.changeAura(1, `Hai soccorso ${npc.name}`);
+    npc.helpUp();
     audio.voice(npc.look && npc.look.sex === 'f', 6);
+    if (npc.hitByPlayer) {
+      // L'hai investito tu: niente Aura, ma apprezza che ti sei fermato e non chiama la polizia
+      npc.hitByPlayer = false;
+      this.toast(this.witness.forgive(npc)
+        ? `${npc.name}: «Potevi stare più attento… ma ti sei fermato: non chiamo la polizia.»`
+        : `${npc.name}: «Potevi stare più attento… grazie per esserti fermato.»`, 2800);
+      return;
+    }
+    this.state.changeAura(1, `Hai soccorso ${npc.name}`);
     this.toast(`${npc.name}: «Grazie… mi hai salvato.» (+1 Aura)`, 2600);
   }
 
@@ -2874,6 +3298,7 @@ export class Game {
     if (this.driving === v) this.exitVehicle();
     audio.engineStop(v.uid);
     this.vehicles.remove(v);
+    this.insurance.sold(v);
     this.state.cash += price;
     this.state.vehicles = this.vehicles.serializeOwned();
     this.toast(`Hai venduto ${v.name} per ${formatMoney(price)}.`, 2600);
@@ -2949,23 +3374,31 @@ export class Game {
   repairCost(v) {
     const m = VEHICLE_MODELS[v.model];
     const perPoint = (m ? m.price : 5000) / 2500 + 2;
-    return Math.max(40, Math.round(((100 - v.health) * perPoint) / 5) * 5);
+    const cost = Math.max(40, Math.round(((100 - v.health) * perPoint) / 5) * 5);
+    return this.insurance ? this.insurance.repairShare(v, cost) : cost; // con la Kasko paghi il 20%
   }
 
-  /** Fermato dalla polizia: arresto, multa e veicolo rubato restituito. */
+  /**
+   * Fermato dalla polizia: arresto, multa e veicolo rubato restituito. Se non ti eri fermato all'alt di una pattuglia o a un
+   * posto di blocco (police.fled) la pena è più dura: PENALTIES.fleeDays giorni di prigione e PENALTIES.fleeFine di multa.
+   */
   busted(how = null) {
     if (this.transitioning) return;
+    this.meal.stop();
+    const fled = this.police.fled;
     const v = this.driving;
     if (v) {
       this.exitVehicle();
       if (v.owner === 'stolen') { v.owner = 'npc'; this.state.vehicles = this.vehicles.serializeOwned(); }
     }
     if (this.passenger.active) this.passenger.leave('silent'); // passeggero di un amico: giù dal mezzo
-    const fine = Math.min(this.state.cash, SERVICE_PRICES.bustedFine * Math.max(1, this.police.stars));
+    if (this.taxiRide.active) this.taxiRide.leave('silent'); // nel taxi di un amico: giù dal taxi
+    const fine = fled ? PENALTIES.fleeFine : Math.min(this.state.cash, SERVICE_PRICES.bustedFine * Math.max(1, this.police.stars));
     this.state.cash -= fine;
     this.police.clear(true);
     audio.siren(3);
-    this.arrest(how === 'foot'
+    if (fled) this.arrest(`Non ti eri fermato al controllo e gli agenti ti hanno raggiunto. Multa: ${formatMoney(fine)}.`, PENALTIES.fleeDays);
+    else this.arrest(how === 'foot'
       ? `Ti hanno inseguito a piedi, ammanettato e caricato sulla volante. Multa: ${formatMoney(fine)}.`
       : `Gli agenti ti hanno fermato e ammanettato. Multa: ${formatMoney(fine)}.`);
   }
@@ -3115,6 +3548,7 @@ export class Game {
     try {
       const v = this.vehicles.add({ model, color, x: -9000, z: -9000, heading: 0, owner: 'player', uid: opts.uid || undefined });
       this.state.changeHappiness(10, `Nuovo veicolo: ${v.name}`);
+      this.insurance.bought(v);
       // Consegna nel garage fisico di casa (box libero); se è pieno, in strada davanti alla serranda
       if (this.garage.door && this.garage.store(v)) {
         this.toast(`${v.name} consegnata nel garage di casa (box ${v.bay + 1}). Entra dalla serranda accanto alla porta di casa (G sulla mappa).`, 4600);
@@ -3152,7 +3586,10 @@ export class Game {
     const st = this.state;
     const list = [this.plazaTaxiDoor()];
     if (this.world.station) list.push(this.world.station.taxiDoor);
+    if (this.world.airport) list.push(this.world.airport.taxiDoor);
+    if (this.world.civic && this.world.civic.taxiDoors) list.push(...this.world.civic.taxiDoors);
     if (this.world.circuit) list.push(this.world.circuit.taxiDoor);
+    if (this.world.cemetery) list.push(this.world.cemetery.taxiDoor);
     if (this.world.fuel) for (const s of this.world.fuel.sites) list.push(s.taxiDoor);
     for (const d of this.world.doors) {
       if (d.active === false) continue; // casa di un amico non assegnata
@@ -3251,12 +3688,83 @@ export class Game {
   /* =====================================================================
      Ristorante, sonno, prigione, svenimento
      ===================================================================== */
+  /** Servizio al tavolo in un locale costruito dentro la città (ristorante dell'aeroporto). */
+  tableService(place, type) { return new RestaurantService(this, place, type); }
+
   sitAt(seat) {
     this.player.setPhysicsEnabled(false);
     this.rig.firstPerson = false;
     const p = seat.seat.clone();
     p.y = seat.seat.y + 0.02 - this.player.mesh.userData.hipHeight;
+    this.seatFloor = seat.floor || 0; // quota del pavimento sotto la sedia (ristorante dell'aeroporto: secondo piano)
     this.player.setPose('sit', p, seat.facing);
+  }
+
+  /**
+   * Multiplayer: posto distinto ("tipo:luogo:posto", vedi slots.js) tenuto finché dura la posa: `kind` 'pray'
+   * (in preghiera), 'sit' (seduto) o 'lie' (a letto). `spot` (kneelAt) permette di spostarsi di lato se un amico con
+   * la precedenza prende lo stesso posto nello stesso istante.
+   */
+  holdSlot(slot, kind, spot = null) {
+    this.mpSlot = slot;
+    this.heldSlot = { slot, kind, spot, t: 0.4 };
+  }
+
+  /** Libera il posto quando la posa finisce; nei punti di preghiera, se due amici scelgono lo stesso posto, cede chi arriva dopo. */
+  updateHeldSlot(dt) {
+    const h = this.heldSlot;
+    if (!h) return;
+    const p = this.player;
+    const still = h.kind === 'pray' ? p.workState === 'pray' : p.pose === h.kind;
+    if (!still || this.mpSlot !== h.slot) {
+      if (this.mpSlot === h.slot) this.mpSlot = null;
+      this.heldSlot = null;
+      return;
+    }
+    if ((h.t -= dt) > 0) return;
+    h.t = 0.4;
+    if (h.spot && slotLost(this, h.slot) && !this.kneelAt(h.spot, true)) h.spot = null;
+  }
+
+  /**
+   * In ginocchio in un punto di preghiera (altare, statue, edicole, tomba di famiglia, Cristo Velato): con gli amici
+   * accanto ognuno ha il suo posto, `spot.key` + indice, spostato di lato di `spot.offs[i]` metri (perpendicolare allo
+   * sguardo). false (con un avviso, se non `quiet`) quando gli amici li occupano tutti.
+   */
+  kneelAt(spot, quiet = false) {
+    const offs = spot.offs || [0];
+    const busy = friendSlots(this, `${spot.key}:`);
+    const i = offs.findIndex((_, k) => !busy.has(`${spot.key}:${k}`));
+    if (i < 0) {
+      if (!quiet) this.toast(`Qui sta già pregando ${friendName(busy.get(`${spot.key}:0`))}: aspetta il tuo turno.`, 2800);
+      return false;
+    }
+    const f = spot.facing, o = offs[i];
+    this.player.setPosition(spot.x + Math.cos(f) * o, spot.y, spot.z - Math.sin(f) * o, f);
+    this.holdSlot(`${spot.key}:${i}`, 'pray', spot);
+    return true;
+  }
+
+  /**
+   * Posto a letto. Da solo ti sdrai al centro ("bd:<letto>:0"); nel letto matrimoniale (`data.w` ≥ 1,4 m) con amici
+   * in casa ognuno ha il suo lato (":1" e ":2"). null con un avviso se il letto è occupato.
+   */
+  bedSpot(data) {
+    const bed = `bd:${Math.round(data.lie.x)}_${Math.round(data.lie.z)}`;
+    const busy = friendSlots(this, `${bed}:`);
+    const f = data.facing;
+    const side = (k) => ({
+      slot: `${bed}:${k}`,
+      lie: new THREE.Vector3(data.lie.x + Math.cos(f) * (k === 1 ? -1 : 1) * data.w * 0.24, data.lie.y, data.lie.z - Math.sin(f) * (k === 1 ? -1 : 1) * data.w * 0.24),
+    });
+    const wide = (data.w || 0) >= 1.4;
+    if (!busy.size) return wide && friendsHere(this).length ? side(1) : { slot: `${bed}:0`, lie: data.lie };
+    if (wide && !busy.has(`${bed}:0`)) {
+      if (!busy.has(`${bed}:1`)) return side(1);
+      if (!busy.has(`${bed}:2`)) return side(2);
+    }
+    this.toast(`Nel letto c'è già ${friendName(busy.values().next().value)}: aspetta che si alzi.`, 2800);
+    return null;
   }
 
   /** Il barbiere lavora (forbici e rasoio), poi il personaggio si alza con il nuovo look. */
@@ -3286,7 +3794,8 @@ export class Game {
     const f = this.player.facing;
     this.player.setPose('auto');
     this.player.setPhysicsEnabled(true);
-    this.player.setPosition(pos.x - Math.sin(f) * 0.8, 0.05, pos.z - Math.cos(f) * 0.8, f + Math.PI);
+    this.player.setPosition(pos.x - Math.sin(f) * 0.8, (this.seatFloor || 0) + 0.05, pos.z - Math.cos(f) * 0.8, f + Math.PI);
+    this.seatFloor = 0;
   }
 
   async showCaption(kicker, title, sub, ms) {
@@ -3300,11 +3809,14 @@ export class Game {
 
   async sleep(data) {
     if (this.transitioning) return;
-    if (this.guest) return this.guestRest(data);
+    const bed = this.bedSpot(data);
+    if (!bed) return;
+    if (this.guest) return this.guestRest(data, bed);
     this.transitioning = true;
     this.rig.firstPerson = false;
     this.player.setPhysicsEnabled(false);
-    this.player.setPose('lie', data.lie, data.facing);
+    this.player.setPose('lie', bed.lie, data.facing);
+    this.holdSlot(bed.slot, 'lie');
     await new Promise((r) => setTimeout(r, 900));
     await fadeTo(1, 1.2, '#000');
     if (this.disposed) return;
@@ -3336,11 +3848,14 @@ export class Game {
    * Ospite: a letto ci si riposa (salute e stamina al massimo) ma l'ora resta quella dell'host, condivisa da tutta
    * la stanza; il calendario e il salvataggio restano i tuoi.
    */
-  async guestRest(data) {
+  async guestRest(data, bed = null) {
+    bed = bed || this.bedSpot(data);
+    if (!bed) return;
     this.transitioning = true;
     this.rig.firstPerson = false;
     this.player.setPhysicsEnabled(false);
-    this.player.setPose('lie', data.lie, data.facing);
+    this.player.setPose('lie', bed.lie, data.facing);
+    this.holdSlot(bed.slot, 'lie');
     await new Promise((r) => setTimeout(r, 900));
     await fadeTo(1, 1.0, '#000');
     if (this.disposed) return;
@@ -3360,6 +3875,18 @@ export class Game {
     this.autosaver.saveNow();
     await fadeTo(0, 0.8);
     this.transitioning = false;
+  }
+
+  /**
+   * In piedi subito, senza gesti, quando il gioco ti porta altrove (arresto, svenimento) mentre sei seduto fuori da un
+   * interno: panchina, tavolo del ristorante dell'aeroporto, poltroncina. Chiude anche il servizio al tavolo.
+   */
+  leaveSeat() {
+    if (this.interior) return;
+    if (this.restaurant) { this.restaurant.dispose(); this.restaurant = null; }
+    this.seatFloor = 0;
+    this.player.workState = null;
+    if (this.player.pose !== 'auto') { this.player.setPose('auto'); this.player.setPhysicsEnabled(true); }
   }
 
   leaveInteriorImmediate() {
@@ -3382,6 +3909,7 @@ export class Game {
     if (this.sportsCenter) { this.sportsCenter.dispose(); this.sportsCenter = null; }
     if (this.musicQuiz) { this.musicQuiz.dispose(); this.musicQuiz = null; }
     if (this.arts) { this.arts.dispose(); this.arts = null; }
+    if (this.basilica) { this.basilica.dispose(); this.basilica = null; }
     if (this.hotelSvc) { this.hotelSvc.dispose(); this.hotelSvc = null; }
     if (this.showroom) { this.showroom.dispose(); this.showroom = null; }
     this.cameraOverride = null;
@@ -3395,10 +3923,11 @@ export class Game {
     this.rig.collidables = this.world.collidables;
     this.rig.maxDist = 10;
     const spot = this.world.doorExitSpot(door);
-    this.player.setPosition(spot.x, 0.2, spot.z, spot.facing);
+    this.player.setPosition(spot.x, 0.2 + spot.y, spot.z, spot.facing);
   }
 
-  async arrest(reason) {
+  /** In prigione fino alle 8 del mattino, dopo `days` giorni (1 = una notte). */
+  async arrest(reason, days = 1) {
     if (this.transitioning || this.disposed) return;
     this.transitioning = true;
     if (this.dialogs.isOpen) this.dialogs.close();
@@ -3408,20 +3937,23 @@ export class Game {
     this.police.clear(true);
     await fadeTo(1, 1.0, '#000');
     if (this.disposed) return;
+    this.patrols.reset();
     const st = this.state;
     st.stats.arrests++;
-    st.changeHappiness(-15, 'Una notte in prigione');
+    const term = days > 1 ? `${days} giorni in prigione` : 'Una notte in prigione';
+    st.changeHappiness(days > 1 ? -25 : -15, term);
     this.leaveInteriorImmediate();
+    this.leaveSeat();
     const station = this.world.doors.find((d) => d.type === 'police');
     if (station) {
       const spot = this.world.doorExitSpot(station);
       this.player.setPosition(spot.x, 0.25, spot.z, spot.facing);
       this.rig.yaw = spot.facing;
     }
-    this.newDay();
+    for (let i = 1; i <= days; i++) this.newDay(i < days);
     this.hour = 8;
     st.stamina = st.maxStamina;
-    await this.showCaption('Stazione di Polizia', 'Una notte in prigione', `${reason} Alle 8:00 gli agenti ti rilasciano davanti alla centrale.`, 3200);
+    await this.showCaption('Stazione di Polizia', term, `${reason} Alle 8:00 gli agenti ti rilasciano davanti alla centrale.`, 3200);
     this.autosaver.saveNow();
     await fadeTo(0, 1.0);
     this.transitioning = false;
@@ -3431,6 +3963,7 @@ export class Game {
   async faint(kind = 'health') {
     if (this.transitioning) return;
     this.transitioning = true;
+    this.meal.stop();
     const drunk = kind === 'drunk';
     // Veicolo che stavi usando (alla guida o appena sceso/caduto): lo ritrovi parcheggiato davanti all'ospedale
     const used = this.driving || (this.lastRide && this.elapsed - this.lastRide.time < 25 ? this.lastRide.v : null);
@@ -3577,7 +4110,7 @@ export class Game {
     if (this.procession) this.procession.setVisible(v);
     if (this.taxi) this.taxi.setVisible(v);
     if (this.tow) this.tow.setVisible(v);
-    if (this.checkpoint && this.checkpoint.cp) this.checkpoint.cp.group.visible = v;
+    if (this.patrols) this.patrols.setVisible(v);
   }
 
   /* =====================================================================
@@ -3689,7 +4222,7 @@ export class Game {
     }
     this.currentDoor = door;
     if (this.convo.isOpen) this.convo.close();
-    if (CHURCH_TYPES.includes(door.type)) { this.markChurchVisit(); audio.churchBells(2); }
+    if (CHURCH_TYPES.includes(door.type) && !this.isMosque(door)) { this.markChurchVisit(); audio.churchBells(2); }
     if (door.type === 'barber') setTimeout(() => audio.scissors(1.2), 600);
     if (door.type === 'restaurant' || door.type === 'pizzeria') this.restaurant = new RestaurantService(this, this.interior, door.type);
     if (door.type === 'workshop') this.workshop = new Workshop(this, this.interior);
@@ -3707,20 +4240,26 @@ export class Game {
     if (door.type === 'hotel' && this.interior.hotel) this.hotelSvc = new HotelService(this, this.interior);
     // Concessionari a più piani: reception, schede dei veicoli, acquisti, scale e ascensore
     if (SHOWROOM_TYPES.includes(door.type) && this.interior.showroom) this.showroom = new ShowroomService(this, this.interior, door);
-    // Valigia e armadio dei vestiti: solo a casa tua (in casa di un amico o in una casa in vendita restano chiusi)
+    // Valigia, armadio dei vestiti e cassetti: solo a casa tua. In casa di un amico o in una casa in vendita che stai
+    // visitando non c'è nessuna valigia da prendere e i mobili restano chiusi
     if (this.isOwnHome(door)) {
       if (this.interior.luggageMesh) {
         this.interior.luggageMesh.visible = !this.state.has('valigia') && !this.state.hotel.bag;
         const lug = this.interior.interactables.find((it) => it.action === 'luggage');
-        if (lug) lug.label = () => this.homeLuggageLabel();
+        if (lug) { lug.label = () => this.homeLuggageLabel(); lug.alt = () => this.homeLuggageAlt(); }
       }
-    } else this.interior.interactables = this.interior.interactables.filter((it) => it.action !== 'luggage' && it.action !== 'wardrobe');
+    } else {
+      if (this.interior.luggageMesh) this.interior.luggageMesh.visible = false;
+      this.interior.interactables = this.interior.interactables.filter((it) => !['luggage', 'wardrobe', 'drawers'].includes(it.action));
+    }
     this.player.aiming = false;
     this.setOutdoorVisible(false);
     if (door.type === 'homegarage') this.garage.activate();
     this.dayCycle.indoor = true;
     this.rig.collidables = this.interior.collidables;
     this.rig.maxDist = 4;
+    // Basiliche e cattedrali: luce secondo l'ora, sacerdote, organo a canne
+    if (this.interior.church) this.basilica = new BasilicaService(this, this.interior, door);
     this.dayCycle.update(this.hour, this.player.feet);
     this.renderer.compile(this.scene, this.camera);
     // Grand Hotel: foto della strada per le finestre della hall (durante la dissolvenza d'ingresso)
@@ -3737,6 +4276,7 @@ export class Game {
     if (this.sportsCenter) { this.sportsCenter.dispose(); this.sportsCenter = null; }
     if (this.musicQuiz) { this.musicQuiz.dispose(); this.musicQuiz = null; }
     if (this.arts) { this.arts.dispose(); this.arts = null; }
+    if (this.basilica) { this.basilica.dispose(); this.basilica = null; }
     if (this.hotelSvc) { this.hotelSvc.dispose(); this.hotelSvc = null; }
     if (this.showroom) { this.showroom.dispose(); this.showroom = null; }
     this.interior.dispose();
@@ -3766,16 +4306,47 @@ export class Game {
       this.toast('🧳 Hai preso la valigia: la porti nella mano sinistra. Sul treno la sistemi sulla cappelliera.', 3800);
     }
     audio.click();
+    this.syncLuggage();
+  }
+
+  /** La valigia si vede solo dove si trova davvero: nella mano sinistra, nell'angolo di casa tua o sul portavaligie. */
+  syncLuggage() {
+    const st = this.state, I = this.interior;
     this.player.setLuggage(st.has('valigia'));
-    if (this.interior && this.interior.luggageMesh) this.interior.luggageMesh.visible = !st.has('valigia') && !st.hotel.bag;
+    if (I && I.luggageMesh) I.luggageMesh.visible = this.isOwnHome() && !st.has('valigia') && !st.hotel.bag;
     if (this.hotelSvc) this.hotelSvc.syncBag();
   }
 
-  /** Angolo della valigia a casa tua: la lasci, la prendi o niente (se l'hai lasciata in albergo). */
+  /** Angolo della valigia a casa tua: [E] la lascia o la apre, niente se l'hai lasciata in albergo. */
   homeLuggageLabel() {
     const st = this.state;
     if (st.has('valigia')) return 'lasciare qui la valigia';
-    return st.hotel && st.hotel.bag ? null : 'prendere la valigia (bagaglio a mano)';
+    return st.hotel && st.hotel.bag ? null : 'aprire la valigia';
+  }
+
+  /** Angolo della valigia: [F] la prende. */
+  homeLuggageAlt() {
+    const st = this.state;
+    if (st.has('valigia') || (st.hotel && st.hotel.bag)) return null;
+    return { label: 'prendere la valigia (bagaglio a mano)', act: () => this.toggleLuggage() };
+  }
+
+  /** [E] nell'angolo di casa ('home') o al portavaligie ('hotel'): posi la valigia che hai in mano o apri quella che è lì. */
+  useLuggage(place) {
+    if (place === 'home' && !this.isOwnHome()) return;
+    if (this.state.has('valigia')) { this.toggleLuggage(place); return; }
+    const node = place === 'hotel' ? this.hotelSvc && this.hotelSvc.suite && this.hotelSvc.suite.bag : this.interior && this.interior.luggageMesh;
+    if (node && node.visible) this.storage.open({ kind: 'case', at: place, node });
+  }
+
+  /** Cassetti di casa tua o della tua camera d'albergo (state.drawers: 'home', 'house:<id>', 'hotel'). */
+  openDrawers() {
+    if (this.hotelSvc) {
+      if (this.hotelSvc.inOwnSuite()) this.storage.open({ kind: 'chest', key: 'hotel', unit: this.hotelSvc.suite.chestUnit });
+      return;
+    }
+    const door = this.currentDoor, unit = this.interior && this.interior.chestUnit;
+    if (unit && this.isOwnHome(door)) this.storage.open({ kind: 'chest', key: door.type === 'house' ? `house:${door.house.id}` : 'home', unit });
   }
 
   /** Dove puoi posare la valigia adesso (azione «Posa la valigia» dell'inventario): 'home', 'hotel' o null. */
@@ -3788,11 +4359,17 @@ export class Game {
 
   /** Riga in più nella scheda di un oggetto dell'inventario (es. camera e check-out della chiave d'albergo). */
   itemExtraDesc(id) {
+    if (id === 'valigia') return this.storage.caseSummary();
     if (id === 'biglietto_treno') {
       const t = this.state.ticket;
       if (!t) return '';
       return `${t.code} ${t.num} per ${getCity(t.to).city} · ore ${clockOf(t.dep)} · binario ${t.track + 1} · carrozza ${t.coach}, posto ${t.seat}`;
     }
+    if (id === 'biglietto_aereo' || id === 'carta_imbarco') return this.flights.itemDesc();
+    if (id === 'biglietto_visita') return this.visits.itemDesc();
+    if (id.startsWith('cert_')) return this.townhall.itemDesc(id);
+    if (id === 'polizza') return this.insurance.itemDesc();
+    if (id === 'passaporto') return this.state.docs.passport ? `Valido fino al ${this.docDate(this.state.docs.passport.to)}` : '';
     if (id === 'chiave_hotel') {
       const h = this.state.hotel;
       if (!h || !h.room) return '';
@@ -3985,10 +4562,14 @@ export class Game {
   }
 
   render() {
+    // Un'unica strada (graphics-quality.js): diretto sullo schermo o con il post-processing del preset
+    const pipe = getPipeline();
     if (this.paradise) {
       this.renderer.toneMappingExposure = 1;
-      this.renderer.render(this.paradise.scene, this.paradise.camera);
-    } else this.drunkFx.render(this.scene, this.camera, this.drunkView, this.elapsed, this.tripView, this.portal.prepare());
+      pipe.render(this.paradise.scene, this.paradise.camera);
+    } else {
+      pipe.render(this.scene, this.camera, { fx: this.drunkFx, amount: this.drunkView, time: this.elapsed, trip: this.tripView, pre: this.portal.prepare() });
+    }
   }
 
   resize(w, h) {
@@ -4008,6 +4589,10 @@ export class Game {
     // Multiplayer: avatar e mezzi degli amici, chat e pannello legati a questa partita
     for (const u of this.unsubMp || []) u();
     this.remotes.dispose();
+    this.duel.dispose();
+    this.benches.dispose();
+    this.wallet.dispose();
+    this.storage.dispose();
     this.portal.dispose();
     mpChat.detach(this);
     if (mpPanel.isOpen && mpPanel.ctx && mpPanel.ctx.game === this) mpPanel.close(true);
@@ -4017,7 +4602,9 @@ export class Game {
     this.touch.dispose();
     this.input.detach();
     this.dialogs.dispose();
-    this.convo.close();
+    this.convo.dispose();
+    const pipe = getPipeline();
+    if (pipe) pipe.releaseFx(this.drunkFx);
     this.drunkFx.dispose();
     if (this.action && this.action.onCancel) this.action.onCancel();
     if (this.workshop) { this.workshop.dispose(); this.workshop = null; }
@@ -4025,9 +4612,15 @@ export class Game {
     if (this.showroom) { this.showroom.dispose(); this.showroom = null; }
     this.police.dispose();
     this.traffic.dispose();
+    this.fleet.dispose();
     this.hospital.dispose();
     this.prayers.dispose();
     if (this.railway) this.railway.dispose();
+    if (this.flights) this.flights.dispose();
+    if (this.townhall) this.townhall.dispose();
+    if (this.insurance) this.insurance.dispose();
+    if (this.graves) this.graves.dispose();
+    if (this.lod) this.lod.dispose();
     if (this.racing) this.racing.dispose();
     this.blessing.dispose();
     const notifs = document.getElementById('phone-notifs');
@@ -4036,11 +4629,14 @@ export class Game {
     this.taxi.dispose();
     if (this.petrol) this.petrol.dispose();
     if (this.dmv) this.dmv.dispose();
-    if (this.checkpoint) this.checkpoint.dispose();
+    if (this.patrols) this.patrols.dispose();
+    if (this.phonecam) this.phonecam.dispose();
+    if (this.market) this.market.dispose();
     if (this.tow) this.tow.dispose();
     if (this.nav) this.nav.dispose();
     if (this.witness) this.witness.dispose();
     if (this.hints) this.hints.dispose();
+    if (this.sites) this.sites.dispose();
     this.renderer.toneMappingExposure = 1; // il menu principale torna all'esposizione neutra
     this.escMenu.close();
     this.escMenu.dispose();
@@ -4062,5 +4658,6 @@ export class Game {
     this.dayCycle.dispose();
     disposeObject3D(this.scene);
     this.scene.clear();
+    releaseTextures();
   }
 }

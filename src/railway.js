@@ -8,9 +8,11 @@ import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { CITIES, getCity, priceMult } from './birthdata.js';
 import { makePerson, HumanAnimator, randomLook } from './characters.js';
+import { benchSeatPoint } from './benches.js';
 import { tr, getLocale } from './i18n.js';
 import { GROUPS } from './playerstate.js';
 import { audio } from './audio.js';
+import { buildRailOutside } from './railoutside.js';
 
 const smoothstep = THREE.MathUtils.smoothstep;
 const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.7, ...o });
@@ -32,8 +34,9 @@ export const STATION = {
   bufZ: -192, stopZ: -199,
   hallZ0: -190, hallZ1: -174,
   bldZ0: -174, bldZ1: -158, bx0: -614, bx1: -542,
-  courtZ0: -158, courtZ1: -122, cx0: -626, cx1: -532,
+  courtZ0: -158, courtZ1: -87, cx0: -626, cx1: -532, // piazzale: marciapiede, strada, parcheggi (railoutside.js)
   roadZ: -145, roadX1: -442,
+  sqZ: -137, bendX: -504, turnX: -614, // strada del piazzale: mezzeria, inizio della curva d'accesso, rotonda in fondo
   tunnelZ: -706,
   railTop: 0.4,
 };
@@ -49,6 +52,8 @@ export function stationMask(x, z) {
   const line = 1 - smoothstep(Math.hypot(dx2, dz2), 2, 24);
   let road = 0;
   if (x > S.cx1 - 6 && x < S.roadX1 + 16) road = 1 - smoothstep(Math.abs(z - S.roadZ), 10, 24);
+  // Curva con cui la strada d'accesso si abbassa verso il centro del piazzale
+  road = Math.max(road, 1 - smoothstep(Math.hypot(Math.max(0, S.cx1 - 8 - x, x - (S.cx1 + 34)), Math.max(0, S.courtZ0 - z, z + 125)), 2, 22));
   return Math.max(yard, line, road);
 }
 
@@ -111,7 +116,7 @@ export const TRAIN_TYPES = {
   RE: { name: 'Express Aeroporto', style: 're', base: 3100, span: 800 },
 };
 
-function haversineKm(a, b) {
+export function haversineKm(a, b) {
   const R = 6371, rad = Math.PI / 180;
   const dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
@@ -190,15 +195,7 @@ export function destLabel(info) {
   return info.kind === 'air' ? `${tr('Aeroporto')} ✈ ${city}` : city;
 }
 
-/* ---------- Autonoleggio e albergo (prezzi secondo il prestigio della città) ---------- */
-export const RENTALS = [
-  { model: 'vespa_primavera', day: 35, icon: '🛵' },
-  { model: 'moto_naked', day: 75, icon: '🏍️' },
-  { model: 'utilitaria', day: 55, icon: '🚗' },
-  { model: 'berlina', day: 89, icon: '🚘' },
-  { model: 'suv', day: 125, icon: '🚙' },
-];
-export const rentalDayPrice = (r, city) => Math.max(15, Math.round((r.day * priceMult(city)) / 5) * 5);
+/* ---------- Albergo (prezzo secondo il prestigio della città) ---------- */
 export const hotelPrice = (city) => Math.max(25, Math.round((80 * priceMult(city)) / 5) * 5);
 
 /* =====================================================================
@@ -638,6 +635,8 @@ class Station {
     this.arrival = null;
     this.announced = new Set();
     this.slotCache = new Map();
+    // Viaggiatori seduti sulle panchine: generatore a parte (la sequenza di this.rng resta quella di sempre)
+    this.benchRng = seededRandom((world.seed ^ 0x5ea7b1) >>> 0);
     this.mats = {
       glass: new THREE.MeshStandardMaterial({ color: 0x18242e, roughness: 0.12, metalness: 0.55, emissive: 0x8a7350, emissiveIntensity: 0 }),
       dark: std(0x2a2c30, { roughness: 0.75, metalness: 0.3 }),
@@ -649,12 +648,10 @@ class Station {
     this.rng = rng;
     this.tools = { signTexture, makeCanvas };
     this.buildTextures(makeCanvas, rng);
-    this.buildGrounds(asphaltTextures, seededRandom);
     this.buildTracks();
     this.buildPlatforms(signTexture);
     this.buildHall(signTexture);
-    this.buildBuilding(signTexture);
-    this.buildForecourt(signTexture);
+    buildRailOutside(this, STATION);
     this.buildTunnel();
     this.buildBoards(makeCanvas);
     this.buildPeople();
@@ -662,8 +659,11 @@ class Station {
     // Mappa: piazzale, fascio binari e strada d'accesso; icona della stazione
     world.mapData.zones = world.mapData.zones || [];
     world.mapData.zones.push(
-      { x0: S.roadX1 + 6, z0: S.roadZ - 7, x1: S.cx1, z1: S.roadZ + 7, color: '#23262b' },
+      { x0: S.cx1 + 26, z0: S.roadZ - 7, x1: S.roadX1 + 6, z1: S.roadZ + 7, color: '#23262b' },
+      { x0: S.cx1, z0: S.roadZ - 4, x1: S.cx1 + 27, z1: S.roadZ + 12, color: '#23262b' },
       { x0: S.cx0, z0: S.hallZ0, x1: S.cx1, z1: S.courtZ1, color: '#b9b4aa' },
+      { x0: S.cx0, z0: S.roadZ + 2, x1: S.cx1, z1: S.roadZ + 14, color: '#23262b' },
+      { x0: S.cx0 + 2, z0: S.roadZ + 22, x1: S.cx1, z1: S.courtZ1 - 2, color: '#34383e' },
       { x0: S.tracks[0] - 3, z0: -690, x1: S.tracks[S.tracks.length - 1] + 3, z1: S.hallZ0, color: '#5d554c' },
       { x0: S.bx0, z0: S.bldZ0, x1: S.bx1, z1: S.bldZ1, color: '#d9c9a6' },
     );
@@ -686,24 +686,6 @@ class Station {
       }
       g.globalAlpha = 1;
     };
-    // Lastre di pietra (piazzale e atrio)
-    this.paveTex = canvasTex(makeCanvas, 256, 256, (g) => {
-      g.fillStyle = '#bdb6a8'; g.fillRect(0, 0, 256, 256);
-      speck(g, 256, 256, 2400, ['#8f897d', '#d6d0c3', '#a39c8f'], 0.25);
-      g.strokeStyle = 'rgba(70,66,60,0.55)'; g.lineWidth = 2;
-      for (let y = 0; y <= 256; y += 64) { g.beginPath(); g.moveTo(0, y); g.lineTo(256, y); g.stroke(); }
-      for (let r = 0; r < 4; r++) for (let x = (r % 2) * 64; x <= 256; x += 128) { g.beginPath(); g.moveTo(x, r * 64); g.lineTo(x, r * 64 + 64); g.stroke(); }
-    });
-    // Marmo della galleria (a scacchiera)
-    this.marbleTex = canvasTex(makeCanvas, 256, 256, (g) => {
-      for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
-        g.fillStyle = (i + j) % 2 ? '#e8e2d6' : '#a9876b';
-        g.fillRect(i * 64, j * 64, 64, 64);
-      }
-      speck(g, 256, 256, 1800, ['#ffffff', '#7a6a5a', '#cfc5b5'], 0.18, 3);
-      g.strokeStyle = 'rgba(60,50,40,0.35)'; g.lineWidth = 1.5;
-      for (let k = 0; k <= 256; k += 64) { g.beginPath(); g.moveTo(k, 0); g.lineTo(k, 256); g.moveTo(0, k); g.lineTo(256, k); g.stroke(); }
-    });
     // Cemento delle banchine
     this.platTex = canvasTex(makeCanvas, 256, 256, (g) => {
       g.fillStyle = '#a7a59f'; g.fillRect(0, 0, 256, 256);
@@ -716,94 +698,6 @@ class Station {
       g.fillStyle = '#6d655c'; g.fillRect(0, 0, 256, 256);
       speck(g, 256, 256, 5000, ['#4a443e', '#8d857a', '#5c554e', '#a29a8f', '#3a3631'], 0.6, 3);
     });
-    // Travertino del fabbricato (bugnato orizzontale)
-    this.stoneTex = canvasTex(makeCanvas, 256, 256, (g) => {
-      g.fillStyle = '#d9ccb0'; g.fillRect(0, 0, 256, 256);
-      speck(g, 256, 256, 2600, ['#b9ab8f', '#efe4cc', '#c8b99b'], 0.3, 2);
-      g.strokeStyle = 'rgba(120,104,80,0.55)'; g.lineWidth = 2;
-      for (let y = 0; y <= 256; y += 32) { g.beginPath(); g.moveTo(0, y); g.lineTo(256, y); g.stroke(); }
-    });
-    // Facciata delle ali: per ogni campata una finestra ad arco al piano terra e una architravata al primo piano
-    const facade = (g, lit) => {
-      const W = 256, H = 416;
-      if (!lit) {
-        g.fillStyle = '#d9ccb0'; g.fillRect(0, 0, W, H);
-        speck(g, W, H, 3000, ['#b9ab8f', '#efe4cc', '#c8b99b'], 0.3, 2);
-        g.strokeStyle = 'rgba(120,104,80,0.5)'; g.lineWidth = 2;
-        for (let y = 250; y <= H; y += 26) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
-        g.fillStyle = '#c7b796'; g.fillRect(0, 236, W, 12); g.fillRect(0, 40, W, 10);
-      } else { g.fillStyle = '#000'; g.fillRect(0, 0, W, H); }
-      const win = (x, y, w, h, arch) => {
-        g.fillStyle = lit ? '#ffcf8a' : '#2a3a48';
-        g.beginPath();
-        if (arch) { g.moveTo(x, y + h); g.lineTo(x, y + w / 2); g.arc(x + w / 2, y + w / 2, w / 2, Math.PI, 0); g.lineTo(x + w, y + h); }
-        else g.rect(x, y, w, h);
-        g.closePath(); g.fill();
-        if (!lit) {
-          g.strokeStyle = '#efe6d2'; g.lineWidth = 5; g.stroke();
-          g.strokeStyle = '#1c2630'; g.lineWidth = 2;
-          g.beginPath(); g.moveTo(x + w / 2, y + 4); g.lineTo(x + w / 2, y + h); g.moveTo(x, y + h * 0.55); g.lineTo(x + w, y + h * 0.55); g.stroke();
-        }
-      };
-      win(78, 270, 100, 130, true);
-      win(88, 90, 80, 120, false);
-      if (!lit) { g.fillStyle = '#c7b796'; g.beginPath(); g.moveTo(78, 88); g.lineTo(128, 62); g.lineTo(178, 88); g.closePath(); g.fill(); }
-    };
-    this.facadeTex = canvasTex(makeCanvas, 256, 416, (g) => facade(g, false));
-    this.facadeGlow = canvasTex(makeCanvas, 256, 416, (g) => facade(g, true));
-  }
-
-  /* ---------- Pavimentazioni, strada d'accesso ---------- */
-  buildGrounds(asphaltTextures, seededRandom) {
-    const S = STATION, root = this.root;
-    const plane = (tex, x0, x1, z0, z1, y, tile) => {
-      const w = x1 - x0, d = z1 - z0;
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ map: repeated(tex, w / tile, d / tile), roughness: 0.92 }));
-      m.rotation.x = -Math.PI / 2;
-      m.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);
-      m.receiveShadow = true;
-      root.add(m);
-      return m;
-    };
-    plane(this.paveTex, S.cx0, S.cx1, S.courtZ0, S.courtZ1, 0.025, 6);
-    plane(this.paveTex, S.bx0, S.bx1, S.hallZ0, S.hallZ1, 0.025, 4);
-    plane(this.marbleTex, -590, -566, S.bldZ0, S.bldZ1, 0.03, 3);
-    // Strada d'accesso dalla circonvallazione esterna, con mezzeria tratteggiata e guardrail
-    const tex = asphaltTextures(seededRandom((this.world.seed ^ 0x5a7e) >>> 0), 4);
-    const x0 = S.roadX1, x1 = S.cx1;
-    const road = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, 14), new THREE.MeshStandardMaterial({ map: tex.map, normalMap: tex.normalMap, roughnessMap: tex.roughnessMap, roughness: 1 }));
-    road.rotation.x = -Math.PI / 2;
-    road.position.set((x0 + x1) / 2, 0.035, S.roadZ);
-    road.receiveShadow = true;
-    root.add(road);
-    const b = new Batch();
-    const paint = std(0xf2f2ee, { roughness: 0.6 });
-    for (let x = x0 + 4; x < x1 - 4; x += 6) b.add(paint, new THREE.PlaneGeometry(3, 0.16), x + 1.5, 0.04, S.roadZ, -Math.PI / 2, 0, 0);
-    for (const sz of [-1, 1]) b.add(paint, new THREE.PlaneGeometry(x1 - x0, 0.14), (x0 + x1) / 2, 0.04, S.roadZ + sz * 6.6, -Math.PI / 2, 0, 0);
-    const rail = std(0xb9bec4, { metalness: 0.8, roughness: 0.35 });
-    for (const sz of [-1, 1]) {
-      const z = S.roadZ + sz * 8.2;
-      b.box(rail, x1 - x0 - 8, 0.32, 0.06, (x0 + x1) / 2 + 2, 0.62, z);
-      for (let x = x0 + 4; x < x1 - 2; x += 4) b.box(this.mats.metal, 0.1, 0.7, 0.1, x, 0.35, z - sz * 0.08);
-    }
-    b.build(root);
-    // Lampioni lungo la strada (accesi la sera dalle luci condivise della città)
-    this.lamps = [];
-    for (let x = x0 + 14; x < x1; x += 28) this.addLamp(x, S.roadZ - 8.6, 0, 6.4);
-  }
-
-  addLamp(x, z, rotY = 0, h = 6) {
-    if (!this.lampBatch) {
-      this.lampBatch = new Batch();
-      this.lampGlow = new THREE.MeshStandardMaterial({ color: 0xfff6e0, emissive: 0xffd9a0, emissiveIntensity: 0.4 });
-      this.world.windowMaterials.push(this.lampGlow);
-    }
-    const b = this.lampBatch;
-    b.cyl(this.mats.dark, 0.08, 0.12, h, 8, x, h / 2, z);
-    b.box(this.mats.dark, 0.14, 0.14, 1.4, x, h, z + Math.cos(rotY) * 0.6);
-    b.box(this.lampGlow, 0.42, 0.08, 0.7, x, h - 0.08, z + Math.cos(rotY) * 1.2);
-    this.world.lampPoints.push(new THREE.Vector3(x, h - 0.4, z + Math.cos(rotY) * 1.2));
-    this.world.addStaticBox(x, h / 2, z, 0.14, h / 2, 0.14);
   }
 
   /* ---------- Binari, massicciata, traversine, catenaria, segnali ---------- */
@@ -944,6 +838,7 @@ class Station {
         b.box(this.mats.dark, 1.8, 0.45, 0.06, P.x, S.platH + 0.7, z + 0.24);
         for (const sx of [-0.8, 0.8]) b.box(this.mats.metal, 0.06, 0.45, 0.45, P.x + sx, S.platH + 0.22, z);
         this.world.addStaticBox(P.x, S.platH + 0.4, z, 0.95, 0.4, 0.3);
+        this.world.addBench('s', P.x, S.platH, S.platH + 0.49, z, Math.PI, 1.8, 'station');
         b.cyl(std(0x2f6b3f, { roughness: 0.6 }), 0.22, 0.2, 0.75, 12, P.x + 1.6, S.platH + 0.38, z);
       }
       const glassMat = new THREE.MeshPhysicalMaterial({ color: 0xbfd6e0, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.32, depthWrite: false });
@@ -1046,232 +941,16 @@ class Station {
     msign.rotation.y = Math.PI;
     root.add(msign);
     this.machineSpot = { x: -553, z: S.hallZ1 - 2.0 };
-    // Panchine nell'atrio
-    for (const x of [-604, -556]) {
+    // Panchine nell'atrio, rivolte verso i binari (quella ovest fuori dal box della biglietteria)
+    for (const x of [-596, -556]) {
       b.box(std(0x7a5a3c, { roughness: 0.6 }), 2.4, 0.08, 0.55, x, 0.48, S.hallZ0 + 7);
       b.box(this.mats.dark, 2.4, 0.5, 0.06, x, 0.75, S.hallZ0 + 7.27);
+      for (const sx of [-1.05, 1.05]) b.box(this.mats.metal, 0.06, 0.44, 0.5, x + sx, 0.22, S.hallZ0 + 7);
       this.world.addStaticBox(x, 0.4, S.hallZ0 + 7, 1.25, 0.4, 0.32);
+      this.world.addBench('s', x, 0, 0.52, S.hallZ0 + 7, Math.PI, 2.4, 'station');
     }
     for (let x = S.bx0 + 9; x < S.bx1; x += 18) this.world.lampPoints.push(new THREE.Vector3(x, 7.6, (S.hallZ0 + S.hallZ1) / 2));
     b.build(root);
-  }
-
-  /* ---------- Fabbricato viaggiatori: ali, galleria ad archi, padiglione centrale con orologio ---------- */
-  buildBuilding(signTexture) {
-    const S = STATION, root = this.root;
-    const stone = new THREE.MeshStandardMaterial({ map: repeated(this.stoneTex, 3, 3), roughness: 0.85 });
-    const facadeMat = (bays) => {
-      const m = new THREE.MeshStandardMaterial({
-        map: repeated(this.facadeTex, bays, 1), emissiveMap: repeated(this.facadeGlow, bays, 1),
-        emissive: 0xffffff, emissiveIntensity: 0, roughness: 0.85,
-      });
-      this.world.windowMaterials.push(m);
-      return m;
-    };
-    const H = 13, D = S.bldZ1 - S.bldZ0, zc = (S.bldZ0 + S.bldZ1) / 2;
-    for (const [x0, x1] of [[S.bx0, -590], [-566, S.bx1]]) {
-      const w = x1 - x0;
-      const fm = facadeMat(3);
-      const wing = new THREE.Mesh(new THREE.BoxGeometry(w, H, D), [stone, stone, stone, stone, fm, fm]);
-      wing.position.set((x0 + x1) / 2, H / 2, zc);
-      wing.castShadow = wing.receiveShadow = true;
-      root.add(wing);
-      this.world.collidables.push(wing);
-      this.world.addStaticBox((x0 + x1) / 2, H / 2, zc, w / 2, H / 2, D / 2);
-    }
-    const b = new Batch();
-    const corn = std(0xc9b992, { roughness: 0.8 });
-    b.box(corn, S.bx1 - S.bx0 + 0.8, 0.6, D + 0.8, (S.bx0 + S.bx1) / 2, H + 0.3, zc);
-    // Zoccolo solo sotto le due ali: nella galleria d'ingresso (sotto le arcate) si cammina sul pavimento, senza gradino finto
-    for (const [x0, x1] of [[S.bx0 - 0.15, -590], [-566, S.bx1 + 0.15]]) b.box(corn, x1 - x0, 0.5, D + 0.3, (x0 + x1) / 2, 0.25, zc);
-    // Padiglione centrale sopra la galleria
-    const px0 = -592, px1 = -564, pz0 = S.bldZ0 - 1, pz1 = S.bldZ1 + 1, py0 = 8, py1 = 22;
-    const pav = new THREE.Mesh(new THREE.BoxGeometry(px1 - px0, py1 - py0, pz1 - pz0), stone);
-    pav.position.set((px0 + px1) / 2, (py0 + py1) / 2, (pz0 + pz1) / 2);
-    pav.castShadow = pav.receiveShadow = true;
-    root.add(pav);
-    b.box(corn, px1 - px0 + 1, 0.7, pz1 - pz0 + 1, (px0 + px1) / 2, py1 + 0.35, (pz0 + pz1) / 2);
-    // Attico con l'orologio
-    b.box(corn, 12, 4.4, 2.2, -578, py1 + 2.9, pz1 - 1.1);
-    b.box(corn, 13, 0.5, 2.6, -578, py1 + 5.2, pz1 - 1.1);
-    // Galleria: soffitto, arcate a sud e a nord con i pilastri (collider)
-    b.box(std(0xe9e2d2, { roughness: 0.9 }), 24, 0.3, D, -578, 7.85, zc);
-    const arcade = new THREE.Shape();
-    arcade.moveTo(-12, 8); arcade.lineTo(12, 8); arcade.lineTo(12, 4.5); arcade.lineTo(10.5, 4.5);
-    arcade.absarc(7.5, 4.5, 3, 0, Math.PI, false);
-    arcade.lineTo(3, 4.5);
-    arcade.absarc(0, 4.5, 3, 0, Math.PI, false);
-    arcade.lineTo(-4.5, 4.5);
-    arcade.absarc(-7.5, 4.5, 3, 0, Math.PI, false);
-    arcade.lineTo(-12, 4.5);
-    arcade.closePath();
-    for (const fz of [pz1 - 0.6, pz0 + 0.6]) {
-      const geo = new THREE.ExtrudeGeometry(arcade, { depth: 1.2, bevelEnabled: false, curveSegments: 16 });
-      geo.translate(0, 0, -0.6);
-      const m = new THREE.Mesh(geo, stone);
-      m.position.set(-578, 0, fz);
-      m.castShadow = m.receiveShadow = true;
-      root.add(m);
-      for (const px of [-11.25, -3.75, 3.75, 11.25]) {
-        b.box(stone, 1.5, 4.5, 1.2, -578 + px, 2.25, fz, 0, [1, 2]);
-        b.box(corn, 1.8, 0.35, 1.5, -578 + px, 4.45, fz);
-        b.box(corn, 1.8, 0.3, 1.5, -578 + px, 0.15, fz);
-        this.world.addStaticBox(-578 + px, 2.25, fz, 0.75, 2.25, 0.6);
-      }
-    }
-    // Lampadari della galleria
-    this.hallLamp = new THREE.MeshStandardMaterial({ color: 0xfff4dc, emissive: 0xffd9a0, emissiveIntensity: 0.6 });
-    this.world.windowMaterials.push(this.hallLamp);
-    for (const x of [-585, -571]) {
-      b.cyl(this.mats.dark, 0.02, 0.02, 2.2, 4, x, 6.6, zc);
-      b.add(this.hallLamp, new THREE.SphereGeometry(0.5, 16, 10), x, 5.3, zc);
-      this.world.lampPoints.push(new THREE.Vector3(x, 5.0, zc));
-    }
-    // Insegna con il nome della stazione e indicazioni
-    const nameSign = new THREE.Mesh(new THREE.PlaneGeometry(24, 1.4), new THREE.MeshBasicMaterial({ map: signTexture(this.name.toUpperCase(), '#1b2c4a', 'rgba(244,238,224,0.98)'), toneMapped: false }));
-    nameSign.position.set(-578, 9.0, pz1 + 0.03);
-    root.add(nameSign);
-    const sign = (text, w, x, y, z, ry, col = '#ffffff', bg = 'rgba(18,52,122,0.98)') => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, w * 0.18), new THREE.MeshBasicMaterial({ map: signTexture(text, col, bg), toneMapped: false }));
-      m.position.set(x, y, z);
-      m.rotation.y = ry;
-      root.add(m);
-    };
-    sign('↑ BINARI · PLATFORMS', 4.2, -578, 6.6, S.bldZ0 + 0.9, 0);
-    sign('↓ USCITA · TAXI · EXIT', 4.2, -578, 6.6, S.bldZ1 - 0.9, Math.PI);
-    // Finestrone termale ad arco con vetrata (illuminata la sera)
-    const winShape = new THREE.Shape();
-    winShape.moveTo(-7, 10.2); winShape.lineTo(7, 10.2); winShape.lineTo(7, 13); winShape.absarc(0, 13, 7, 0, Math.PI, false); winShape.lineTo(-7, 10.2);
-    const winGeo = new THREE.ShapeGeometry(winShape, 24);
-    const uv = winGeo.attributes.uv;
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) + 7) / 14, (uv.getY(i) - 10.2) / 9.8);
-    const winTex = canvasTex(this.tools.makeCanvas, 256, 192, (g) => {
-      g.fillStyle = '#26394a'; g.fillRect(0, 0, 256, 192);
-      g.strokeStyle = '#efe6d2'; g.lineWidth = 4;
-      for (let x = 0; x <= 256; x += 32) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 192); g.stroke(); }
-      for (let y = 0; y <= 192; y += 48) { g.beginPath(); g.moveTo(0, y); g.lineTo(256, y); g.stroke(); }
-    });
-    winTex.wrapS = winTex.wrapT = THREE.ClampToEdgeWrapping;
-    winTex.repeat.set(1, 1);
-    const winGlow = canvasTex(this.tools.makeCanvas, 256, 192, (g) => {
-      g.fillStyle = '#ffd39a'; g.fillRect(0, 0, 256, 192);
-      g.strokeStyle = '#000'; g.lineWidth = 4;
-      for (let x = 0; x <= 256; x += 32) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 192); g.stroke(); }
-      for (let y = 0; y <= 192; y += 48) { g.beginPath(); g.moveTo(0, y); g.lineTo(256, y); g.stroke(); }
-    });
-    winGlow.wrapS = winGlow.wrapT = THREE.ClampToEdgeWrapping;
-    const winMat = new THREE.MeshStandardMaterial({ map: winTex, emissiveMap: winGlow, emissive: 0xffffff, emissiveIntensity: 0, roughness: 0.2, metalness: 0.3 });
-    this.world.windowMaterials.push(winMat);
-    const win = new THREE.Mesh(winGeo, winMat);
-    win.position.set(-578, 0, pz1 + 0.03);
-    root.add(win);
-    const ring = new THREE.Shape();
-    ring.moveTo(-7.6, 10); ring.lineTo(7.6, 10); ring.lineTo(7.6, 13); ring.absarc(0, 13, 7.6, 0, Math.PI, false); ring.lineTo(-7.6, 10);
-    const hole = new THREE.Path();
-    hole.moveTo(-7, 10.2); hole.lineTo(7, 10.2); hole.lineTo(7, 13); hole.absarc(0, 13, 7, 0, Math.PI, false); hole.lineTo(-7, 10.2);
-    ring.holes.push(hole);
-    const ringGeo = new THREE.ExtrudeGeometry(ring, { depth: 0.35, bevelEnabled: false, curveSegments: 24 });
-    const frame = new THREE.Mesh(ringGeo, corn);
-    frame.position.set(-578, 0, pz1 - 0.1);
-    frame.castShadow = true;
-    root.add(frame);
-    // Orologio dell'attico (lancette mosse dall'ora di gioco)
-    const dial = canvasTex(this.tools.makeCanvas, 256, 256, (g) => {
-      g.fillStyle = '#f6f1e4'; g.beginPath(); g.arc(128, 128, 126, 0, Math.PI * 2); g.fill();
-      g.strokeStyle = '#1d1d1f'; g.lineWidth = 6; g.stroke();
-      g.fillStyle = '#1d1d1f';
-      for (let i = 0; i < 60; i++) {
-        const a = (i / 60) * Math.PI * 2, big = i % 5 === 0;
-        g.save(); g.translate(128, 128); g.rotate(a); g.fillRect(-(big ? 4 : 1.5), -118, big ? 8 : 3, big ? 22 : 9); g.restore();
-      }
-    });
-    dial.wrapS = dial.wrapT = THREE.ClampToEdgeWrapping;
-    dial.repeat.set(1, 1);
-    const clockZ = pz1 + 0.02;
-    const face = new THREE.Mesh(new THREE.CircleGeometry(1.7, 40), new THREE.MeshStandardMaterial({ map: dial, roughness: 0.4, emissive: 0x3a3428, emissiveIntensity: 0 }));
-    this.world.windowMaterials.push(face.material);
-    face.position.set(-578, py1 + 2.9, clockZ);
-    root.add(face);
-    const handMat = std(0x111111, { roughness: 0.4, metalness: 0.4 });
-    const mk = (len, w) => { const g = new THREE.BoxGeometry(w, len, 0.04); g.translate(0, len / 2 - 0.15, 0); return new THREE.Mesh(g, handMat); };
-    this.hourHand = mk(1.0, 0.12);
-    this.minHand = mk(1.45, 0.07);
-    for (const h of [this.hourHand, this.minHand]) { h.position.set(-578, py1 + 2.9, clockZ + 0.04); root.add(h); }
-    this.minHand.position.z += 0.03;
-    b.build(root);
-  }
-
-  /* ---------- Piazzale: rotonda, taxi, autonoleggio, alberi, lampioni ---------- */
-  buildForecourt(signTexture) {
-    const S = STATION, root = this.root, world = this.world;
-    const b = new Batch();
-    // Rotonda con aiuola fiorita e pennoni
-    const rc = { x: -575, z: -139 };
-    const kerb = std(0xd6d2c8, { roughness: 0.8 });
-    b.cyl(kerb, 5.6, 5.6, 0.3, 40, rc.x, 0.15, rc.z);
-    b.cyl(std(0x4f7d3a, { roughness: 1 }), 5.3, 5.3, 0.06, 40, rc.x, 0.31, rc.z);
-    const flowerCols = [0xd23a4a, 0xf2c94c, 0xf5f5f5, 0x9b59b6];
-    for (let i = 0; i < 60; i++) {
-      const a = i * 2.39996, r = 1.2 + (i % 7) * 0.55;
-      b.add(std(flowerCols[i % 4], { roughness: 0.8 }), new THREE.SphereGeometry(0.16, 6, 5), rc.x + Math.cos(a) * r, 0.42, rc.z + Math.sin(a) * r);
-    }
-    for (const a of [0, 2.1, 4.2]) b.cyl(this.mats.metal, 0.07, 0.09, 9, 8, rc.x + Math.cos(a) * 1.0, 4.8, rc.z + Math.sin(a) * 1.0);
-    world.addStaticBox(rc.x, 0.5, rc.z, 4.1, 0.5, 3.0);
-    world.addStaticBox(rc.x, 0.5, rc.z, 3.0, 0.5, 4.1);
-    // Bandiere sui pennoni (colori della città)
-    const flagCols = [[0x009246, 0xffffff, 0xce2b37], [0x1d4ea0, 0xffd200, 0x1d4ea0], [0xffffff, 0x1d4ea0, 0xce2b37]];
-    [0, 2.1, 4.2].forEach((a, i) => {
-      flagCols[i].forEach((c, k) => b.box(std(c, { roughness: 0.9 }), 0.02, 0.9, 0.5, rc.x + Math.cos(a) * 1.0, 8.6, rc.z + Math.sin(a) * 1.0 + 0.3 + k * 0.5));
-    });
-    // Posteggio taxi davanti alla galleria
-    const yellow = std(0xf2c200, { roughness: 0.6 });
-    for (let i = 0; i < 3; i++) b.add(yellow, new THREE.PlaneGeometry(2.4, 0.14), -560 + i * 6, 0.04, S.courtZ0 + 6, -Math.PI / 2, 0, 0);
-    const taxiSign = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.5), new THREE.MeshBasicMaterial({ map: signTexture('TAXI', '#111111', 'rgba(242,194,0,0.98)'), toneMapped: false, side: THREE.DoubleSide }));
-    taxiSign.position.set(-563, 3.0, S.courtZ0 + 3.2);
-    root.add(taxiSign);
-    b.cyl(this.mats.metal, 0.05, 0.05, 3, 8, -563, 1.5, S.courtZ0 + 3.2);
-    world.addStaticBox(-563, 1.5, S.courtZ0 + 3.2, 0.08, 1.5, 0.08);
-    // Autonoleggio: chiosco vetrato con impiegato e stalli dei veicoli a noleggio
-    const kx0 = S.cx0 + 2, kx1 = S.cx0 + 9, kz0 = S.courtZ0 + 4, kz1 = S.courtZ0 + 12;
-    const kwall = std(0xf4f2ec, { roughness: 0.5 });
-    const kglass = new THREE.MeshPhysicalMaterial({ color: 0xcfe4ec, roughness: 0.05, transparent: true, opacity: 0.35, depthWrite: false });
-    b.box(kwall, kx1 - kx0, 3, 0.2, (kx0 + kx1) / 2, 1.5, kz0);
-    b.box(kwall, kx1 - kx0, 3, 0.2, (kx0 + kx1) / 2, 1.5, kz1);
-    b.box(kwall, 0.2, 3, kz1 - kz0, kx0, 1.5, (kz0 + kz1) / 2);
-    b.box(std(0x1f6f5c, { roughness: 0.5 }), 0.3, 1.05, kz1 - kz0, kx1, 0.52, (kz0 + kz1) / 2);
-    b.box(kglass, 0.05, 1.9, kz1 - kz0, kx1, 2.0, (kz0 + kz1) / 2);
-    b.box(std(0x1f6f5c, { roughness: 0.5 }), kx1 - kx0 + 0.8, 0.25, kz1 - kz0 + 0.8, (kx0 + kx1) / 2, 3.1, (kz0 + kz1) / 2);
-    world.addStaticBox((kx0 + kx1) / 2, 1.5, (kz0 + kz1) / 2, (kx1 - kx0) / 2 + 0.15, 1.5, (kz1 - kz0) / 2);
-    const rsign = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 0.7), new THREE.MeshBasicMaterial({ map: signTexture('AUTONOLEGGIO · RENT A CAR', '#ffffff', 'rgba(31,111,92,0.98)'), toneMapped: false }));
-    rsign.position.set(kx1 + 0.42, 3.6, (kz0 + kz1) / 2);
-    rsign.rotation.y = Math.PI / 2;
-    root.add(rsign);
-    this.rentalSpot = { x: kx1 + 1.5, z: (kz0 + kz1) / 2 };
-    this.rentalClerk = { x: kx1 - 1.2, z: (kz0 + kz1) / 2, ry: Math.PI / 2 };
-    const white = std(0xf2f2ee, { roughness: 0.6 });
-    this.rentalBays = [];
-    for (let i = 0; i < 4; i++) {
-      const z = S.courtZ0 + 17 + i * 4.4;
-      b.add(white, new THREE.PlaneGeometry(5.4, 0.12), S.cx0 + 6, 0.04, z - 2.2, -Math.PI / 2, 0, 0);
-      this.rentalBays.push({ x: S.cx0 + 6, z, heading: Math.PI / 2 });
-    }
-    b.add(white, new THREE.PlaneGeometry(5.4, 0.12), S.cx0 + 6, 0.04, S.courtZ0 + 17 + 4 * 4.4 - 2.2, -Math.PI / 2, 0, 0);
-    // Alberi lungo il bordo sud del piazzale e lungo la strada
-    const trunk = std(0x5a3f2c, { roughness: 1 }), leaf = std(0x4f7d3a, { roughness: 1, flatShading: true });
-    const tree = (x, z, s = 1) => {
-      b.cyl(trunk, 0.18 * s, 0.26 * s, 3.4 * s, 6, x, 1.7 * s, z);
-      b.add(leaf, new THREE.IcosahedronGeometry(2.1 * s, 1), x, 4.6 * s, z);
-      world.addStaticBox(x, 1.7, z, 0.3, 1.7, 0.3);
-    };
-    for (let x = S.cx0 + 4; x < S.cx1 - 2; x += 11) tree(x, S.courtZ1 - 1.5, 0.9 + ((x * 7) % 3) * 0.08);
-    for (let x = S.roadX1 + 10; x < S.cx1 - 6; x += 18) tree(x, S.roadZ + 11, 1.0);
-    // Lampioni del piazzale
-    for (const [x, z] of [[S.cx0 + 12, S.courtZ1 - 5], [-596, S.courtZ1 - 5], [-560, S.courtZ1 - 5], [S.cx1 - 6, S.courtZ1 - 5], [-602, S.courtZ0 + 3], [-552, S.courtZ0 + 3]]) this.addLamp(x, z, Math.PI, 7);
-    b.build(root);
-    this.lampBatch.build(root);
-    // Street food sul piazzale (bancone verso il fabbricato) e destinazione per il taxi
-    world.addFoodTruck(S.cx1 - 14, S.courtZ1 - 8, Math.PI, 'stazione');
-    this.taxiDoor = { id: 'station', type: 'station', name: this.name, x: -566, z: S.roadZ + 4, nx: 0, nz: 1 };
   }
 
   /* ---------- Galleria d'imbocco a nord (oltre il confine giocabile) ---------- */
@@ -1304,6 +983,7 @@ class Station {
     this.boardTex = new THREE.CanvasTexture(this.boardCanvas);
     this.boardTex.colorSpace = THREE.SRGBColorSpace;
     this.boardTex.anisotropy = 4;
+    if (this.outBoard) { this.outBoard.map = this.boardTex; this.outBoard.needsUpdate = true; } // totem del piazzale
     const bm = new THREE.MeshBasicMaterial({ map: this.boardTex, toneMapped: false });
     const frame = std(0x1b1e24, { roughness: 0.5, metalness: 0.5 });
     const bz = S.hallZ0 + 1.4, by = 6.1;
@@ -1363,7 +1043,6 @@ class Station {
     };
     const uniform = { shirt: 0x1d3f7a, pants: 0x1a1d24 };
     for (const c of this.clerkSpots) add(uniform, c.x, 0, c.z, c.ry, 'auto', false);
-    add({ shirt: 0x1f6f5c, pants: 0x22252a }, this.rentalClerk.x, 0, this.rentalClerk.z, this.rentalClerk.ry, 'auto', false);
     const suitcase = std(0x2b3a55, { roughness: 0.5 }), suitcase2 = std(0x7a2a2a, { roughness: 0.5 });
     const b = new Batch();
     for (let i = 0; i < 12; i++) {
@@ -1380,9 +1059,43 @@ class Station {
       const x = S.x - 10 + rng() * 20, z = S.hallZ0 + 4 + rng() * 6;
       add({}, x, 0, z, Math.PI + (rng() - 0.5) * 0.6, i % 4 === 0 ? 'phone' : 'auto');
     }
+    this.seatBenchPassengers();
     b.build(this.root);
     // Capotreno: si sposta sulla banchina del treno in partenza e fischia prima della chiusura delle porte
     this.conductor = add({ shirt: 0x223a66, pants: 0x1a1d24, cap: 0x8a1020 }, -9000, 0, -9000, 0, 'auto', false);
+  }
+
+  /**
+   * Viaggiatori seduti sulle panchine di banchine e atrio, a posti fissi (uguali per tutti i giocatori della stanza).
+   * I posti su cui sta in piedi qualcuno restano occupati: nessuno ci si siede addosso.
+   */
+  seatBenchPassengers() {
+    const benches = (this.world.benches || []).filter((bn) => bn.place === 'station' && !bn.local); // quelle del piazzale hanno la loro folla
+    const standing = this.people.map((q) => q.p.position);
+    for (const bn of benches) {
+      bn.seats.forEach((seat, i) => {
+        const p = benchSeatPoint(bn, i, 0);
+        if (standing.some((q) => Math.hypot(q.x - p.x, q.z - p.z) < 0.6 && Math.abs(q.y - bn.gy) < 0.6)) seat.npc = true;
+      });
+    }
+    const r = this.benchRng;
+    const seatNpc = (bn, i) => {
+      if (!bn.seats[i] || bn.seats[i].npc) return;
+      bn.seats[i].npc = true;
+      const p = benchSeatPoint(bn, i);
+      const person = makePerson({ ...randomLook(r), height: 1.6 + r() * 0.22 });
+      person.position.set(p.x, bn.y + 0.05 - person.userData.hipHeight, p.z);
+      person.rotation.y = bn.f;
+      person.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+      this.root.add(person);
+      this.people.push({ p: person, anim: new HumanAnimator(person), state: 'sit', phase: r() * 10 });
+    };
+    benches.forEach((bn, k) => {
+      if (bn.len > 2) { seatNpc(bn, k % 2 ? 0 : bn.seats.length - 1); return; } // atrio: un posto all'estremità
+      const row = Math.floor(k / 3) % 3; // banchina
+      if (k % 3 === 0) seatNpc(bn, row);
+      else if (k % 3 === 2) seatNpc(bn, 2 - row);
+    });
   }
 
   /* =====================================================================
@@ -1402,6 +1115,29 @@ class Station {
   }
 
   /** Prossime partenze dal minuto assoluto `now` (compresa quella in imbarco e quella appena partita). */
+  /** Tutte le corse di un giorno (0 = il primo) per i quadri dell'orario: { time, code, city, track }. */
+  daySlots(day, kind) {
+    const out = [], n = 1440 / SLOT_MIN;
+    for (let s = day * n; s < (day + 1) * n; s++) {
+      const d = this.slot(s), o = kind === 'arr' ? slotInfo(this.cityId, s + 50021) : d;
+      out.push({ time: clockOf(kind === 'arr' ? d.dep - DWELL_MIN : d.dep), code: d.code, city: destLabel(o), track: d.track + 1 });
+    }
+    return out;
+  }
+
+  /**
+   * Prossimi arrivi: ogni partenza nasce da un treno che arriva DWELL_MIN minuti prima, sullo stesso binario, da
+   * un'altra città (origin, sempre la stessa per quell'orario).
+   */
+  arrivals(now, n = 6) {
+    const out = [];
+    for (let s = Math.ceil((now - 1 + DWELL_MIN) / SLOT_MIN); out.length < n; s++) {
+      const d = this.slot(s);
+      out.push({ ...d, num: d.num + 1, arr: d.dep - DWELL_MIN, origin: slotInfo(this.cityId, s + 50021) });
+    }
+    return out;
+  }
+
   departures(now, n = 7) {
     const out = [];
     for (let s = Math.ceil((now - 1) / SLOT_MIN); out.length < n; s++) out.push(this.slot(s));
@@ -1581,9 +1317,8 @@ class Station {
     if (this.onSilence) this.onSilence();
   }
 
-  drawBoard(now, g) {
-    const c = this.boardCanvas, ctx = c.getContext('2d');
-    const W = c.width, H = c.height;
+  /** Tabellone di partenze ('dep') o arrivi ('arr') su canvas: atrio e totem del piazzale. */
+  paintBoard(ctx, W, H, kind, list, now, ticket = null) {
     const font = (w, s) => `${w} ${s}px Inter, Arial, sans-serif`;
     ctx.fillStyle = '#06122e';
     ctx.fillRect(0, 0, W, H);
@@ -1593,7 +1328,7 @@ class Station {
     ctx.textAlign = 'left';
     ctx.fillStyle = '#ffd200';
     ctx.font = font(800, 40);
-    ctx.fillText(tr('PARTENZE'), 22, 37);
+    ctx.fillText(tr(kind === 'arr' ? 'ARRIVI' : 'PARTENZE'), 22, 37);
     ctx.fillStyle = '#d6e3ff';
     ctx.font = font(600, 22);
     ctx.fillText(this.name, 300, 38);
@@ -1605,29 +1340,29 @@ class Station {
     ctx.textAlign = 'left';
     ctx.fillStyle = '#7fa8ff';
     ctx.font = font(700, 19);
-    [tr('ORA'), tr('TRENO'), tr('DESTINAZIONE'), tr('BIN.'), tr('STATO')].forEach((h, i) => ctx.fillText(h, cols[i], 94));
-    const list = this.departures(now, 6);
-    const ticket = g.state && g.state.ticket;
+    [tr('ORA'), tr('TRENO'), tr(kind === 'arr' ? 'PROVENIENZA' : 'DESTINAZIONE'), tr('BIN.'), tr('STATO')].forEach((h, i) => ctx.fillText(h, cols[i], 94));
     const blink = Math.floor(now * 2) % 2 === 0;
     list.forEach((d, i) => {
       const y = 132 + i * 62;
       ctx.fillStyle = i % 2 ? '#0a1a40' : '#081634';
       ctx.fillRect(0, y - 29, W, 60);
       if (ticket && ticket.slot === d.s && ticket.to === d.dest) { ctx.fillStyle = 'rgba(255,210,0,0.16)'; ctx.fillRect(0, y - 29, W, 60); }
-      const rel = now - d.dep;
+      const at = kind === 'arr' ? d.arr : d.dep, rel = now - at;
       let note = tr('IN ORARIO'), col = '#ffffff';
-      if (rel >= 0) { note = tr('PARTITO'); col = '#9aa7c2'; }
+      if (kind === 'arr') {
+        if (rel >= 0) { note = tr('ARRIVATO'); col = '#9aa7c2'; } else if (rel >= -(ARRIVE_LEAD - DWELL_MIN)) { note = tr('IN ARRIVO'); col = '#ffb547'; }
+      } else if (rel >= 0) { note = tr('PARTITO'); col = '#9aa7c2'; }
       else if (rel >= -DWELL_MIN) { note = tr('IMBARCO'); col = blink ? '#4dff88' : '#1f9c50'; }
       else if (rel >= -ARRIVE_LEAD) { note = tr('IN ARRIVO'); col = '#ffb547'; }
       ctx.font = font(700, 30);
       ctx.fillStyle = '#ffd200';
-      ctx.fillText(clockOf(d.dep), cols[0], y);
+      ctx.fillText(clockOf(at), cols[0], y);
       ctx.font = font(700, 24);
       ctx.fillStyle = '#ffffff';
       ctx.fillText(`${d.code} ${d.num}`, cols[1], y);
       ctx.font = font(700, 28);
       ctx.fillStyle = '#ffd200';
-      let label = destLabel(d).toUpperCase();
+      let label = destLabel(kind === 'arr' ? d.origin : d).toUpperCase();
       while (ctx.measureText(label).width > 450 && label.length > 4) label = label.slice(0, -2);
       ctx.fillText(label, cols[2], y);
       ctx.font = font(800, 32);
@@ -1637,6 +1372,13 @@ class Station {
       ctx.fillStyle = col;
       ctx.fillText(note, cols[4], y);
     });
+  }
+
+  drawBoard(now, g) {
+    const c = this.boardCanvas, ctx = c.getContext('2d');
+    const W = c.width, H = c.height;
+    const font = (w, s) => `${w} ${s}px Inter, Arial, sans-serif`;
+    this.paintBoard(ctx, W, H, 'dep', this.departures(now, 6), now, g.state && g.state.ticket);
     this.boardTex.needsUpdate = true;
     // Display di banchina: prossima partenza da quel binario
     for (const disp of this.platDisplays) {

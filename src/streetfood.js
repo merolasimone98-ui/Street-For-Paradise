@@ -648,7 +648,8 @@ export function openFoodTruck(game, truck) {
   };
   const buy = (id, here) => {
     const it = dishInfo(id);
-    if (here && (game.drinking || game.driving)) { game.toast('Finisci prima quello che stai facendo.', 2000); return; }
+    const why = here ? game.meal.whyNot(id) : '';
+    if (why) { game.toast(why, 2000); return; }
     if (!st.payWith(it.price, d.payMethod)) {
       game.toast(d.payMethod === 'card' ? 'Saldo del conto insufficiente.' : 'Non hai abbastanza contanti.');
       return;
@@ -658,7 +659,7 @@ export function openFoodTruck(game, truck) {
     st.stats.streetFood = (st.stats.streetFood || 0) + 1;
     if (here) {
       d.close();
-      game.startEating({ name: it.name, heal: it.heal, stamina: it.stamina || 0, happy: it.happy || 0, color: it.color });
+      game.startEating({ id, name: it.name, heal: it.heal, stamina: it.stamina || 0, happy: it.happy || 0 });
     } else {
       st.addItem(it.itemId, 1);
       game.toast(`Da asporto: ${it.name} nell'inventario [TAB]`, 2400);

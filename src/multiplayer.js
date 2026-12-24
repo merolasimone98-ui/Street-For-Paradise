@@ -1,13 +1,23 @@
-// Multiplayer Free-Roam con Codice Stanza: PeerJS (WebRTC) caricato da CDN, rete a stella Host → Client (2-8 giocatori).
+// Multiplayer Free-Roam con Codice Stanza: PeerJS (WebRTC) caricato da CDN, rete a stella Host → Client (2-20 giocatori).
 // Il servizio vive per tutta la sessione dell'app: sopravvive ai cambi di città, ai viaggi e al ritorno al menu principale.
 // Se PeerJS non si carica o la connessione cade, la partita in singolo continua senza errori.
-// L'host fa da ripetitore: riceve stato, chat e clacson di ogni ospite e li inoltra agli altri.
+// L'host fa da ripetitore: riceve stato, chat e clacson di ogni ospite e li inoltra agli altri. Con molti giocatori lo stato
+// parte a pacchetti (uno per ospite ogni ~50 ms) e chi è lontano o in un'altra zona arriva più di rado (interesse per distanza).
+// Gli eventi di gioco ('ev': ristorante, taxi condiviso, sfide sportive) passano dall'host verso i destinatari scelti.
 // Parte 3D (avatar, veicoli, targhette, fumetti) in remoteplayers.js; pannello e chat in mpui.js.
 
 import { currentUser, accountTag } from './auth.js';
 import { lobby, COUNTRIES, countryOf } from './lobby.js';
-export const MP_MAX_PLAYERS = 8;
+export const MP_MAX_PLAYERS = 20;
 export const MP_SEND_HZ = 15;
+/** Frequenza di invio dello stato: 15 Hz fino a 8 giocatori, 12 Hz fino a 14, 10 Hz oltre (rete a stella fino a 20). */
+export function mpSendHz(players) {
+  return players > 14 ? 10 : players > 8 ? 12 : MP_SEND_HZ;
+}
+/** Ritardo dell'interpolazione (ms): sempre almeno due pacchetti nel buffer anche a frequenza ridotta. */
+export function mpInterpDelay(players) {
+  return Math.max(150, Math.round(2200 / mpSendHz(players)));
+}
 export const MP_CHAT_MAX = 120;
 export const MP_NAME_MAX = 16;
 // Case degli amici nati nella città della stanza: una per ospite (l'host ha la sua casa di famiglia)
@@ -15,7 +25,7 @@ export const MP_HOME_SLOTS = MP_MAX_PLAYERS - 1;
 // Posti dei passeggeri: 1 = accanto al guidatore (o dietro al pilota in sella), 2-3 = sedili posteriori
 export const MP_SEATS_MAX = 3;
 
-const PROTO = 2;
+const PROTO = 3; // 3: stanze da 20, stato a pacchetti ('S'), eventi di gioco ('ev')
 export const MP_PROTO = PROTO;
 // Prefisso degli id PeerJS: il codice SFP-4821 diventa «street-for-paradise-room-4821» sul server di segnalazione
 export const PEER_PREFIX = 'street-for-paradise-room-';
@@ -26,6 +36,16 @@ const PEERJS_URLS = [
   'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js',
 ];
 const KEEPALIVE_MS = 1000;
+// Inoltro dello stato dall'host: pacchetti ogni RELAY_MS; chi è lontano (oltre RELAY_NEAR m), in un altro edificio
+// o in un'altra città riceve gli aggiornamenti più di rado (bastano per minimappa e mappa)
+const RELAY_MS = 50;
+const RELAY_BATCH = 24;
+const RELAY_NEAR = 320;
+const RELAY_FAR_MS = 250;
+const RELAY_AREA_MS = 500;
+const RELAY_WORLD_MS = 1000;
+const EVENT_MAX_JSON = 2000;
+const EVENT_RATE = 40; // eventi al secondo per ospite (oltre si scartano)
 const TIMEOUT_MS = 15000;
 const CONNECT_TIMEOUT_MS = 15000;
 const CLOCK_EVERY_MS = 4000;
@@ -127,6 +147,23 @@ function parkedMsg(msg) {
 function send(conn, msg) {
   if (!conn || !conn.open) return;
   try { conn.send(msg); } catch (e) { /* connessione in chiusura */ }
+}
+
+/** Tipo di un evento di gioco: poche lettere minuscole. */
+function cleanKind(k) {
+  return typeof k === 'string' && /^[a-z]{2,12}$/.test(k) ? k : null;
+}
+
+/** Dati di un evento: solo un oggetto JSON piccolo (copiato: niente prototipi o funzioni). */
+function cleanData(d) {
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return null;
+  try {
+    const s = JSON.stringify(d);
+    if (!s || s.length > EVENT_MAX_JSON) return null;
+    return JSON.parse(s);
+  } catch (e) {
+    return null;
+  }
 }
 
 function closeSoon(conn) {
@@ -272,11 +309,14 @@ class MultiplayerService {
     this.lastChatAt = 0;
     this.lastClock = 0;
     this.timer = null;
+    this.relayTimer = null;
+    this.relayQ = []; // stati da inoltrare agli ospiti (host)
+    this.relayStart = 0;
     this.joinFromMenu = false; // l'ospite ha chiesto di entrare dal menu principale
     window.addEventListener('pagehide', () => { if (this.role) this.leave('closed'); });
   }
 
-  /* ---------- Eventi: 'status' | 'roster' | 'chat' | 'world' | 'clock' | 'horn' | 'parked' | 'left' ---------- */
+  /* ---------- Eventi: 'status' | 'roster' | 'chat' | 'world' | 'clock' | 'horn' | 'parked' | 'left' | 'event' ---------- */
   on(ev, fn) {
     (this.handlers[ev] || (this.handlers[ev] = new Set())).add(fn);
     return () => this.handlers[ev].delete(fn);
@@ -580,8 +620,20 @@ class MultiplayerService {
     switch (msg.t) {
       case 's':
         this.pushState(rec, msg);
-        this.broadcast({ ...msg, id }, id);
+        this.queueRelay({ ...msg, id });
         break;
+      case 'ev': {
+        // Evento di gioco di un ospite: consegnato ai destinatari scelti (o a tutti), host compreso
+        const t0 = now();
+        if (!rec.evT || t0 - rec.evT > 1000) { rec.evT = t0; rec.evN = 0; }
+        if (++rec.evN > EVENT_RATE) break;
+        const k = cleanKind(msg.k);
+        const d = cleanData(msg.d);
+        if (!k || !d) break;
+        const to = Array.isArray(msg.to) ? msg.to.map((x) => safeId(x, 8)).filter(Boolean).slice(0, MP_MAX_PLAYERS) : null;
+        this.deliverEvent(id, k, d, to);
+        break;
+      }
       case 'chat': {
         const text = cleanText(msg.text, MP_CHAT_MAX);
         if (!text) break;
@@ -648,6 +700,83 @@ class MultiplayerService {
   broadcast(msg, except = null) {
     if (this.role !== 'host') return;
     for (const rec of this.peers.values()) if (rec.id !== except && rec.conn) send(rec.conn, msg);
+  }
+
+  /* ---------- Inoltro dello stato a pacchetti con gestione dell'interesse (host) ---------- */
+  queueRelay(msg) {
+    if (this.role !== 'host') return;
+    const t = now();
+    if (!this.relayQ.length) this.relayStart = t;
+    this.relayQ.push(msg);
+    // Anche con la scheda in secondo piano (timer rallentati) i messaggi in arrivo fanno partire i pacchetti
+    if (t - this.relayStart >= RELAY_MS || this.relayQ.length >= RELAY_BATCH * 2) this.flushRelay();
+  }
+
+  flushRelay() {
+    if (this.role !== 'host' || !this.relayQ.length) return;
+    const q = this.relayQ;
+    this.relayQ = [];
+    const t = now();
+    for (const rec of this.peers.values()) {
+      if (!rec.conn || !rec.conn.open) continue;
+      const at = rec.relayAt || (rec.relayAt = new Map());
+      const list = [];
+      for (const m of q) {
+        if (m.id === rec.id) continue;
+        const gap = this.relayGap(rec.last, m, rec.id);
+        if (gap > 0) {
+          const last = at.get(m.id) || 0;
+          if (t - last < gap) continue;
+        }
+        at.set(m.id, t);
+        list.push(m);
+      }
+      for (let i = 0; i < list.length; i += RELAY_BATCH) {
+        const part = list.slice(i, i + RELAY_BATCH);
+        send(rec.conn, part.length === 1 ? { t: 's', ...part[0] } : { t: 'S', l: part });
+      }
+    }
+  }
+
+  /**
+   * Ogni quanto (ms) inoltrare lo stato m all'ospite il cui ultimo stato è `tl`: 0 = sempre (vicino, stessa zona,
+   * passeggero dell'uno o dell'altro), di più se è lontano, in un altro edificio o in un'altra città.
+   */
+  relayGap(tl, m, targetId) {
+    if (!tl || !m) return 0;
+    if ((m.ps && m.ps.d === targetId) || (tl.ps && tl.ps.d === m.id) || (m.tr && m.tr.d === targetId) || (tl.tr && tl.tr.d === m.id)) return 0;
+    if (m.w !== tl.w) return RELAY_WORLD_MS;
+    if (m.a !== tl.a) return RELAY_AREA_MS;
+    const ax = Number(m.x), az = Number(m.z), bx = Number(tl.x), bz = Number(tl.z);
+    if (!Number.isFinite(ax) || !Number.isFinite(az) || !Number.isFinite(bx) || !Number.isFinite(bz)) return 0;
+    return Math.hypot(ax - bx, az - bz) > RELAY_NEAR ? RELAY_FAR_MS : 0;
+  }
+
+  /* ---------- Eventi di gioco (ristorante, taxi condiviso, sfide) ---------- */
+  /**
+   * Invia un evento { k: tipo, d: dati } ad alcuni amici (to = elenco di id) o a tutta la stanza.
+   * Chi lo riceve emette 'event' con { id: mittente, k, d }: i campi li ripulisce chi li usa.
+   */
+  sendEvent(k, d = {}, to = null) {
+    if (!this.inRoom) return false;
+    const kind = cleanKind(k);
+    const data = cleanData(d);
+    if (!kind || !data) return false;
+    const list = Array.isArray(to) ? to.map((x) => safeId(x, 8)).filter((x) => x && x !== this.selfId).slice(0, MP_MAX_PLAYERS) : null;
+    if (list && !list.length) return false;
+    if (this.role === 'host') this.deliverEvent('h', kind, data, list);
+    else send(this.hostConn, list ? { t: 'ev', k: kind, d: data, to: list } : { t: 'ev', k: kind, d: data });
+    return true;
+  }
+
+  /** Host: consegna l'evento di `from` (lui stesso o un ospite) agli ospiti destinatari e, se serve, a sé. */
+  deliverEvent(from, k, d, to) {
+    const out = { t: 'ev', id: from, k, d };
+    for (const rec of this.peers.values()) {
+      if (rec.id === from || !rec.conn || (to && !to.includes(rec.id))) continue;
+      send(rec.conn, out);
+    }
+    if (from !== 'h' && (!to || to.includes('h'))) this.emit('event', { id: from, k, d });
   }
 
   /* ---------- Unisciti a una stanza (ospite) ---------- */
@@ -779,6 +908,21 @@ class MultiplayerService {
         if (rec) this.pushState(rec, msg);
         break;
       }
+      case 'S': {
+        // Pacchetto di stati inoltrato dall'host
+        if (!Array.isArray(msg.l)) break;
+        for (const m of msg.l.slice(0, RELAY_BATCH)) {
+          const rec = m && typeof m === 'object' ? this.peers.get(m.id) : null;
+          if (rec) this.pushState(rec, m);
+        }
+        break;
+      }
+      case 'ev': {
+        const k = cleanKind(msg.k);
+        const d = cleanData(msg.d);
+        if (k && d && this.peers.has(msg.id)) this.emit('event', { id: msg.id, k, d });
+        break;
+      }
       case 'chat': {
         const rec = this.peers.get(msg.id);
         const text = cleanText(msg.text, MP_CHAT_MAX);
@@ -855,8 +999,18 @@ class MultiplayerService {
   sendState(st) {
     if (!this.inRoom) return;
     const msg = { t: 's', ts: Math.round(now()), ...st };
-    if (this.role === 'host') this.broadcast({ ...msg, id: 'h' });
+    if (this.role === 'host') this.queueRelay({ ...msg, id: 'h' });
     else send(this.hostConn, msg);
+  }
+
+  /** Frequenza di invio dello stato adatta al numero di giocatori nella stanza. */
+  get sendHz() {
+    return mpSendHz(this.playerCount);
+  }
+
+  /** Ritardo dell'interpolazione (ms) per la frequenza attuale. */
+  get interpDelay() {
+    return mpInterpDelay(this.playerCount);
   }
 
   /* ---------- Chat e clacson ---------- */
@@ -935,6 +1089,7 @@ class MultiplayerService {
   /* ---------- Presenza: messaggi «ancora qui», tempi scaduti, orologio dell'host ---------- */
   startTimer() {
     if (!this.timer) this.timer = setInterval(() => this.tick(), KEEPALIVE_MS);
+    if (this.role === 'host' && !this.relayTimer) this.relayTimer = setInterval(() => this.flushRelay(), RELAY_MS);
   }
 
   tick() {
@@ -976,6 +1131,9 @@ class MultiplayerService {
     if (this.role === 'host') lobby.unpublish();
     clearInterval(this.timer);
     this.timer = null;
+    clearInterval(this.relayTimer);
+    this.relayTimer = null;
+    this.relayQ = [];
     const peer = this.peer;
     const conns = [...this.peers.values()].map((r) => r.conn).filter(Boolean);
     const hc = this.hostConn;

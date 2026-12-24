@@ -111,6 +111,11 @@ const POOLS = {
 /* Paesi che condividono lingua e nomi con un vicino (San Marino e Vaticano → Italia, Monaco → Francia...). */
 const ALIAS = { SM: 'IT', VA: 'IT', MC: 'FR', AT: 'DE', CH: 'DE', LI: 'DE' };
 
+/* Nomi uguali a una parola che si traduce (un colore, i capelli ricci, una città): dentro una frase Rosa diventerebbe «Pink».
+ * Un carattere invisibile in coda li rende diversi dalla parola. */
+const ALSO_WORDS = new Set(['Rosa', 'Rosso', 'Bianco', 'Ricci', 'Sofia']);
+export const keepName = (n) => (ALSO_WORDS.has(n) ? `${n}\u2060` : n);
+
 let current = POOLS.IT;
 let cityPool = null;
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
@@ -128,13 +133,13 @@ export function setNameCity(cityId) {
 export function localFirstName(sex = 'm') {
   const k = sex === 'f' ? 'f' : 'm';
   const extra = cityPool ? cityPool[k] : [];
-  return pick(extra.length && Math.random() < 0.35 ? extra : current[k]);
+  return keepName(pick(extra.length && Math.random() < 0.35 ? extra : current[k]));
 }
 
 /** Cognome locale. */
 export function localSurname() {
   const extra = cityPool ? cityPool.s : [];
-  return pick(extra.length && Math.random() < 0.35 ? extra : current.s);
+  return keepName(pick(extra.length && Math.random() < 0.35 ? extra : current.s));
 }
 
 /** Nome e cognome locali. */

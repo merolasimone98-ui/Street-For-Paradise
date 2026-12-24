@@ -7,6 +7,7 @@ import { VEHICLE_MODELS, registerPrices } from './items.js';
 import { CIRCUIT, TEAMS, PLAYER_TEAM, trackData, TRACK_TYPES, CLASSIC_LAYOUT } from './circuit.js';
 import { makePerson, HumanAnimator, randomLook, makeHelmet } from './characters.js';
 import { PodiumCeremony } from './sportscenes.js';
+import { trophyMetal } from './podiumfx.js';
 import { AdaptiveSkill } from './sportgames.js';
 import { DIFFICULTIES } from './sports.js';
 import { localFirstName, localSurname } from './names.js';
@@ -143,8 +144,9 @@ function flattenVehicle(v) {
 /** Trofeo (coppa su base nera) per il podio dell'Autodromo. */
 function makeTrophy(place) {
   const g = new THREE.Group();
-  const metal = new THREE.MeshStandardMaterial({ color: [0xd4a52a, 0xc0c6cc, 0xb0733a][place - 1], metalness: 0.95, roughness: 0.22, side: THREE.DoubleSide });
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.075, 0.07, 18), new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 0.35 }));
+  const metal = trophyMetal(place);
+  metal.side = THREE.DoubleSide;
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.075, 0.07, 18), new THREE.MeshPhysicalMaterial({ color: 0x15161a, roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.06 }));
   base.position.y = 0.035;
   const prof = [[0, 0.07], [0.03, 0.07], [0.016, 0.1], [0.013, 0.16], [0.03, 0.18], [0.07, 0.23], [0.085, 0.31], [0.082, 0.33]];
   const cup = new THREE.Mesh(new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), 24), metal);
@@ -161,15 +163,25 @@ function makeTrophy(place) {
 
 /** Premiazione dell'Autodromo: come quella della Cittadella, ma con i trofei al posto delle medaglie. */
 class RacePodium extends PodiumCeremony {
+  get winText() { return 'vince il Gran Premio'; }
+
   giveMedal(n) {
     const ath = this.athletes.find((a) => a.n === n);
     if (!ath || ath.medal) return;
+    if (n === 1 && this.cup) {
+      // Il vincitore riceve la grande coppa del Gran Premio: la porta il giudice e gliela consegna subito dopo
+      ath.medal = this.cup;
+      audio.medal(1);
+      this.onMedal(null, 1);
+      return;
+    }
     const m = makeTrophy(n);
     m.position.set(0, 0.28, 0.3);
     ath.spine.add(m);
     ath.medal = m;
     this.medals.push({ m, spine: ath.spine });
     audio.medal(n);
+    this.onMedal(m, n, [0.05, 0.27, 0.075]);
   }
 }
 
@@ -1189,7 +1201,7 @@ export class RaceService {
         group, toWorld: (x, y, z) => new THREE.Vector3(x, y, z),
         podium: this.circuit.podium, stadiumCrowd: this.circuit.crowd,
       };
-      const top = rows.slice(0, 3).map((r) => (r.e.ai ? { name: r.e.name, c1: r.e.team.color, c2: r.e.team.accent } : { player: true }));
+      const top = rows.slice(0, 3).map((r) => (r.e.ai ? { name: r.e.name, c1: r.e.team.color, c2: r.e.team.accent } : { player: true, name: r.e.name, c1: r.e.team.color, c2: r.e.team.accent }));
       const cer = new RacePodium(g, interior, { podium: top, place, team: true });
       this.ceremony = cer;
       await fadeTo(0, 0.4);
@@ -1310,7 +1322,7 @@ export class RaceService {
         r.t += dt;
         const every = d < 60 ? 0 : d < 140 ? 0.1 : 0.4;
         if (r.t >= every) {
-          r.anim.update(r.t, { speed: 0, state: 'ride', lean: c.v.lean });
+          r.anim.update(r.t, { speed: 0, state: 'ride', lean: c.v.lean, grips: d < 60 ? c.v.handGrips() : null });
           r.t = 0;
         }
       }

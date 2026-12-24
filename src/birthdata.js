@@ -509,6 +509,63 @@ export function generateBirth(excludeCityId = null, chosenSex = null) {
   };
 }
 
+/* ---------- Rarità della nascita (schermata New Game) ---------- */
+// Fasce di partenza secondo i soldi medi appena esci di casa (centro della forbice famiglia × città), dalla più ricca
+export const WEALTH_BANDS = [
+  { id: 'elite', label: 'Élite', min: 85000 },
+  { id: 'rich', label: 'Ricca', min: 40000 },
+  { id: 'wealthy', label: 'Agiata', min: 18000 },
+  { id: 'middle', label: 'Intermedia', min: 5000 },
+  { id: 'popular', label: 'Popolare', min: 0 },
+];
+
+// Rarità dalla probabilità della fascia: più è bassa, più la nascita è rara
+export const BIRTH_RARITY = [
+  { id: 'legend', label: 'Leggendaria', max: 0.03 },
+  { id: 'epic', label: 'Rarissima', max: 0.1 },
+  { id: 'rare', label: 'Rara', max: 0.2 },
+  { id: 'common', label: 'Comune', max: 1 },
+];
+
+const familyWeightTotal = () => FAMILIES.reduce((s, f) => s + f.weight, 0);
+/** Soldi medi appena esci di casa per una città e una famiglia (stessa forbice di generateBirth). */
+export const averageStartMoney = (city, family) => ((family.money[0] + family.money[1]) / 2) * city.moneyMult;
+export const wealthBandOf = (money) => WEALTH_BANDS.find((b) => money >= b.min) || WEALTH_BANDS[WEALTH_BANDS.length - 1];
+export const rarityOf = (p) => BIRTH_RARITY.find((r) => p <= r.max) || BIRTH_RARITY[BIRTH_RARITY.length - 1];
+
+let bandOddsCache = null;
+/**
+ * Probabilità esatta di ogni fascia con le regole di generateBirth: famiglie con i loro pesi e città equiprobabili
+ * (generateBirth evita solo di ripetere la città appena vista, quindi alla lunga ognuna esce 1 volta su CITIES.length).
+ */
+export function wealthBandOdds() {
+  if (bandOddsCache) return bandOddsCache;
+  const total = familyWeightTotal();
+  const odds = Object.fromEntries(WEALTH_BANDS.map((b) => [b.id, 0]));
+  for (const c of CITIES) {
+    for (const f of FAMILIES) odds[wealthBandOf(averageStartMoney(c, f)).id] += f.weight / total / CITIES.length;
+  }
+  bandOddsCache = odds;
+  return odds;
+}
+
+/**
+ * Quanto è rara una nascita estratta: fascia di partenza con la sua probabilità di uscire (p, 0-1) e la rarità,
+ * probabilità di questa città con questa famiglia (combo) e tutte le fasce (dalla più comune) per la barra.
+ */
+export function birthOdds(birth) {
+  const odds = wealthBandOdds();
+  const avg = averageStartMoney(birth.city, birth.family);
+  const band = wealthBandOf(avg);
+  const p = odds[band.id];
+  return {
+    band, p, avg,
+    rarity: rarityOf(p),
+    combo: birth.family.weight / familyWeightTotal() / CITIES.length,
+    bands: WEALTH_BANDS.map((b, i) => ({ ...b, max: i > 0 ? WEALTH_BANDS[i - 1].min : null, p: odds[b.id], current: b.id === band.id })).reverse(),
+  };
+}
+
 /** Generatore pseudo-casuale deterministico (mulberry32). */
 export function seededRandom(seed) {
   let a = seed >>> 0;

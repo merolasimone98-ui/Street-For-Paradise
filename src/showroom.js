@@ -8,10 +8,10 @@ import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { Batch } from './railway.js';
 import { makePerson, HumanAnimator, randomLook } from './characters.js';
-import { buildModelMesh, SPECS, GEARS, TANK_LITERS, kindIcon } from './vehicle.js';
+import { buildModelMesh, SPECS, GEARS, TANK_LITERS, kindIcon, paintTone } from './vehicle.js';
 import { VEHICLE_MODELS } from './items.js';
-import { licenseFor, requiredLicense, plateFor, licenseList, LICENSES, LICENSE_ORDER } from './licenses.js';
-import { formatMoney, getCity } from './birthdata.js';
+import { licenseFor, requiredLicense, plateFor, LICENSES } from './licenses.js';
+import { formatMoney } from './birthdata.js';
 import { tr } from './i18n.js';
 import { audio } from './audio.js';
 
@@ -1035,37 +1035,8 @@ export class ShowroomService {
   }
 
   /* ---------- Reception: carta d'identità e patente ---------- */
-  idNumber() {
-    const c = this.game.character;
-    let h = 2166136261;
-    for (const ch of `${c.name}|${c.surname}|${c.birthYear}`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
-    h >>>= 0;
-    const L = 'ABCDEFGHJKLMNPRSTVWXYZ';
-    return `CA${String(h % 100000).padStart(5, '0')}${L[(h >>> 17) % L.length]}${L[(h >>> 23) % L.length]}`;
-  }
-
-  documentsHtml() {
-    const g = this.game, c = g.character, held = g.state.licenses.held;
-    const bd = c.birthday || { day: 1, month: 0 };
-    const born = `${String(bd.day).padStart(2, '0')}/${String((bd.month || 0) + 1).padStart(2, '0')}/${c.birthYear || ''}`;
-    let city = '';
-    try { city = getCity(c.cityId).city; } catch (e) { city = ''; }
-    const cats = LICENSE_ORDER.filter((k) => held[k]);
-    const lic = cats.length
-      ? `<div class="idc lic"><div class="idc-head">🚘 <span>PATENTE DI GUIDA</span></div>
-          <div class="idc-row"><span>Titolare</span><b data-notr>${esc(c.name)} ${esc(c.surname)}</b></div>
-          <div class="idc-row"><span>Categorie</span><b>${esc(licenseList(held))}</b></div></div>`
-      : '<div class="idc lic none"><div class="idc-head">🚘 <span>PATENTE DI GUIDA</span></div><p>Non hai ancora nessuna patente.</p></div>';
-    return `<div class="id-cards">
-      <div class="idc cie"><div class="idc-head">🪪 <span>CARTA D'IDENTITÀ</span></div>
-        <div class="idc-body"><div class="idc-photo">${c.sex === 'f' ? '👩' : '👨'}</div><div>
-          <div class="idc-row"><span>Cognome</span><b data-notr>${esc(String(c.surname || '').toUpperCase())}</b></div>
-          <div class="idc-row"><span>Nome</span><b data-notr>${esc(String(c.name || '').toUpperCase())}</b></div>
-          <div class="idc-row"><span>Nato/a il</span><b data-notr>${esc(born)}</b></div>
-          <div class="idc-row"><span>Luogo di nascita</span><b data-notr>${esc(city)}</b></div>
-          <div class="idc-row"><span>N. documento</span><b data-notr>${this.idNumber()}</b></div></div></div></div>
-      ${lic}</div>`;
-  }
+  /** Carta d'identità e patente come nel portafoglio (wallet.js). */
+  documentsHtml() { return this.game.wallet.docsHtml(['id', 'license']); }
 
   /** Esito del controllo: quali mezzi di questo salone puoi comprare con le patenti che hai. */
   verdictHtml() {
@@ -1095,6 +1066,11 @@ export class ShowroomService {
     if (!st.has('carta_identita')) {
       audio.error();
       dl.show({ title, body: '<p class="warn">«Senza un documento d\'identità non possiamo procedere con nessuna vendita.»</p>' });
+      return;
+    }
+    if (!st.docValid('id', g.day)) {
+      audio.error();
+      dl.show({ title, subtitle: this.S.short, body: `<p class="dlg-npc">«Mi dispiace: la sua carta d'identità è scaduta. La rinnovi in Comune, al Centro Civico, e torni a trovarci.»</p>${g.wallet.docsHtml(['id'])}` });
       return;
     }
     const check = () => {
@@ -1185,7 +1161,7 @@ export class ShowroomService {
         color: (d) => {
           const c = Number(d.c);
           this.selColor.set(i, c);
-          for (const m of slot.paints) m.color.setHex(c);
+          for (const m of slot.paints) paintTone(c, m.color);
           audio.click();
           this.openCard(i);
         },

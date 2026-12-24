@@ -6,6 +6,7 @@ import * as CANNON from 'cannon-es';
 import { Npc } from './npcs.js';
 import { buildVehicleMesh, SPECS } from './vehicle.js';
 import { randomLook } from './characters.js';
+import { holdItem, releaseHeld } from './meal.js';
 import { GROUPS } from './playerstate.js';
 import { formatMoney } from './birthdata.js';
 import { audio } from './audio.js';
@@ -190,7 +191,7 @@ export class Workshop {
     const job = {
       id: this.uid++, bayIndex, bay, spec, mesh, wheels: built.wheels, body, from, to, fault,
       // Compensi aumentati: ogni lavoro rende circa il doppio (più una mancia variabile)
-      pay: Math.round((fault.pay * JOB_PAY_MULT + Math.round(Math.random() * 12) * 10) / 10) * 10, state: 'arriving', t: 0, customer: null, look: randomLook(),
+      pay: Math.round((fault.pay * JOB_PAY_MULT + Math.round(Math.random() * 12) * 10) / 10) * 10, state: 'arriving', t: 0, customer: null, look: { ...randomLook(), hands: true }, // porge le chiavi: dita vere
       name: '',
     };
     // Cliente con cognome tipico del posto (names.js)
@@ -301,16 +302,13 @@ export class Workshop {
     job.state = 'handing';
     c.pose = 'give';
     c.lookTarget = this.player.feet;
-    const hold = c.mesh.userData.holdR;
-    const keys = makeKeysMesh();
-    hold.add(keys);
+    const keys = holdItem(c.mesh, c.animator, 'keys'); // il cliente porge le chiavi con la destra
     this.player.facing = Math.atan2(c.pos.x - this.player.feet.x, c.pos.z - this.player.feet.z);
     this.player.workState = 'give';
     this.player.setHeld('cash');
     audio.voice(job.look.sex === 'f', 8);
     this.later(1.3, () => {
-      hold.remove(keys);
-      disposeObject3D(keys);
+      releaseHeld(keys, c.animator);
       this.player.setHeld('keys');
       g.state.cash += job.pay;
       g.state.jobs.earned += job.pay;
@@ -603,7 +601,7 @@ export class Workshop {
         wide: true,
         onClose,
         keyHandler: (e) => { if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) startHold(); } },
-        body: `<div class="mg-top"><span>Bullone <b>${Math.min(N, bolt + 1)}</b> di ${N} (ordine a stella)</span><span>Errori: <b class="${misses ? 'warn' : ''}">${misses}/4</b></span></div>
+        body: `<div class="mg-top"><span>Bullone <b>${Math.min(N, bolt + 1)}</b> <i class="mg-of">di ${N} (ordine a stella)</i></span><span>Errori: <b class="${misses ? 'warn' : ''}">${misses}/4</b></span></div>
           <div class="bolt-wrap">${hub()}
             <div class="bolt-side">
               <div class="torque v2"><div class="tq-zone" style="left:${ZONE_MIN}%;width:${ZONE_MAX - ZONE_MIN}%"></div><div class="tq-fill" id="tq-fill"></div></div>
@@ -832,18 +830,4 @@ export class Workshop {
 function p_face(player, pos) {
   const f = player.feet;
   player.facing = Math.atan2(pos.x - f.x, pos.z - f.z);
-}
-
-/** Chiavi con portachiavi (in mano al cliente durante la consegna). */
-function makeKeysMesh() {
-  const g = new THREE.Group();
-  const metal = new THREE.MeshStandardMaterial({ color: 0xc9ced3, metalness: 0.95, roughness: 0.25 });
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.018, 0.003, 6, 16), metal);
-  ring.position.set(0, -0.02, 0.03);
-  const key = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.004, 0.06), metal);
-  key.position.set(0.01, -0.02, 0.07);
-  const fob = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.045, 0.012), new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.4 }));
-  fob.position.set(-0.01, -0.03, 0.045);
-  g.add(ring, key, fob);
-  return g;
 }

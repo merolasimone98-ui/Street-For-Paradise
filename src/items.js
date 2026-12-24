@@ -2,6 +2,7 @@
 // Prezzi in Euro allineati ai listini reali (2026): cibo, cure, oggetti, veicoli e case. I valori qui sono quelli di
 // Napoli: applyCityPrices (in fondo) li adegua al prestigio della città in cui ti trovi.
 import { priceMult } from './birthdata.js';
+import { localItems } from './localgoods.js';
 
 /* ---------- Oggetti generici (inventario) ---------- */
 export const ITEMS = {
@@ -10,7 +11,9 @@ export const ITEMS = {
   // Viaggi: chiave della camera d'albergo e biglietto del treno (non si regalano)
   chiave_hotel: { name: 'Chiave della camera', cat: 'varie', price: 0, icon: '🔑', hold: 'hotelkey', noGift: true, desc: 'Chiave d\'ottone del Grand Hotel: impugnala per aprire la porta della tua camera. Si riconsegna al check-out.' },
   biglietto_treno: { name: 'Biglietto del treno', cat: 'documenti', price: 0, icon: '🎫', hold: 'ticket', noGift: true, desc: 'Biglietto Street Rail con treno, binario, carrozza e posto. Il capotreno lo ritira durante il controllo a bordo.' },
-  valigia: { name: 'Valigia', cat: 'varie', price: 0, icon: '🧳', luggage: true, noGift: true, desc: 'Bagaglio a mano: lo porti nella mano sinistra. Sul treno lo sistemi sulla cappelliera sopra il tuo posto e scendendo lo riprendi. Si lascia a casa o sul portavaligie della tua camera d\'albergo.' },
+  biglietto_aereo: { name: 'Biglietto aereo', cat: 'documenti', price: 0, icon: '🎫', hold: 'boarding', noGift: true, desc: 'Biglietto per un volo di linea: al check-in dell\'aeroporto lo cambi con la carta d\'imbarco.' },
+  carta_imbarco: { name: 'Carta d\'imbarco', cat: 'documenti', price: 0, icon: '🛫', hold: 'boarding', noGift: true, desc: 'Apre i tornelli dei controlli di sicurezza e il pontile della tua uscita.' },
+  valigia: { name: 'Valigia', cat: 'varie', price: 0, icon: '🧳', luggage: true, noGift: true, desc: 'Bagaglio a mano da 30 litri: aprila e mettici dentro i tuoi oggetti. La porti nella mano sinistra e sul treno la sistemi sulla cappelliera; si lascia a casa o sul portavaligie della camera d\'albergo.' },
   // Cibo e bevande
   panino: { name: 'Panino', cat: 'cibo', price: 7, heal: 12, icon: '🥪', desc: 'Prosciutto e formaggio.' },
   pizza_trancio: { name: 'Trancio di pizza', cat: 'cibo', price: 5, heal: 10, icon: '🍕', desc: 'Margherita, appena sfornata.' },
@@ -49,13 +52,30 @@ export const ITEMS = {
   tiramisu: { name: 'Tiramisù', cat: 'cibo', price: 5, heal: 9, happy: 7, icon: '🍰', desc: 'Mascarpone, savoiardi e caffè.' },
   pastiera: { name: 'Fetta di pastiera', cat: 'cibo', price: 4, heal: 8, happy: 6, icon: '🥧', desc: 'Grano, ricotta e fiori d\'arancio.' },
   torta_festa: { name: 'Torta della festa', cat: 'cibo', price: 18, heal: 20, happy: 12, icon: '🎂', desc: 'Pan di Spagna, crema e fragole: festeggia!' },
-  // Fiorista: mazzi da regalare o da portare sulla tomba di mamma e papà
+  // Fiorista: mazzi da regalare o da portare sulle tombe di mamma e papà e dei nonni
   margherite: { name: 'Mazzo di margherite', cat: 'varie', price: 10, icon: '🌼', desc: 'Semplici e luminose. Puoi portarle al cimitero.', flower: true },
   crisantemi: { name: 'Mazzo di crisantemi', cat: 'varie', price: 15, icon: '🌸', desc: 'I fiori del ricordo. Puoi portarli al cimitero.', flower: true },
   gigli: { name: 'Mazzo di gigli bianchi', cat: 'varie', price: 20, icon: '💐', desc: 'Purezza e pace. Puoi portarli al cimitero.', flower: true },
   mazzo_rose: { name: 'Mazzo di rose rosse', cat: 'varie', price: 25, icon: '🌹', desc: 'Dodici rose: amore che non finisce. Puoi portarle al cimitero.', flower: true },
   // Tabacchi
   sigarette: { name: 'Pacchetto di sigarette', cat: 'varie', price: 10, icon: '🚬', desc: 'Nuoce gravemente alla salute. Comprarle costa −2 Aura; fumarne una toglie salute.', smoke: true },
+  // Caseificio
+  mozzarella: { name: 'Mozzarella', cat: 'cibo', price: 4, heal: 10, icon: '⚪', happy: 3, desc: 'Fresca di giornata, nel suo latte.' },
+  burrata: { name: 'Burrata', cat: 'cibo', price: 6, heal: 12, icon: '🥛', happy: 4, desc: 'Cuore di panna e stracciatella.' },
+  provola: { name: 'Provola affumicata', cat: 'cibo', price: 5, heal: 11, icon: '🧀', happy: 3, desc: 'Affumicata con la paglia, come una volta.' },
+  caciocavallo: { name: 'Caciocavallo', cat: 'cibo', price: 11, heal: 14, icon: '🧀', happy: 3, desc: 'Stagionato appeso alla trave.' },
+  parmigiano: { name: 'Scaglia di formaggio stagionato', cat: 'cibo', price: 7, heal: 12, icon: '🧀', happy: 2, desc: 'Ventiquattro mesi in cantina: duro e saporito.' },
+  // Profumeria (treat = Felicità una volta al giorno, senza consumarli)
+  profumo_fiori: { name: 'Profumo Fiori di Paradiso', cat: 'varie', price: 68, icon: '🌸', treat: 3, verb: 'Usa', desc: 'Rosa, gelsomino e vaniglia. Uno spruzzo al giorno mette di buon umore.' },
+  profumo_agrumi: { name: 'Colonia Agrumi di Costa', cat: 'varie', price: 54, icon: '🍋', treat: 3, verb: 'Usa', desc: 'Limone, bergamotto e sale marino. Uno spruzzo al giorno mette di buon umore.' },
+  profumo_legni: { name: 'Profumo Legni d\'Oriente', cat: 'varie', price: 82, icon: '🪵', treat: 4, verb: 'Usa', desc: 'Cedro, ambra e spezie. Uno spruzzo al giorno mette di buon umore.' },
+  crema_mani: { name: 'Crema mani', cat: 'varie', price: 16, icon: '🧴', treat: 2, verb: 'Usa', desc: 'Karitè e mandorla: mani morbide tutto il giorno.' },
+  rossetto: { name: 'Rossetto', cat: 'varie', price: 24, icon: '💄', treat: 2, verb: 'Usa', desc: 'Rosso intenso, finitura satinata.' },
+  // Edicola
+  rivista: { name: 'Rivista Paradise', cat: 'varie', price: 5, icon: '📖', treat: 2, verb: 'Leggi', desc: 'Viaggi, motori e città: un articolo al giorno.' },
+  mentine: { name: 'Mentine', cat: 'cibo', price: 3, heal: 1, stamina: 10, happy: 1, icon: '🍬', desc: 'Menta forte: alito fresco prima del volo.' },
+  // Prodotti tipici, calamite, cartoline e miniature di ogni città (localgoods.js)
+  ...localItems(),
   // Medaglie dei tornei sportivi (ricordi: non si usano né si vendono)
   // won: genere per «Vinta a …» / «Vinto a …» (città della vittoria, vedi PlayerState.addKeepsake)
   medaglia_oro: { name: "Medaglia d'oro", cat: 'varie', price: 0, icon: '🥇', desc: '1° posto in un torneo della Cittadella dello Sport.', keepsake: true, won: 'f' },
@@ -77,11 +97,22 @@ export const ITEMS = {
   polvere: { name: 'Polvere bianca', cat: 'illegali', price: 220, icon: '🧂', desc: 'Illegale e pericolosissima. Visione completamente distorta e sterzo impazzito.', high: 140, power: 1.3, wobble: 0.9, cliff: 3.5 },
   acido: { name: 'Acido (francobollo)', cat: 'illegali', price: 320, icon: '🟪', desc: 'Il più pesante: il mondo si capovolge. Al volante il burrone arriva quasi subito.', high: 170, power: 1.6, wobble: 1.0, cliff: 2.5 },
   // Documenti
-  carta_credito: { name: 'Carta di credito', cat: 'documenti', price: 0, icon: '💳', desc: 'Usala agli ATM con il tuo PIN.' },
+  // Il portafoglio (wallet.js) è sempre in tasca: dentro ci sono i contanti, i documenti e le carte (inWallet)
+  portafoglio: { name: 'Portafoglio', cat: 'documenti', price: 0, icon: '👛', noGift: true, wallet: true, desc: 'In pelle, con contanti, documenti e carte. Aprilo per tirare fuori quello che ti serve.' },
+  contanti: { name: 'Banconote', cat: 'documenti', price: 0, icon: '💶', hold: 'cash', noGift: true, inWallet: true, desc: 'Contanti presi dal portafoglio.' },
+  tessera_sanitaria: { name: 'Tessera sanitaria', cat: 'documenti', price: 0, icon: '💚', hold: 'card:health', noGift: true, inWallet: true, desc: 'La tessera dell\'assistenza sanitaria con il tuo numero assistito.' },
+  carta_credito: { name: 'Carta di credito', cat: 'documenti', price: 0, icon: '💳', hold: 'card:bank', noGift: true, inWallet: true, desc: 'Usala agli ATM con il tuo PIN.' },
   // Sempre in tasca: la reception dei concessionari la controlla prima di ogni acquisto
-  carta_identita: { name: 'Carta d\'identità', cat: 'documenti', price: 0, icon: '🪪', noGift: true, desc: 'Documento d\'identità con foto. La reception dei concessionari la controlla prima di venderti un veicolo.' },
+  carta_identita: { name: 'Carta d\'identità', cat: 'documenti', price: 0, icon: '🪪', hold: 'card:id', noGift: true, inWallet: true, desc: 'Documento d\'identità con foto. La reception dei concessionari la controlla prima di venderti un veicolo.' },
+  // Certificati del Comune (townhall.js) e certificato di assicurazione dei veicoli (insurance.js)
+  cert_residenza: { name: 'Certificato di residenza', cat: 'documenti', price: 0, icon: '📄', hold: 'cert:residence', noGift: true, desc: 'Rilasciato dal Comune: attesta l\'indirizzo della tua casa. All\'Agenzia Assicurativa vale lo sconto residenti.' },
+  cert_famiglia: { name: 'Stato di famiglia', cat: 'documenti', price: 0, icon: '👪', hold: 'cert:family', noGift: true, desc: 'Rilasciato dal Comune: la composizione della tua famiglia anagrafica.' },
+  cert_nascita: { name: 'Estratto di nascita', cat: 'documenti', price: 0, icon: '👶', hold: 'cert:birth', noGift: true, desc: 'Rilasciato dal Comune: data, ora e luogo in cui sei venuto al mondo.' },
+  polizza: { name: 'Certificato di assicurazione', cat: 'documenti', price: 0, icon: '🛡️', hold: 'policy', noGift: true, desc: 'La polizza del tuo veicolo su carta. In auto premi [O] per riporla nel cruscotto; su moto e scooter tienila con te.' },
+  biglietto_visita: { name: 'Biglietto d\'ingresso', cat: 'documenti', price: 0, icon: '🎟️', hold: 'visit', noGift: true, desc: 'Apre il portale del monumento per tutta la giornata: puoi uscire e rientrare quando vuoi.' },
+  passaporto: { name: 'Passaporto', cat: 'documenti', price: 0, icon: '📕', hold: 'passport', noGift: true, desc: 'Rilasciato dal Comune: serve per volare nei Paesi in cui la carta d\'identità non basta.' },
   // Patente di guida: compare dopo il primo esame superato in Motorizzazione (categorie nella scheda)
-  patente: { name: 'Patente di guida', cat: 'documenti', price: 0, icon: '🚘', noGift: true, desc: 'Rilasciata dalla Motorizzazione. Mostrala ai posti di blocco della polizia e alla reception dei concessionari.' },
+  patente: { name: 'Patente di guida', cat: 'documenti', price: 0, icon: '🚘', hold: 'card:license', noGift: true, inWallet: true, desc: 'Rilasciata dalla Motorizzazione. Mostrala ai posti di blocco della polizia e alla reception dei concessionari.' },
 };
 
 /* ---------- Vestiti e accessori ---------- */
@@ -154,7 +185,8 @@ export const VEHICLE_MODELS = {
   suv: { name: 'SUV 4x4', cc: 2200, kind: 'suv', price: 56000, colors: [0x1a1a1c, 0xe9e9e6, 0x4a5240] },
   sportiva: { name: 'Coupé sportiva', cc: 3800, kind: 'sport', price: 135000, colors: [0xc53030, 0xd69e2e, 0x1a1a1c] },
   // Non in vendita: volanti delle pattuglie
-  polizia: { name: 'Volante della Polizia', kind: 'car', price: 0, colors: [0xf2f4f7], hidden: true },
+  polizia: { name: 'Volante della Polizia', kind: 'car', price: 0, colors: [0x1465b4], hidden: true },
+  carabinieri: { name: 'Gazzella dei Carabinieri', kind: 'suv', price: 0, colors: [0x0c1d40], hidden: true },
   // Autodromo (non in vendita): monoposto e prototipo forniti dalla squadra per prove e Gran Premi.
   // spec: aderenza (damp), piega massima (maxLean) e danni ridotti (damageMul) da mezzo da corsa
   f1: {
@@ -189,23 +221,36 @@ export const PENALTIES = {
   theftAura: 10, // qualsiasi furto: veicoli (auto, moto, bici), oggetti, cibo e bevande non pagati
   redLightFine: 100, // passaggio con il semaforo rosso (mai in bici o in monopattino)
   redLightAura: 1, // Aura persa passando con il rosso (oltre alla multa)
+  runOverAura: 5, // passante investito con un mezzo a motore
+  runOverBikeAura: 2, // passante investito in bici o in monopattino (niente polizia)
+  runOverStars: 1, // stelle se un testimone, o la vittima non soccorsa, chiama la polizia
   statuePrayerAura: 3, // Ave Maria davanti alla Madonna o Padre Nostro davanti al Crocifisso (città e chiese)
   statuePrayersPerDay: 2, // per ciascuna delle due statue
   confessionAura: 3, // Atto di dolore al confessionale, una volta al giorno
   cigaretteAura: 2, // ogni pacchetto di sigarette comprato
-  graveAura: 5, // fiori e tre «L'eterno riposo» sulla tomba di mamma e papà, una volta a settimana
+  graveAura: 5, // fiori e tre «L'eterno riposo» su una tomba di famiglia (genitori, nonni), una volta a settimana per tomba
   animaChristiAura: 2, // «Anima di Cristo» davanti al Cristo Velato (Napoli), una volta al giorno
   blessingAura: 5, // benedizione pasquale della casa, una volta l'anno
   fareEvasionAura: 5, // sul treno senza biglietto (oltre alla multa)
   sundayPrayerAura: 10, // Padre Nostro e Ave Maria in chiesa la domenica
   processionAura: 10, // fine della processione del Venerdì Santo in cattedrale
   substanceAura: 1, // appena bevi alcol o assumi una sostanza (oltre agli effetti su vista e guida)
-  offeringAura: 1, // offerta in chiesa (max 5 al giorno, come le candele)
+  offeringAura: 1, // offerta in chiesa o candela votiva (tetto giornaliero in comune: charityAuraMax)
+  charityAuraMax: 5, // Aura al giorno dai doni ai senzatetto; altrettanta, a parte, da offerte e candele in chiesa
   atmRobbery: 3000, // contanti presi rompendo un bancomat
   atmRobberyAura: 10,
+  // Controllo dei documenti su strada (roadcheck.js): una multa per ogni documento mancante, proporzionata al documento
+  noInsuranceAura: 3, // veicolo senza assicurazione (più € 866: NO_INSURANCE_FINE di civicdata.js)
+  noPaperFine: 42, // certificato di assicurazione non mostrato, o mezzo ancora nei giorni per assicurarlo
+  noLicensePaperFine: 42, // hai la patente giusta, ma non la mostri
+  oldIdFine: 52, // carta d'identità scaduta
+  noIdFine: 105, // carta d'identità non mostrata
   noLicenseFine: 2000, // posto di blocco senza la patente giusta (più sequestro del veicolo e una notte in carcere)
   noLicenseAura: 10,
-  checkpointStars: 2, // stelle se forzi un posto di blocco senza fermarti
+  checkpointStars: 2, // stelle se non ti fermi al posto di blocco o all'alt di una pattuglia
+  fleeFine: 5000, // se ti prendono dopo la fuga: multa…
+  fleeDays: 3, // …e giorni di prigione
+  marketLieAura: 2, // PassaMano: hai scritto «nessun danno» e il veicolo era rovinato
 };
 
 /* ---------- Officina: recupero del veicolo distrutto dopo un incidente con ricovero ---------- */
@@ -293,6 +338,10 @@ export const SHOP_STOCK = {
   pastry: ['sfogliatella', 'baba', 'cannolo', 'cornetto', 'zeppola', 'bigne', 'tiramisu', 'pastiera', 'torta_festa'],
   florist: ['margherite', 'crisantemi', 'gigli', 'mazzo_rose'],
   tobacco: ['sigarette', 'acqua', 'barretta', 'candela'],
+  // Aeroporto (il market dei prodotti tipici si riempie con marketStock della città: dialogs.shop)
+  airtobacco: ['rivista', 'mentine', 'sigarette', 'barretta', 'acqua', 'candela'],
+  perfume: ['profumo_fiori', 'profumo_agrumi', 'profumo_legni', 'crema_mani', 'rossetto'],
+  cheese: ['mozzarella', 'burrata', 'provola', 'caciocavallo', 'parmigiano'],
 };
 
 export const CATEGORY_LABELS = {

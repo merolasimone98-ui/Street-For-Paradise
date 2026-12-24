@@ -395,7 +395,7 @@ export class TowService {
         ? `<div class="cc-item"><span>Uscita del carro attrezzi</span><b>inclusa nel noleggio</b></div>
            <div class="cc-item"><span>Danni addebitati dall'autonoleggio</span><b>${formatMoney(g.railway.damageFee ? g.railway.damageFee(v) : 0)}</b></div>`
         : `<div class="cc-item"><span>Uscita del carro attrezzi (subito)</span><b>${formatMoney(fee)}</b></div>
-           <div class="cc-item"><span>Riparazione in officina (al ritiro)</span><b>${formatMoney(repair)}</b></div>`;
+           <div class="cc-item"><span>${g.insurance.kasko(v.uid) ? 'Riparazione con la Kasko (al ritiro)' : 'Riparazione in officina (al ritiro)'}</span><b>${formatMoney(repair)}</b></div>`;
       return `${header}${op(`«${esc(v.name)}, ${where}${v.broken ? ', in panne' : ''}. Le mandiamo subito un carro attrezzi: lo carichiamo e lo portiamo ${v.rental ? 'all\'autonoleggio della stazione' : 'in officina'}.»`)}
         <div class="ph-card"><b>${kindIcon(v.kind)} ${esc(v.name)}</b><small>Condizioni ${Math.round(v.health)}%${v.broken ? ' · in panne' : ''}</small>
         <div class="tow-quote">${lines}</div></div>${msg}
@@ -543,6 +543,7 @@ export class TowService {
       g.toast(`🚛 ${j.name} torna all'autonoleggio${fee ? ` · danni ${formatMoney(fee)}` : ''}.`, 3600);
     } else {
       j.cost = g.repairCost(v);
+      g.insurance.claim(v.uid, v.name, j.cost);
       st.impound.push({
         uid: v.uid, model: v.model, name: v.name, color: v.color, tune: { ...(v.tune || {}) }, odo: Math.round(v.odo || 0),
         cost: j.cost, city: g.city.id, reason: 'tow',
@@ -835,10 +836,10 @@ export class TowService {
         if (this.driverDone()) {
           audio.door();
           this.seatDriver();
-          // Verso l'officina (o l'autonoleggio della stazione)
+          // Verso l'officina (o l'autonoleggio più vicino)
           const ws = g.world.doors.find((d) => d.type === 'workshop');
-          const S = g.railway && g.railway.station;
-          let dest = j.rental && S && S.rentalSpot ? { x: S.rentalSpot.x, z: S.rentalSpot.z } : ws ? g.world.doorExitSpot(ws) : null;
+          const desk = j.rental && g.rentals && g.rentals.nearest(tp);
+          let dest = desk ? { x: desk.desk.x, z: desk.desk.z } : ws ? g.world.doorExitSpot(ws) : null;
           if (!dest) dest = { x: tp.x + Math.sin(this.h) * 220, z: tp.z + Math.cos(this.h) * 220 };
           j.path = roadRoute({ x: tp.x, z: tp.z }, dest);
           j.s = 0;

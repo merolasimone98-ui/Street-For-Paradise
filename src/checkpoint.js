@@ -1,343 +1,249 @@
-// Posti di blocco della polizia: ogni tanto (5-9 minuti reali di guida) una volante con i lampeggianti, due agenti
-// (uno con la paletta) e una fila di birilli compaiono su una strada davanti a te, fuori dall'inquadratura. L'agente
-// ti fa segno di accostare: fermati accanto a lui per il controllo di documenti e patente. Senza la patente giusta:
-// sequestro del veicolo (dissequestro in officina con la patente), multa di 2.000 €, −10 Aura e una notte in carcere.
-// Veicolo rubato: arresto. Se tiri dritto senza fermarti la polizia ti cerca. Bici e monopattini passano.
+// Posti di blocco di Polizia e Carabinieri nei punti strategici della città: l'ultimo isolato prima dei viali che portano
+// a piazza, stazione, aeroporto, Centro Civico, stadio, autodromo, cimitero e lungomare, più le strade d'ingresso al centro.
+// Ogni posto ha la vettura accostata con i lampeggianti lenti, una fila di birilli, il cavalletto con la scritta e due
+// agenti in gilet ad alta visibilità (roadofficers.js), uno con la paletta. Chi c'è e dove lo decide patrols.js; il
+// controllo dei documenti è in roadcheck.js.
 import * as THREE from 'three';
-import * as CANNON from 'cannon-es';
-import { Vehicle } from './vehicle.js';
-import { makePerson, HumanAnimator } from './characters.js';
-import { PENALTIES, SERVICE_PRICES } from './items.js';
-import { licenseFor, licenseList, LICENSES } from './licenses.js';
-import { formatMoney } from './birthdata.js';
-import { GRID, RINGS, HALF, CELL, ROAD } from './world.js';
-import { GROUPS } from './playerstate.js';
-import { audio } from './audio.js';
+import { showCrew } from './officers.js';
+import { RoadOfficer } from './roadofficers.js';
+import { footpath } from './roadcheck.js';
+import { canvasTexture, PBR } from './pbrtex.js';
+import { mergeGeometries } from './carbody.js';
+import { CELL, HALF, GRID, URBAN_HALF, PLAZA, SPORTS_PARK, CEMETERY, RIVIERA } from './world.js';
+import { AIRPORT } from './airportdata.js';
+import { CIVIC } from './civicdata.js';
+import { STATION } from './railway.js';
+import { CIRCUIT } from './circuit.js';
 
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const FIRST_DELAY = [200, 320]; // secondi di guida prima del primo posto di blocco
-const EVERY = [300, 540]; // poi uno ogni 5-9 minuti reali
-const CURB = 5.9; // distanza dalla mezzeria della volante (accostata al marciapiede, fuori dalla corsia del traffico)
-const OFFICER = 4.3; // agente con la paletta, tra la volante e la corsia
-const NEAR = 9; // raggio del controllo
-const rnd = (a, b) => a + Math.random() * (b - a);
+const CURB = 5.95; // m dalla mezzeria: vettura accostata al marciapiede, fuori dalla corsia
+export const HAND = 4.9; // agente con la paletta, sul bordo della corsia
+const CONES = 5;
 
-/** Paletta della polizia (disco rosso con bordo bianco e manico), impugnata nella mano destra. */
-function makePaddle() {
-  const g = new THREE.Group();
-  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.014, 0.22, 8), new THREE.MeshStandardMaterial({ color: 0x1b1b1d, roughness: 0.6 }));
-  handle.rotation.x = Math.PI / 2;
-  handle.position.z = 0.09;
-  const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.012, 24), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 }));
-  disc.rotation.z = Math.PI / 2;
-  disc.position.z = 0.27;
-  const red = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.014, 24), new THREE.MeshStandardMaterial({ color: 0xd32f2f, emissive: 0x5a0000, emissiveIntensity: 0.4, roughness: 0.5 }));
-  red.rotation.z = Math.PI / 2;
-  red.position.z = 0.27;
-  g.add(handle, disc, red);
-  g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
-  return g;
+const snap = (v) => Math.round((v + HALF) / CELL) * CELL - HALF;
+
+/**
+ * Punti strategici della città: { id, x, z, d } con (x, z) sulla mezzeria a metà isolato e d = senso di marcia controllato.
+ * Dipendono solo dalla mappa, così in multiplayer li vedono tutti negli stessi posti.
+ */
+export function strategicSites(world) {
+  const gates = [
+    ['piazza', PLAZA.x, -URBAN_HALF], ['stadio', SPORTS_PARK.x, URBAN_HALF], ['stazione', -URBAN_HALF, STATION.roadZ], ['aeroporto', AIRPORT.x, URBAN_HALF],
+    ['civico', CIVIC.roadX, -URBAN_HALF], ['cimitero', URBAN_HALF, CEMETERY.roadZ], ['autodromo', CIRCUIT.roadX, -URBAN_HALF],
+  ];
+  if (world.style && world.style.sea) gates.push(['lungomare', RIVIERA.roadX, URBAN_HALF]);
+  const out = [];
+  for (const [id, x, z] of gates) {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) continue;
+    // Il viale parte dalla circonvallazione: il posto di blocco sta a metà dell'isolato prima, verso chi ci va
+    const d = Math.abs(z) >= Math.abs(x) ? [0, Math.sign(z)] : [Math.sign(x), 0];
+    out.push({ id, x: (d[0] ? x - d[0] * CELL * 1.5 : snap(x)), z: (d[1] ? z - d[1] * CELL * 1.5 : snap(z)), d });
+  }
+  // Ingressi al centro: le quattro vie più lunghe, all'altezza dell'ultimo isolato prima dei palazzi
+  const mid = -HALF + Math.round(GRID / 2) * CELL, edge = HALF + CELL / 2;
+  out.push(
+    { id: 'nord', x: mid - CELL, z: -edge, d: [0, 1] }, { id: 'sud', x: mid + CELL, z: edge, d: [0, -1] },
+    { id: 'ovest', x: -edge, z: mid + CELL, d: [1, 0] }, { id: 'est', x: edge, z: mid - CELL, d: [-1, 0] },
+  );
+  return out;
 }
 
-const OFFICER_LOOK = {
-  shirt: 0x2c4a7a, pants: 0x1b2a4a, shoes: 0x111111, sleeves: 'long', uniform: 'police', hair: 0x1b1410,
-};
+/* ---------- Pezzi condivisi ---------- */
+const SHARED = {};
+function parts() {
+  if (SHARED.cone) return SHARED;
+  const own = (g) => { g.userData.shared = true; return g; }, keep = (m) => { m.userData.sharedAsset = true; return m; };
+  // Birillo: base di gomma, cono arancione e due fasce bianche rifrangenti, in un solo pezzo con i colori ai vertici
+  const tint = (g, hex) => {
+    const c = new THREE.Color(hex), n = g.attributes.position.count, a = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) c.toArray(a, i * 3);
+    g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+    g.deleteAttribute('uv');
+    return g.index ? g.toNonIndexed() : g;
+  };
+  const band = (y0, y1, hex, o = 0) => { const r = (y) => 0.158 - y * 0.206; return tint(new THREE.CylinderGeometry(r(y1) + o, r(y0) + o, y1 - y0, 20, 1, true).translate(0, (y0 + y1) / 2, 0), hex); };
+  const bits = [
+    tint(new THREE.BoxGeometry(0.4, 0.035, 0.4).translate(0, 0.0175, 0), 0x1b1c1f), band(0.035, 0.66, 0xf2561b), band(0.24, 0.36, 0xeceff1, 0.002), band(0.45, 0.54, 0xeceff1, 0.002),
+    tint(new THREE.CircleGeometry(0.0222, 20).rotateX(-Math.PI / 2).translate(0, 0.66, 0), 0xc9430f),
+  ];
+  // mergeGeometries unisce solo posizioni e normali: i colori si accodano a parte
+  const colors = new Float32Array(bits.reduce((n, g) => n + g.attributes.color.array.length, 0));
+  bits.reduce((o, g) => { colors.set(g.attributes.color.array, o); return o + g.attributes.color.array.length; }, 0);
+  SHARED.cone = own(mergeGeometries(bits));
+  SHARED.cone.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  SHARED.coneMat = keep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42 }));
+  // Cavalletto: due pannelli a capanna, telaio in tubo
+  const leg = (x, s) => new THREE.CylinderGeometry(0.013, 0.013, 1.06, 8).rotateX(s * 0.235).translate(x, 0.515, s * 0.122);
+  SHARED.frame = own(mergeGeometries([leg(-0.36, 1), leg(0.36, 1), leg(-0.36, -1), leg(0.36, -1), new THREE.CylinderGeometry(0.015, 0.015, 0.76, 8).rotateZ(Math.PI / 2).translate(0, 1.025, 0)].map((g) => { g.deleteAttribute('uv'); return g.toNonIndexed(); })));
+  SHARED.panel = own(new THREE.PlaneGeometry(0.7, 0.74));
+  SHARED.tube = keep(PBR.metal(0xaab0b6));
+  return SHARED;
+}
 
-export class CheckpointService {
-  constructor(game) {
+/** Pannello del cavalletto: ALT e il nome della forza. */
+function signMaterial(force) {
+  const key = `sign_${force}`;
+  if (SHARED[key]) return SHARED[key];
+  const label = force === 'carabinieri' ? 'CARABINIERI' : 'POLIZIA';
+  const map = canvasTexture(`cavalletto|${force}`, 256, (g, w, h) => {
+    g.fillStyle = force === 'carabinieri' ? '#10172b' : '#17386f'; g.fillRect(0, 0, w, h);
+    g.strokeStyle = '#eef1f3'; g.lineWidth = 7; g.strokeRect(9, 9, w - 18, h - 18);
+    g.fillStyle = '#c4171f'; g.beginPath(); g.arc(w / 2, h * 0.4, w * 0.29, 0, 7); g.fill();
+    g.strokeStyle = '#ffffff'; g.lineWidth = 9; g.stroke();
+    g.fillStyle = '#ffffff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = '800 64px Arial, sans-serif'; g.fillText('ALT', w / 2, h * 0.4 + 4);
+    g.font = '800 38px Arial, sans-serif';
+    const k = Math.min(1, (w - 44) / g.measureText(label).width);
+    g.setTransform(k, 0, 0, 1, w / 2, h * 0.84);
+    g.fillText(label, 0, 0);
+  }, { srgb: true, w: 256, h: 270 });
+  const m = new THREE.MeshStandardMaterial({ map, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.1, roughness: 0.38 });
+  m.userData.sharedAsset = true;
+  SHARED[key] = m;
+  return m;
+}
+
+/* ---------- Un posto di blocco montato ---------- */
+export class Checkpoint {
+  /** car = auto di pattuglia già pronta con l'equipaggio (patrols.js la presta e la riprende). */
+  constructor(game, site, force, car, rnd = Math.random) {
     this.game = game;
-    this.cp = null;
-    this.timer = rnd(...FIRST_DELAY);
-    this.coneGeo = new THREE.ConeGeometry(0.17, 0.62, 12);
-    this.coneGeo.translate(0, 0.31, 0);
-    this.coneMat = new THREE.MeshStandardMaterial({ color: 0xff6a10, roughness: 0.55 });
-  }
-
-  /** Si può far comparire un posto di blocco adesso? */
-  canSpawn() {
-    const g = this.game, v = g.driving;
-    if (!v || g.interior || g.transitioning || g.paused) return false;
-    if (v.kind === 'bike' || v.kind === 'kick' || v.owner === 'race' || v.owner === 'exam') return false;
-    if (g.police.stars > 0 || (g.racing && g.racing.session) || (g.dmv && g.dmv.exam)) return false;
-    if (g.inferno || g.taxi.riding) return false;
-    return true;
-  }
-
-  /** Punto a metà isolato su una strada davanti al giocatore, a 140-300 m, fuori dall'inquadratura. */
-  findSpot() {
-    const g = this.game, v = g.driving;
-    const p = v.body.position;
-    const fx = Math.sin(v.heading), fz = Math.cos(v.heading);
-    const MIN = -RINGS, MAX = GRID + RINGS;
-    let best = null, bestScore = Infinity;
-    const tryAt = (x, z, ax) => {
-      const dx = x - p.x, dz = z - p.z, d = Math.hypot(dx, dz);
-      if (d < 140 || d > 300) return;
-      if ((dx * fx + dz * fz) / d < 0.55) return;
-      if (g.traffic.inView(x, z)) return;
-      // Niente auto parcheggiate o altri mezzi sul tratto
-      if (g.vehicles.list.some((o) => o.active && Math.hypot(o.body.position.x - x, o.body.position.z - z) < 16)) return;
-      if (g.police.cars.some((c) => Math.hypot(c.body.position.x - x, c.body.position.z - z) < 40)) return;
-      const score = Math.abs(d - 200) + Math.random() * 30;
-      if (score < bestScore) { bestScore = score; best = { x, z, ax }; }
-    };
-    for (let i = MIN; i <= MAX; i++) {
-      for (let j = MIN; j < MAX; j++) {
-        // Strada nord-sud x = costante (punto a metà tra due incroci) e strada est-ovest z = costante
-        tryAt(-HALF + i * CELL, -HALF + j * CELL + CELL / 2, 'z');
-        tryAt(-HALF + j * CELL + CELL / 2, -HALF + i * CELL, 'x');
-      }
-    }
-    if (!best) return null;
-    // Senso di marcia di chi arriva dal giocatore: la volante si accosta sul suo lato destro
-    const d = best.ax === 'z' ? [0, Math.sign(best.z - p.z) || 1] : [Math.sign(best.x - p.x) || 1, 0];
-    return { ...best, d };
-  }
-
-  spawn() {
-    const spot = this.findSpot();
-    if (!spot) return false;
-    const g = this.game;
-    const [dx, dz] = spot.d;
-    const rx = -dz, rz = dx; // destra rispetto al senso di marcia
-    const heading = Math.atan2(dx, dz);
-    const at = (along, side) => ({ x: spot.x + dx * along + rx * side, z: spot.z + dz * along + rz * side });
-    const group = new THREE.Group();
-    g.scene.add(group);
-    // Volante accostata (lampeggianti accesi, motore spento)
-    const cp0 = at(4, CURB);
-    const car = new Vehicle(g.scene, g.physics, { model: 'polizia', police: true, owner: 'police', x: cp0.x, z: cp0.z, heading });
+    this.site = site;
+    this.force = force;
+    this.car = car;
+    const [dx, dz] = site.d, rx = -dz, rz = dx; // destra rispetto al senso di marcia
+    this.dir = site.d;
+    this.heading = Math.atan2(dx, dz);
+    const at = this.at = (along, side) => ({ x: site.x + dx * along + rx * side, z: site.z + dz * along + rz * side });
+    const P = parts();
+    this.group = new THREE.Group();
+    game.scene.add(this.group);
+    // Vettura accostata, motore spento, lampeggianti lenti
+    const c = at(4.2, CURB);
+    car.teleport(c.x, c.z, this.heading);
+    car.body.position.y = car.body.interpolatedPosition.y = 0;
+    car.isStatic = false;
+    car.makeStatic();
+    showCrew(car, false, false);
     car.sirenOn = true;
-    car.makeStatic && car.makeStatic();
-    // Birilli a imbuto prima della volante
-    const cones = [];
-    for (let k = 0; k < 5; k++) {
-      const c = at(-6 - k * 3.2, CURB - 0.6 - k * 0.35);
-      const m = new THREE.Mesh(this.coneGeo, this.coneMat);
-      m.position.set(c.x, 0, c.z);
-      m.castShadow = true;
-      group.add(m);
-      cones.push(m);
+    if (car.lightBar) car.lightBar.slow = true;
+    // Birilli a imbuto prima della vettura
+    this.cones = new THREE.InstancedMesh(P.cone, P.coneMat, CONES);
+    const m = new THREE.Matrix4();
+    for (let k = 0; k < CONES; k++) { const q = at(-6.5 - k * 3.2, CURB - 0.2 - k * 0.24); m.makeRotationY(k * 1.3).setPosition(q.x, 0, q.z); this.cones.setMatrixAt(k, m); }
+    this.cones.computeBoundingSphere();
+    this.cones.castShadow = this.cones.receiveShadow = true;
+    // Cavalletto con la scritta, verso chi arriva
+    const s = at(-3.6, CURB + 0.25), sign = new THREE.Group(), mat = signMaterial(force);
+    const frame = new THREE.Mesh(P.frame, P.tube);
+    for (const f of [1, -1]) {
+      const p = new THREE.Mesh(P.panel, mat);
+      p.rotation.set(-f * 0.235, f > 0 ? 0 : Math.PI, 0, 'YXZ');
+      p.position.set(0, 0.62, f * 0.115);
+      p.castShadow = true;
+      sign.add(p);
     }
-    // Due agenti: uno con la paletta sul bordo della corsia, l'altro accanto alla volante
-    const officers = [];
-    const body = new CANNON.Body({ mass: 0, type: CANNON.Body.STATIC });
-    const mk = (pos, facing, paddle) => {
-      const mesh = makePerson({ ...OFFICER_LOOK, sex: Math.random() < 0.35 ? 'f' : 'm', skin: [0xe7bc98, 0xb7835b, 0xd29f78, 0xf3d3b8][Math.floor(Math.random() * 4)], height: 1.74 + Math.random() * 0.12 });
-      mesh.position.set(pos.x, 0, pos.z);
-      mesh.rotation.y = facing;
-      mesh.traverse((o) => { if (o.isMesh) o.castShadow = true; });
-      group.add(mesh);
-      if (paddle) mesh.userData.holdR.add(makePaddle());
-      body.addShape(new CANNON.Box(new CANNON.Vec3(0.3, 0.9, 0.3)), new CANNON.Vec3(pos.x, 0.9, pos.z));
-      officers.push({ mesh, anim: new HumanAnimator(mesh), facing, paddle, pos });
-    };
-    const o1 = at(-1.5, OFFICER);
-    mk(o1, heading + Math.PI, true); // guarda chi arriva
-    mk(at(5.5, CURB - 1.6), heading + Math.PI * 0.75, false);
-    body.collisionFilterGroup = GROUPS.WORLD;
-    g.physics.addBody(body);
-    this.cp = {
-      x: o1.x, z: o1.z, spot, dir: spot.d, heading, group, car, cones, officers, body,
-      state: 'wait', t: 0, near: false, stopT: 0, warned: false, passed: false, minD: Infinity, prevAlong: null,
-    };
-    return true;
+    frame.castShadow = true;
+    sign.add(frame);
+    sign.position.set(s.x, 0, s.z);
+    sign.rotation.y = this.heading + Math.PI;
+    this.group.add(this.cones, sign);
+    // Due agenti: quello con la paletta sul bordo della corsia, l'altro accanto alla vettura
+    const a = at(-1.2, HAND), b = at(1.3, CURB + 1.5);
+    this.x = a.x;
+    this.z = a.z;
+    this.officers = [
+      new RoadOfficer(game, force, { ...a, facing: this.heading + Math.PI, paddle: true, rnd }),
+      new RoadOfficer(game, force, { ...b, facing: this.heading + Math.PI * 1.22, rnd }),
+    ];
+    for (const o of this.officers) o.onUp = () => { if (this.gone && !this.left) this.board(o); else o.go([o.home], o.home.facing); };
+    this.t = 0;
+    this.gone = false; // agenti di corsa verso la vettura, per l'inseguimento
+    this.left = false; // vettura partita
+    this.busy = false; // controllo in corso
+    this.met = false; // ti ha già notato in questo passaggio
+    this.signal = null; // 'halt' | 'wave' | null: cosa fa l'agente con la paletta mentre arrivi
   }
 
-  clear() {
-    const c = this.cp;
-    if (!c) return;
-    this.cp = null;
-    const g = this.game;
-    c.car.dispose();
-    g.physics.removeBody(c.body);
-    g.scene.remove(c.group);
-    c.group.traverse((o) => {
-      if (o.isMesh && o.geometry !== this.coneGeo) {
-        o.geometry.dispose();
-        for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (m !== this.coneMat) m.dispose();
-      }
+  /** L'agente che ferma e controlla. */
+  get officer() { return this.officers[0]; }
+
+  /** Posizione del giocatore lungo il senso di marcia (along < 0: deve ancora arrivare) e di lato. */
+  locate(p) {
+    const dx = p.x - this.x, dz = p.z - this.z;
+    return { along: dx * this.dir[0] + dz * this.dir[1], lat: dx * -this.dir[1] + dz * this.dir[0], d: Math.hypot(dx, dz) };
+  }
+
+  update(dt, p) {
+    this.t += dt;
+    const d = Math.hypot(p.x - this.x, p.z - this.z);
+    this.officers.forEach((o, i) => {
+      if (o.aboard) return;
+      const own = this.busy && i === 0;
+      if (!own && !o.path) o.act = i === 0 && !this.gone && this.signal && d < 75 ? this.signal : null;
+      // Mentre aspettano si guardano attorno; se sei vicino ti tengono d'occhio
+      o.tick(dt, Math.hypot(p.x - o.pos.x, p.z - o.pos.z), own || d < 22 ? o.eyes(p.x, p.z) : Math.sin(this.t * 0.55 + i * 2.2) * 0.45);
     });
+    if (this.gone && !this.left) this.leave();
   }
 
-  /** Ostacoli per il traffico (la volante è fuori dalla corsia, ma resta un ostacolo per chi la sfiora). */
-  obstacles() {
-    return this.cp ? [this.cp.car] : [];
-  }
-
-  update(dt) {
-    const g = this.game;
-    if (dt <= 0) return;
-    const c = this.cp;
-    if (!c) {
-      if (!this.canSpawn()) return;
-      this.timer -= dt;
-      if (this.timer <= 0) {
-        this.timer = this.spawn() ? rnd(...EVERY) : 20;
-      }
+  /** Controllo finito: l'agente torna al suo posto girando attorno ai mezzi (now = subito, a schermo nero). */
+  resume(v = null, now = false) {
+    const o = this.officer, done = () => { this.busy = false; o.raise(true); };
+    this.signal = null;
+    if (!now) {
+      if (o.fall) done(); // si rialza e torna da solo al suo posto
+      else o.go(footpath(o.pos, o.home, v ? [v, this.car] : [this.car]), o.home.facing, done);
       return;
     }
-    c.t += dt;
-    c.car.sync(dt);
-    const pos = g.mapPosition();
-    const dist = Math.hypot(pos.x - c.x, pos.z - c.z);
-    // Animazione degli agenti (paletta alzata quando arrivi)
-    const waving = c.state === 'wait' && g.driving && dist < 60 && !this.exempt(g.driving);
-    for (const o of c.officers) {
-      if (dist > 120) continue;
-      o.anim.update(dt, { speed: 0, state: o.paddle && waving ? 'flag' : 'stand', look: o.paddle ? 0 : Math.sin(c.t * 0.6) * 0.4 });
+    for (const q of this.officers) {
+      q.stop();
+      q.fall = null;
+      q.pos.set(q.home.x, this.game.police.groundY(q.home.x, q.home.z), q.home.z);
+      q.facing = q.face = q.home.facing;
+      Object.assign(q, { act: null, lean: 0, read: false });
     }
-    // Lontano e fuori vista: si smonta
-    if ((dist > 420 || (c.state === 'done' && dist > 80)) && !g.traffic.inView(c.x, c.z)) { this.clear(); return; }
-    if (g.interior || c.state !== 'wait') return;
-    const v = g.driving;
-    if (!v) return;
-    if (this.exempt(v)) {
-      if (dist < 14 && !c.warned) { c.warned = true; g.toast('👮 L\'agente ti fa segno di proseguire: in bici e in monopattino non serve la patente.', 3000); }
-      return;
+    done();
+  }
+
+  /** Tutti di corsa in macchina: quando sono a bordo la vettura parte (done). Chi è a terra resta indietro. */
+  scramble(done) {
+    if (this.gone) return;
+    this.gone = true;
+    this.busy = false;
+    this.signal = null;
+    this.depart = done;
+    for (const o of this.officers) {
+      o.raise(false);
+      o.lean = 0;
+      if (!o.fall) this.board(o);
     }
-    if (dist < 55 && !c.warned) {
-      c.warned = true;
-      audio.whistle(0.9);
-      g.toast('🚔 Posto di blocco! L\'agente alza la paletta: accosta a destra e fermati accanto a lui.', 4200);
-    }
-    // Fermo accanto all'agente: controllo
-    if (dist < NEAR && Math.abs(v.speed) < 1.5) {
-      c.stopT += dt;
-      if (c.stopT > 0.6) this.check(v);
-      return;
-    }
-    c.stopT = 0;
-    // Tiri dritto: superi la paletta senza fermarti
-    const along = (pos.x - c.x) * c.dir[0] + (pos.z - c.z) * c.dir[1];
-    const lat = Math.abs((pos.x - c.x) * -c.dir[1] + (pos.z - c.z) * c.dir[0]);
-    if (c.prevAlong != null && Math.sign(along) !== Math.sign(c.prevAlong) && lat < 14 && Math.abs(v.speed) > 3) this.evade();
-    c.prevAlong = along;
   }
 
-  exempt(v) {
-    return v.kind === 'bike' || v.kind === 'kick';
+  /** Un agente corre allo sportello e sale. */
+  board(o) {
+    const h = this.heading, p = this.car.body.position, W = this.car.spec.wid / 2 + 0.35, s = o === this.officers[0] ? 1 : -1; // conducente a sinistra, capopattuglia a destra
+    o.go(footpath(o.pos, { x: p.x + Math.cos(h) * s * W, z: p.z - Math.sin(h) * s * W }, [this.car]), h, () => { o.aboard = true; o.setVisible(false); }, true);
   }
 
-  evade() {
-    const c = this.cp;
-    c.state = 'done';
-    const g = this.game;
-    audio.siren(2);
-    g.police.report(PENALTIES.checkpointStars, 'Posto di blocco forzato', { by: 'police' });
-    g.toast('🚨 Hai forzato il posto di blocco: la polizia ti insegue!', 3600);
+  /** Si parte quando chi è in piedi è salito (se sono tutti a terra, quando il primo si è rialzato ed è salito). */
+  leave() {
+    const on = this.officers.filter((o) => o.aboard).length;
+    if (!on || this.officers.some((o) => !o.aboard && !o.fall)) return;
+    this.left = true;
+    this.car.alone = on < 2;
+    showCrew(this.car, true, on > 1);
+    this.depart(this.car);
   }
 
-  /** Controllo dei documenti: dialogo con l'agente ed esito. */
-  check(v) {
-    const g = this.game, dl = g.dialogs, st = g.state, c = this.cp;
-    c.state = 'check';
-    st.licenses.checks++;
-    const lic = licenseFor(st.licenses.held, v.model);
-    const stolen = v.owner === 'stolen';
-    const name = `${g.character.name} ${g.character.surname}`;
-    const step2 = () => {
-      audio.click();
-      dl.show({
-        title: '👮 Controllo di polizia',
-        locked: true,
-        body: '<p class="dlg-npc">L\'agente controlla i documenti al terminale della volante…</p><div class="doc-scan"><span></span></div>',
-      });
-      setTimeout(() => {
-        if (g.disposed || !this.cp || this.cp !== c) return;
-        if (stolen) this.outcomeStolen(v);
-        else if (lic.ok) this.outcomeOk(v, lic);
-        else this.outcomeNoLicense(v, lic);
-      }, 1500);
-    };
-    dl.show({
-      title: '👮 Posto di blocco',
-      subtitle: 'Polizia di Stato · controllo stradale',
-      locked: true,
-      body: `<p class="dlg-npc">«Buongiorno. Posto di controllo: patente e documenti del veicolo, prego.»</p>
-        <p>Consegni la carta d'identità <b data-notr>(${esc(name)})</b>${st.licenses.held && Object.keys(st.licenses.held).length ? ` e la patente <b>${esc(licenseList(st.licenses.held))}</b>` : ', ma non hai una patente'}.</p>
-        <div class="chips"><button class="btn-solid" data-act="docs">🪪 Consegna i documenti</button></div>`,
-      handlers: { docs: step2 },
-    });
-  }
-
-  outcomeOk(v, lic) {
-    const g = this.game, dl = g.dialogs, c = this.cp;
-    audio.stamp();
-    g.state.changeHappiness(1, 'Controllo di polizia superato');
-    dl.show({
-      title: '✔ Documenti in regola',
-      body: `<p class="dlg-npc">«Tutto in regola${lic.by ? ` (patente ${esc(lic.by)})` : ''}. Grazie e buona giornata!»</p>`,
-      onClose: () => { if (this.cp === c) c.state = 'done'; },
-    });
-  }
-
-  outcomeStolen(v) {
-    const g = this.game, dl = g.dialogs, c = this.cp;
-    audio.siren(2);
-    dl.show({
-      title: '🚨 Veicolo rubato!',
-      locked: true,
-      body: `<p class="dlg-npc">«Il veicolo ${esc(v.name)} risulta rubato! Scenda subito con le mani bene in vista!»</p>
-        <div class="chips"><button class="btn-solid" data-act="ok">Scendi</button></div>`,
-      handlers: {
-        ok: () => {
-          dl.close();
-          if (this.cp === c) c.state = 'done';
-          g.busted();
-        },
-      },
-    });
-  }
-
-  outcomeNoLicense(v, lic) {
-    const g = this.game, dl = g.dialogs, st = g.state, c = this.cp;
-    audio.error();
-    const need = LICENSES[lic.need] ? LICENSES[lic.need].name : 'patente';
-    const fine = PENALTIES.noLicenseFine;
-    dl.show({
-      title: '🚔 Guida senza patente',
-      locked: true,
-      body: `<p class="dlg-npc">«Per guidare ${esc(v.name)} serve la ${esc(need)}${lic.auto ? ' per i mezzi a marce (la sua AM ha il codice 78)' : ''}. Lei non può guidare questo veicolo.»</p>
-        <ul class="penalty-list"><li>🚚 Sequestro del veicolo (dissequestro in officina con la patente: ${formatMoney(SERVICE_PRICES.seizedRelease)} più la riparazione)</li>
-        <li>💶 Multa di ${formatMoney(fine)}</li><li>🔒 Una notte in carcere</li><li>✨ −${PENALTIES.noLicenseAura} Aura</li></ul>
-        <div class="chips"><button class="btn-solid" data-act="ok">Segui gli agenti</button></div>`,
-      handlers: {
-        ok: () => {
-          dl.close();
-          if (this.cp === c) c.state = 'done';
-          this.seize(v);
-          st.cash -= fine; // multa addebitata subito (anche in debito)
-          st.changeAura(-PENALTIES.noLicenseAura, 'Guida senza la patente richiesta', true);
-          st.changeHappiness(-10, 'Veicolo sotto sequestro');
-          st.licenses.seized++;
-          g.arrest(`Guida senza ${need}: veicolo sotto sequestro e multa di ${formatMoney(fine)}.`);
-        },
-      },
-    });
-  }
-
-  /** Sequestro: il veicolo finisce nel deposito dell'officina (o torna all'autonoleggio, con i danni addebitati). */
-  seize(v) {
-    const g = this.game, st = g.state;
-    if (g.driving === v) g.exitVehicle();
-    if (v.rental) {
-      const fee = g.railway.damageFee ? g.railway.damageFee(v) : 0;
-      if (fee) st.cash -= fee;
-      g.vehicles.remove(v);
-    } else if (v.owner === 'player') {
-      st.impound.push({
-        uid: v.uid, model: v.model, name: v.name, color: v.color, tune: { ...v.tune }, odo: Math.round(v.odo || 0),
-        cost: SERVICE_PRICES.seizedRelease + g.repairCost(v), city: g.city.id, reason: 'seized',
-      });
-      g.vehicles.remove(v);
-    }
-    st.vehicles = g.vehicles.serializeOwned();
+  setVisible(v) {
+    this.group.visible = v;
+    if (!this.left) this.car.mesh.visible = v;
+    for (const o of this.officers) if (!o.aboard) o.setVisible(v);
   }
 
   dispose() {
-    this.clear();
-    this.coneGeo.dispose();
-    this.coneMat.dispose();
+    for (const o of this.officers) o.dispose();
+    this.game.scene.remove(this.group);
+    this.cones.dispose();
   }
 }

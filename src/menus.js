@@ -16,12 +16,13 @@ import { NAV_COLOR, navDistance } from './navigator.js';
 import { gridRoute } from './taxi.js';
 import { attachListSearch, forgetSearch, searchHasFocus } from './listsearch.js';
 import { controlsHtml } from './hints.js';
+import { MARKET_SCREENS, MARKET_TITLES } from './marketphone.js';
 
 /** Nomi della legenda per i simboli che non sono edifici con porta. */
 const LEGEND_NAMES = {
   atm: 'Bancomat', monument: 'Piazza del Monumento', cemetery: 'Cimitero', mural: 'Murales di Maradona',
   riviera: 'Riviera · Lungomare', food: 'Street food', fountain: 'Fontana', madonna: 'Madonna', crucifix: 'Crocifisso',
-  station: 'Stazione', circuit: 'Autodromo', fuel: 'Distributore di benzina', mphome: 'Casa di un amico',
+  station: 'Stazione', airport: 'Aeroporto', townhall: 'Municipio', insurance: 'Agenzia assicurativa', basilica: 'Monumento da visitare', circuit: 'Autodromo', fuel: 'Distributore di benzina', mphome: 'Casa di un amico',
 };
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -709,10 +710,12 @@ const PHONE_APPS = [
   ['contacts', '📞', 'Telefono', '#2f9e5b'],
   ['map', '🗺️', 'Mappa', '#2b6cb0'],
   ['garage', '🚗', 'Garage', '#d69e2e'],
+  ['market', '🏷️', 'PassaMano', '#ff5a1f'],
   ['license', '🪪', 'Patente', '#3b5bdb'],
   ['wallet', '💳', 'Wallet', '#1a202c'],
   ['taxi', '🚕', 'Taxi', '#f2c200'],
   ['trains', '🚆', 'Treni', '#c8102e'],
+  ['flights', '✈️', 'Voli', '#12305e'],
   ['aura', '✨', 'Aura', '#6b46c1'],
   ['levels', '🏆', 'Livelli', '#c05621'],
   ['mood', '😊', 'Umore', '#d53f8c'],
@@ -721,9 +724,31 @@ const PHONE_APPS = [
 ];
 const PHONE_TITLES = {
   contacts: 'Telefono', garage: 'Garage', wallet: 'Wallet', taxi: 'Radio Taxi', aura: 'Aura', levels: 'Livelli Aura',
-  mood: 'Umore', memories: 'Ricordi', notes: 'Note', call: 'Chiamata in corso', saint: 'Santi e Sante', trains: 'Treni e viaggi',
-  license: 'Patente e documenti', tow: 'Soccorso stradale',
+  mood: 'Umore', memories: 'Ricordi', notes: 'Note', call: 'Chiamata in corso', saint: 'Santi e Sante', trains: 'Treni e viaggi', flights: 'Voli',
+  license: 'Patente e documenti', tow: 'Soccorso stradale', ...MARKET_TITLES,
 };
+
+/** Campo in scrittura (data-keep) e scorrimento della schermata: si rimettono a posto dopo aver ridisegnato il telefono. */
+function keepPhone(root) {
+  const el = document.activeElement, sc = root.querySelector('.ph-screen'), k = el && root.contains(el) && el.dataset ? el.dataset.keep : null;
+  const text = {};
+  root.querySelectorAll('[data-keep="mkmsg"]').forEach((f) => { text[f.dataset.keep] = f.value; });
+  return { k, a: k ? el.selectionStart : 0, b: k ? el.selectionEnd : 0, text, top: sc ? sc.scrollTop : 0, end: !sc || sc.scrollHeight - sc.scrollTop - sc.clientHeight < 30 };
+}
+function restorePhone(root, was, same) {
+  const sc = root.querySelector('.ph-screen');
+  if (same) root.querySelectorAll('[data-keep="mkmsg"]').forEach((f) => { f.value = was.text[f.dataset.keep] || ''; });
+  if (sc) {
+    const end = sc.querySelector('[data-bottom]') && (!same || was.end);
+    sc.scrollTop = end ? sc.scrollHeight : same ? was.top : 0;
+    // Subito dopo arriva la traduzione (i18n.js) e i messaggi cambiano altezza: la chat torna in fondo prima di essere disegnata
+    if (end) queueMicrotask(() => { sc.scrollTop = sc.scrollHeight; });
+  }
+  const el = same && was.k ? root.querySelector(`[data-keep="${was.k}"]`) : null;
+  if (!el) return;
+  el.focus({ preventScroll: true });
+  try { el.setSelectionRange(was.a, was.b); } catch (e) { /* tipo di campo senza selezione */ }
+}
 
 export class TabMenu {
   constructor(game) {
@@ -782,7 +807,7 @@ export class TabMenu {
    * Impugna e apre il telefono (clic sull'oggetto Telefono): l'inventario si chiude da solo e il telefono resta
    * in basso a sinistra; si continua a camminare, guidare e interagire (il mouse resta libero per toccarlo).
    */
-  openPhone() {
+  openPhone(quiet = false) {
     if (this.phoneOpen) return;
     this.phoneOpen = true;
     this.phoneScreen = 'home';
@@ -793,7 +818,7 @@ export class TabMenu {
     this.game.player.updateHeld(this.game.state.equipped);
     this.renderPhone();
     if (this.isOpen) this.game.closeTabMenu();
-    audio.phoneNotify();
+    if (!quiet) audio.phoneNotify();
   }
 
   /** Ripone il telefono in tasca. */
@@ -835,12 +860,15 @@ export class TabMenu {
       <div class="inv-panel">
         <div class="inv-head">
           <div><div class="inv-title">Inventario</div><div class="muted"><span class="kb-only">Clicca un oggetto per usarlo · 📱 Telefono per aprirlo · TAB per chiudere</span><span class="touch-only">Tocca un oggetto per usarlo · 📱 Telefono per aprirlo</span></div></div>
-          <div class="inv-wallet"><span>Portafoglio</span><b>${formatMoney(st.cash)}</b>${st.bank.account ? `<small>Conto ${formatMoney(st.bank.balance)}</small>` : ''}</div>
+          <button class="inv-wallet" data-tb="wallet" title="Clicca per aprire il portafoglio"><span>Portafoglio</span><b>${formatMoney(st.cash)}</b>${st.bank.account ? `<small>Conto ${formatMoney(st.bank.balance)}</small>` : ''}</button>
         </div>
         <div class="inv-cats">${CATS.map(([id, l]) => `<button class="${this.cat === id ? 'on' : ''}" data-tb="cat" data-cat="${id}">${l}</button>`).join('')}</div>
         <div class="inv-tiles">${items.map((it) => (it.id === 'telefono' ? `
           <button class="inv-tile phone-tile ${this.phoneOpen ? 'on worn' : ''}" data-tb="phone" title="Clicca per aprire o riporre il telefono">
             <span class="t-ico">📱</span><span class="t-name">${esc(it.name)}</span><span class="t-qty">${this.phoneOpen ? 'In mano' : 'Apri'}</span>
+          </button>` : it.id === 'portafoglio' ? `
+          <button class="inv-tile wallet-tile ${this.game.wallet.handLabel() ? 'worn' : ''}" data-tb="wallet" title="Clicca per aprire il portafoglio">
+            <span class="t-ico">👛</span><span class="t-name">${esc(it.name)}</span><span class="t-qty">${this.game.wallet.handLabel() ? 'In mano' : 'Apri'}</span>
           </button>` : `
           <button class="inv-tile ${this.selected === it.id ? 'on' : ''} ${it.worn || st.equipped === it.id ? 'worn' : ''}" data-tb="sel" data-id="${it.id}">
             <span class="t-ico">${it.icon || '📦'}</span><span class="t-name">${esc(it.name)}</span>${it.cat !== 'vestiti' ? `<span class="t-qty">x${it.qty}</span>` : ''}
@@ -865,11 +893,11 @@ export class TabMenu {
     else if (it.cat === 'medicinali') actions = `<button class="btn-solid small" data-tb="use" data-id="${it.id}">Usa</button>`;
     else if (it.cat === 'illegali') actions = `<button class="btn-solid small danger" data-tb="use" data-id="${it.id}">Assumi</button>`;
     else if (ITEMS[it.id] && ITEMS[it.id].fuelCan) actions = `<button class="btn-solid small" data-tb="use" data-id="${it.id}">Versa nel serbatoio</button>`;
+    else if (ITEMS[it.id] && ITEMS[it.id].treat) actions = `<button class="btn-solid small" data-tb="use" data-id="${it.id}">${ITEMS[it.id].verb}</button>`;
     else if (ITEMS[it.id] && ITEMS[it.id].smoke) actions = `<button class="btn-solid small danger" data-tb="use" data-id="${it.id}">Fuma</button>`;
     else if (ITEMS[it.id] && ITEMS[it.id].helmet) actions = `<button class="btn-solid small" data-tb="helmet" data-id="${it.id}">${st.helmet === it.id ? 'Non usarlo più' : 'Usa in moto'}</button>`;
     else if (ITEMS[it.id] && ITEMS[it.id].hold) actions = `<button class="btn-solid small" data-tb="equip" data-id="${it.id}">${st.equipped === it.id ? 'Riponi' : 'Impugna'}</button>`;
-    else if (ITEMS[it.id] && ITEMS[it.id].luggage && this.game.luggageSpot()) actions = `<button class="btn-solid small" data-tb="luggage" data-id="${it.id}">Posa la valigia</button>`;
-    else if (it.id === 'carta_credito') actions = '<button class="btn-ghost small" data-tb="pin">Mostra PIN</button>';
+    else if (ITEMS[it.id] && ITEMS[it.id].luggage) actions = `<button class="btn-solid small" data-tb="opencase">Apri la valigia</button>${this.game.luggageSpot() ? `<button class="btn-ghost small" data-tb="luggage" data-id="${it.id}">Posa la valigia</button>` : ''}`;
     const extra = this.game.itemExtraDesc ? this.game.itemExtraDesc(it.id) : '';
     return `<div class="det-ico">${it.icon || '📦'}</div><div class="det-info"><b>${esc(it.name)}</b><span>${esc(it.desc || '')}${it.heal ? ` · +${it.heal} salute` : ''}</span>${extra ? `<small class="det-extra">${esc(extra)}</small>` : ''}</div>${actions}`;
   }
@@ -892,10 +920,11 @@ export class TabMenu {
       ]],
     ];
     const section = (title, inner) => `<div class="ph-sec">${esc(title)}</div>${inner}`;
+    const insText = (v) => { const t = g.insurance.phoneText(v); return t ? ` · 🛡️ ${t}` : ''; }; // assicurazione del veicolo
     const row = (attrs, icon, title, sub, right = '') => `<button class="ph-row" ${attrs}><span class="ph-ri">${icon}</span><span class="ph-rt"><b>${esc(title)}</b>${sub ? `<small>${sub}</small>` : ''}</span>${right ? `<em>${right}</em>` : '<em>›</em>'}</button>`;
     let screen = '';
     if (this.phoneScreen === 'home') {
-      const badge = { levels: this.game.pendingRewards().length > 0, garage: false };
+      const badge = { levels: this.game.pendingRewards().length > 0, garage: false, market: g.market.unread() > 0 };
       screen = `<div class="ph-clock">${g.clockText()}<small>${esc(g.currentPlaceName())}</small></div>
         <div class="ph-apps">${PHONE_APPS.map(([id, ic, label, color]) => `<button data-tb="app" data-s="${id}" class="${badge[id] ? 'badge' : ''}"><span style="background:${color}">${ic}</span>${esc(label)}</button>`).join('')}</div>`;
     } else if (this.phoneScreen === 'levels') {
@@ -923,6 +952,9 @@ export class TabMenu {
     } else if (this.phoneScreen === 'trains') {
       // Stazione: biglietto, partenze, noleggi e veicoli lasciati in altre città (journey.js)
       screen = g.railway ? g.railway.phoneHtml() : '<p class="ph-empty">Nessuna stazione in questa città.</p>';
+    } else if (this.phoneScreen === 'flights') {
+      // Aeroporto: biglietto o carta d'imbarco, partenze, oggetti in custodia (flights.js)
+      screen = g.flights ? g.flights.phoneHtml() : '';
     } else if (this.phoneScreen === 'garage' && g.abroad) {
       // In viaggio: il garage è nella città natale; qui solo i veicoli comprati o noleggiati sul posto
       const icon = kindIcon;
@@ -940,10 +972,13 @@ export class TabMenu {
       const icon = kindIcon;
       const f = g.mapPosition();
       screen = `<div class="ph-card"><b>Garage di casa</b><small>Box occupati ${garaged.length}/${g.garage.capacity} · G sulla mappa</small></div>
-        ${section('Nel garage', `<div class="ph-list">${garaged.map((v) => row('data-tb="noop"', icon(v.kind), v.name, `Condizioni ${Math.round(v.health)}%${v.fuel !== null ? ` · ⛽ ${v.fuel}%` : ''}`, '🅿️')).join('') || '<p class="ph-empty">Nessun veicolo nei box.</p>'}</div>`)}
-        ${section('In città', `<div class="ph-list">${outside.map((v) => row('data-tb="noop"', icon(v.kind), v.name, `a ${Math.round(Math.hypot(v.x - f.x, v.z - f.z))} m · ${Math.round(v.health)}%${v.fuel !== null ? ` · ⛽ ${v.fuel}%` : ''}`, '📍')).join('') || '<p class="ph-empty">Nessun veicolo parcheggiato fuori.</p>'}</div>`)}
+        ${section('Nel garage', `<div class="ph-list">${garaged.map((v) => row('data-tb="noop"', icon(v.kind), v.name, `Condizioni ${Math.round(v.health)}%${v.fuel !== null ? ` · ⛽ ${v.fuel}%` : ''}${insText(v)}`, '🅿️')).join('') || '<p class="ph-empty">Nessun veicolo nei box.</p>'}</div>`)}
+        ${section('In città', `<div class="ph-list">${outside.map((v) => row('data-tb="noop"', icon(v.kind), v.name, `a ${Math.round(Math.hypot(v.x - f.x, v.z - f.z))} m · ${Math.round(v.health)}%${v.fuel !== null ? ` · ⛽ ${v.fuel}%` : ''}${insText(v)}`, '📍')).join('') || '<p class="ph-empty">Nessun veicolo parcheggiato fuori.</p>'}</div>`)}
         <p class="ph-tip">I veicoli si comprano nei concessionari della città (auto, moto e Vespe, bici e monopattini): la reception controlla carta d'identità e patente.</p>
         <button class="ph-btn" data-tb="call" data-id="tow">🚛 Chiama il carro attrezzi</button>`;
+    } else if (MARKET_SCREENS.has(this.phoneScreen)) {
+      // PassaMano: annunci e chat dell'usato (marketphone.js)
+      screen = g.market.phone.html(this.phoneScreen);
     } else if (this.phoneScreen === 'license') {
       // Documenti: carta d'identità, patenti conseguite, esami prenotati in Motorizzazione (dmv.js)
       screen = licensePhoneHtml(g);
@@ -998,14 +1033,18 @@ export class TabMenu {
       screen = `<div class="ph-call"><div class="ph-avatar">${this.callIcon}</div><b>${esc(this.callName)}</b><p>${this.callText}</p><button class="ph-btn end" data-tb="hangup">Riaggancia</button></div>`;
     }
     const hadFocus = searchHasFocus(this.phoneRoot);
-    const title = this.phoneScreen === 'home' ? '' : `<div class="ph-head"><button data-tb="back" aria-label="Indietro">‹</button><span>${esc(PHONE_TITLES[this.phoneScreen] || '')}</span><button data-tb="home" aria-label="Home">⌂</button></div>`;
-    this.phoneRoot.innerHTML = `<div class="phone small">
+    const mk = MARKET_SCREENS.has(this.phoneScreen);
+    const key = `${this.phoneScreen}:${this.phoneScreen === 'mkchat' ? g.market.phone.chatId : ''}`, was = keepPhone(this.phoneRoot);
+    const title = this.phoneScreen === 'home' ? '' : `<div class="ph-head"><button data-tb="back" aria-label="Indietro">‹</button><span>${mk ? g.market.phone.title(this.phoneScreen) : esc(PHONE_TITLES[this.phoneScreen] || '')}</span><button data-tb="home" aria-label="Home">⌂</button></div>`;
+    this.phoneRoot.innerHTML = `<div class="phone small ${mk ? 'mk' : ''}">
       <div class="ph-status"><span>${g.clockText()}</span><span>📶 5G 🔋</span></div>
       ${title}
       <div class="ph-screen ${this.phoneScreen === 'home' ? 'home' : ''}">${screen}</div>
       <div class="ph-nav"><button data-tb="back" title="Indietro (Backspace)">‹</button><button data-tb="home" title="Home">◯</button><button data-tb="phoneclose" title="Riponi il telefono">✕</button></div>
     </div>`;
     if (this.phoneScreen !== 'home') attachListSearch(this.phoneRoot.querySelector('.ph-screen'), { key: `ph:${this.phoneScreen}`, min: 5, focus: hadFocus });
+    restorePhone(this.phoneRoot, was, key === this.phoneKey);
+    this.phoneKey = key;
     // Immagine del Santo: si carica dal web e sostituisce il ritratto di ripiego solo se arriva davvero
     if (this.phoneScreen === 'saint') {
       const l = this.saintLevel || 1;
@@ -1018,6 +1057,16 @@ export class TabMenu {
         probe.src = src;
       });
     }
+  }
+
+  /** Orologio del telefono aperto: cammina con l'ora di gioco senza ridisegnare la schermata. */
+  tickPhone() {
+    const t = this.game.clockText();
+    if (!this.phoneOpen || t === this.phoneTime) return;
+    this.phoneTime = t;
+    const bar = this.phoneRoot.querySelector('.ph-status span'), big = this.phoneRoot.querySelector('.ph-clock');
+    if (bar) bar.textContent = t;
+    if (big && big.firstChild) big.firstChild.nodeValue = t;
   }
 
   /** Mostra una "chiamata" sul telefono (lo apre se era in tasca). */
@@ -1038,7 +1087,16 @@ export class TabMenu {
     switch (a) {
       case 'cat': this.cat = d.cat; this.selected = null; this.render(); break;
       case 'sel': this.selected = d.id; this.render(); break;
-      case 'use': { const r = g.useItem(d.id); this.render(); msg(r); break; }
+      case 'use': {
+        const meal = g.meal.active, act = g.action;
+        const r = g.useItem(d.id);
+        // Mangiando, bevendo o fumando l'inventario si chiude: il gesto del personaggio si vede tutto
+        if (g.meal.active && g.meal.active !== meal) { g.closeTabMenu(); break; }
+        if (g.action && g.action !== act) { g.closeTabMenu(); if (r) g.toast(r, 3200); break; }
+        this.render();
+        msg(r);
+        break;
+      }
       case 'equip':
         st.equipped = st.equipped === d.id ? null : d.id;
         g.player.updateHeld(st.equipped);
@@ -1056,7 +1114,16 @@ export class TabMenu {
         this.render();
         msg(st.helmet ? `${itemInfo(d.id).name}: lo indosserai ogni volta che sali in sella.` : 'Niente casco: attento alle cadute!');
         break;
-      case 'pin': msg(st.bank.pin ? `PIN della carta: ${st.bank.pin}` : 'Nessun PIN.'); break;
+      case 'opencase': {
+        const why = g.storage.whyNot();
+        if (why) msg(why); else g.storage.open({ kind: 'case', at: 'hand' });
+        break;
+      }
+      case 'wallet': {
+        const why = g.wallet.whyNot();
+        if (why) msg(why); else g.wallet.open();
+        break;
+      }
       case 'give': {
         const npc = g.nearestNpcForGift();
         const amount = Number(d.a);
@@ -1075,7 +1142,9 @@ export class TabMenu {
         break;
       }
       case 'phone':
-        if (this.phoneOpen) this.closePhone(); else this.openPhone();
+        if (this.phoneOpen) this.closePhone();
+        else if (g.meal.active) msg('Hai le mani occupate: finisci prima di mangiare.');
+        else this.openPhone();
         break;
       case 'phoneclose': this.closePhone(); break;
       case 'home': this.phoneGo('home', true); break;
@@ -1104,6 +1173,7 @@ export class TabMenu {
       case 'call': g.phoneCall(d.id, this); break;
       case 'calltaxi': g.taxi.call(); this.renderPhone(); break;
       case 'tow': if (g.tow) g.tow.phoneAction(d, this); this.renderPhone(); break;
+      case 'market': g.market.phone.action(d, this); break;
       default: break;
     }
   }

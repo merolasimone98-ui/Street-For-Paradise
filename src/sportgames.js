@@ -54,9 +54,9 @@ class ArcadeRunner {
     this.root.id = 'arcade';
     this.root.innerHTML = `
       <div class="arc-board">
-        <div class="arc-team a"><i style="background:${game.colorA}"></i><b class="arc-na">${esc(game.nameA)}</b></div>
+        <div class="arc-team a"><i style="background:${game.colorA}"></i><b class="arc-na" data-notr>${esc(game.nameA)}</b></div>
         <div class="arc-score"><b class="arc-sa">0</b><span>-</span><b class="arc-sb">0</b></div>
-        <div class="arc-team b"><b class="arc-nb">${esc(game.nameB)}</b><i style="background:${game.colorB}"></i></div>
+        <div class="arc-team b"><b class="arc-nb" data-notr>${esc(game.nameB)}</b><i style="background:${game.colorB}"></i></div>
         <div class="arc-info"></div>
       </div>
       <div class="arc-title">${esc(opts.title || '')}</div>
@@ -184,6 +184,7 @@ class ArcadeRunner {
     window.removeEventListener('blur', this.onBlur);
     window.removeEventListener('resize', this.onResize);
     this.canvas.removeEventListener('pointerdown', this.onMouse);
+    if (forfeit && this.g.onForfeit) this.g.onForfeit(); // sfida tra amici: l'amico vince a tavolino
     if (this.g.dispose) this.g.dispose();
     this.root.remove();
     const r = forfeit ? { win: false, a: this.g.scoreA, b: Math.max(this.g.scoreB, this.g.scoreA + 1), forfeit: true } : this.g.result();
@@ -229,13 +230,18 @@ function sideAthlete(c, x, y, s, { shirt, pants, skin = '#e0b48c', face = 1, pos
 
 /* =====================================================================
    TENNIS (vista dall'alto in prospettiva, giocatore in basso)
+   Sfida tra amici (opts.net = DuelMatch): ognuno si vede in basso e vede l'amico in alto, a specchio. Chi colpisce
+   manda la palla appena partita dalla racchetta (evento `th`); il punto lo decide chi la riceve (evento `tp`), così
+   il punteggio è lo stesso per tutti e due. Il servizio si alterna con il numero del punto (chi sfida serve il primo).
    ===================================================================== */
 const TG = 9.8;
+const r3 = (v) => Math.round(v * 1000) / 1000;
 class Tennis {
   constructor(opts) {
     this.ad = new AdaptiveSkill(opts.skill, opts.round);
+    this.net = opts.net || null;
     this.nameA = opts.playerName;
-    this.nameB = opts.away.name;
+    this.nameB = this.net ? this.net.rivalName : opts.away.name;
     this.colorA = '#f0b43c';
     this.colorB = '#5cc8ff';
     this.help = 'A/D (←/→) muovi · W/S avanti/indietro · SPAZIO colpisci (tieni A o D per angolare il tiro)';
@@ -249,6 +255,7 @@ class Tennis {
     this.server = Math.random() < 0.5 ? 'me' : 'bot';
     this.trail = [];
     this.newPoint();
+    if (this.net) this.net.listen((k, d) => { if (k === 'th') this.onHit(d); else if (k === 'tp') this.applyPoint(d); });
   }
 
   info() { return tr('Primo a 5 punti'); }
@@ -256,6 +263,8 @@ class Tennis {
   get skill() { return this.ad.value(this.scoreA, this.scoreB, Math.max(this.scoreA, this.scoreB) / 5); }
 
   newPoint() {
+    this.pointNo = this.scoreA + this.scoreB;
+    if (this.net) this.server = (this.pointNo % 2 === 0) === (this.net.role === 'a') ? 'me' : 'bot';
     this.me.x = 0; this.me.z = 12.4; this.bot.x = 0; this.bot.z = -12.4;
     const s = this.server === 'me' ? this.me : this.bot;
     this.ball = { x: s.x + 0.4 * s.side, z: s.z - 0.2 * s.side, h: 2.5, vx: 0, vz: 0, vh: 0 };
@@ -284,6 +293,7 @@ class Tennis {
   hit(who, quality = 1, aim = 0) {
     const toward = who === 'me' ? -1 : 1;
     const b = this.ball;
+    const wasServe = this.phase === 'serve';
     let tx, tz, T;
     if (this.phase === 'serve') {
       tx = clamp(aim * 2.6 + rand(-1, 1), -3.6, 3.6);
@@ -308,10 +318,14 @@ class Tennis {
     this.bounceSide = 0;
     this.crossedNet = false;
     audio.racket();
+    // Sfida: la palla appena colpita va all'amico (nel suo campo è dall'altra parte della rete)
+    if (this.net && who === 'me') this.net.send('th', { n: this.pointNo, b: [r3(b.x), r3(b.z), r3(b.h), r3(b.vx), r3(b.vz), r3(b.vh)], sv: wasServe ? 1 : 0 });
   }
 
   point(winner, msg) {
-    if (this.phase === 'point') return;
+    if (this.phase === 'point' || this.over) return;
+    // Sfida: il punto lo decide chi riceve la palla; sui tuoi colpi decide l'amico (evento tp)
+    if (this.net && this.lastHitter !== 'bot') return;
     this.phase = 'point';
     this.pointT = 0;
     if (winner === 'me') this.scoreA++; else this.scoreB++;
@@ -319,10 +333,68 @@ class Tennis {
     if (winner === 'bot' && this.lastHitter === 'me') this.ad.punish(5);
     this.api.message(tr(msg), 1100);
     if (winner === 'me') audio.cheer();
-    const a = this.scoreA, b = this.scoreB;
-    if ((a >= 5 || b >= 5) && (Math.abs(a - b) >= 2 || a >= 9 || b >= 9)) this.over = true;
+    if (this.net) this.net.send('tp', { n: this.pointNo, a: this.scoreA, b: this.scoreB, m: msg });
+    this.checkOver();
     this.server = this.server === 'me' ? 'bot' : 'me';
   }
+
+  checkOver() {
+    const a = this.scoreA, b = this.scoreB;
+    if ((a >= 5 || b >= 5) && (Math.abs(a - b) >= 2 || a >= 9 || b >= 9)) this.over = true;
+  }
+
+  /** Sfida: colpo dell'amico. La palla riparte dalla sua racchetta (a specchio), già in volo da metà del ritardo. */
+  onHit(d) {
+    if (this.over) return;
+    if (this.phase === 'point') {
+      // L'amico serve il punto successivo mentre qui il precedente si sta ancora chiudendo
+      if (d.n !== this.scoreA + this.scoreB) return;
+      this.newPoint();
+    }
+    if (d.n !== this.pointNo) return;
+    const [x, z, h, vx, vz, vh] = d.b;
+    Object.assign(this.ball, { x: -x, z: -z, h, vx: -vx, vz: -vz, vh });
+    this.phase = 'rally';
+    this.lastHitter = 'bot';
+    this.bounces = 0;
+    this.bounceSide = 0;
+    this.crossedNet = false;
+    this.trail.length = 0;
+    this.bot.swing = 0.32;
+    audio.racket();
+    const lag = this.net.lag();
+    for (let t = 0; t < lag && this.phase === 'rally'; t += 1 / 120) this.physics(1 / 120);
+  }
+
+  /** Sfida: punto deciso dall'amico sui tuoi colpi (a = i suoi punti, b = i tuoi). */
+  applyPoint(d) {
+    if (this.over || d.n !== this.pointNo || this.phase === 'point') return;
+    const won = d.b > this.scoreA;
+    this.phase = 'point';
+    this.pointT = 0;
+    this.scoreA = d.b;
+    this.scoreB = d.a;
+    if (this.api) this.api.message(tr(d.m), 1100);
+    if (won) audio.cheer();
+    this.checkOver();
+  }
+
+  /** Sfida: l'amico si muove come nel suo campo, visto a specchio; il tuo stato va a lui con lo stato di rete. */
+  syncRival(dt) {
+    const sg = this.net.rivalSport('tn');
+    const bot = this.bot;
+    if (sg) {
+      const k = 1 - Math.exp(-12 * dt);
+      bot.x += (-sg.x - bot.x) * k;
+      bot.z += (-sg.z - bot.z) * k;
+      bot.swing = Math.max(bot.swing, sg.w * 0.32);
+    }
+    this.net.setState({ k: 'tn', x: Math.round(this.me.x * 100) / 100, z: Math.round(this.me.z * 100) / 100, w: Math.round((this.me.swing / 0.32) * 100) / 100 });
+  }
+
+  onForfeit() { if (this.net) this.net.forfeit(); }
+
+  dispose() { if (this.net) this.net.listen(null); }
 
   reach(p) {
     const b = this.ball;
@@ -332,6 +404,14 @@ class Tennis {
 
   update(dt, inp) {
     const me = this.me, bot = this.bot, b = this.ball;
+    const net = this.net;
+    if (net && !this.over && net.rivalGone) {
+      // L'amico si è ritirato o ha lasciato il centro sportivo: vinci a tavolino
+      this.over = true;
+      this.rivalLeft = true;
+      if (this.api) this.api.message(tr('L\'avversario si è ritirato'), 2200);
+      return;
+    }
     this.ad.tick(dt);
     // Giocatore
     const sx = (inp.down('KeyD', 'ArrowRight') ? 1 : 0) - (inp.down('KeyA', 'ArrowLeft') ? 1 : 0);
@@ -343,16 +423,19 @@ class Tennis {
     me.swing = Math.max(0, me.swing - dt);
     bot.swing = Math.max(0, bot.swing - dt);
     if (inp.pressed('Space', 'Mouse0') && me.swing <= 0) me.swing = 0.32;
+    if (net) this.syncRival(dt);
 
     if (this.phase === 'serve') {
       this.serveT += dt;
       b.h = 2.4 + Math.sin(Math.min(1, this.serveT) * Math.PI) * 0.8;
       if (this.server === 'me') {
         b.x = me.x + 0.4; b.z = me.z - 0.2;
+        // In sfida dopo 8 s il servizio parte da solo (l'amico non resta ad aspettare)
+        if (net && this.serveT > 8 && me.swing <= 0) me.swing = 0.32;
         if (me.swing > 0.25 && this.serveT > 0.3) this.hit('me', 1, sx);
       } else {
         b.x = bot.x - 0.4; b.z = bot.z + 0.2;
-        if (this.serveT > 1.1) { bot.swing = 0.32; this.hit('bot', 1, rand(-1, 1)); }
+        if (!net && this.serveT > 1.1) { bot.swing = 0.32; this.hit('bot', 1, rand(-1, 1)); }
       }
       return;
     }
@@ -362,8 +445,9 @@ class Tennis {
       if (this.pointT > 1.5 && !this.over) this.newPoint();
       return;
     }
-    // Bot: si sposta verso il punto di arrivo previsto
-    if (b.vz < 0) {
+    // Bot: si sposta verso il punto di arrivo previsto (in sfida l'avversario è l'amico: lo muove syncRival)
+    if (net) bot.delay = 0;
+    else if (b.vz < 0) {
       bot.delay += dt;
       if (bot.delay > Math.max(0.04, 0.22 - this.skill * 0.17)) {
         const tt = Math.max(0, (bot.z - b.z) / b.vz);
@@ -381,7 +465,7 @@ class Tennis {
       const r = this.reach(me);
       if (r.ok && me.swing > 0.05) this.hit('me', clamp(1.25 - r.d * 0.6, 0, 1), sx);
     }
-    if (this.lastHitter !== 'bot' && b.vz < 0) {
+    if (!net && this.lastHitter !== 'bot' && b.vz < 0) {
       const r = this.reach(bot);
       const whiff = r.d > 1.15 && Math.random() < (1 - this.skill) * 0.45;
       if (r.ok && r.d < 1.45 && !whiff && b.z > bot.z - 0.6) {
@@ -434,7 +518,10 @@ class Tennis {
     if (this.bounces >= 1 && (Math.abs(b.z) > 18 || Math.abs(b.x) > 11)) this.point(this.lastHitter, 'Punto!');
   }
 
-  result() { return { win: this.scoreA > this.scoreB, a: this.scoreA, b: this.scoreB }; }
+  result() {
+    if (this.rivalLeft) return { win: true, a: this.scoreA, b: this.scoreB, rivalLeft: true };
+    return { win: this.scoreA > this.scoreB, a: this.scoreA, b: this.scoreB };
+  }
 
   draw(c, W, H, t) {
     const K = Math.min(H * 1.12, W * 0.95);
@@ -516,6 +603,10 @@ class Tennis {
       c.fillStyle = '#ffd24a';
       c.font = '700 16px Inter, sans-serif';
       c.fillText(tr('Al servizio: premi SPAZIO'), W / 2, H - 22);
+    } else if (this.net && this.phase === 'serve') {
+      c.fillStyle = 'rgba(255,255,255,0.8)';
+      c.font = '600 15px Inter, sans-serif';
+      c.fillText(tr('Serve il tuo avversario'), W / 2, H - 22);
     }
     void t;
   }
@@ -934,6 +1025,18 @@ const FORM11 = [[-0.95, 0], [-0.66, -0.62], [-0.7, -0.22], [-0.7, 0.22], [-0.66,
 const SLOWMO = 0.42; // velocità del gioco mentre arriva un tiro avversario (tempo per tuffarsi)
 const SLOWMO_TIME = 1.4; // secondi reali di rallentatore al massimo
 const KEEPER_HOLD = 6; // secondi al massimo con la palla in mano, poi rinvia da solo
+/**
+ * Stamina del tuo giocatore nel calcio e nel calcetto (scala 0-1): consumo al secondo (scatto) o per azione,
+ * ricarica al secondo camminando, da fermo e nelle pause. Sotto `low` non si scatta finché non risale oltre `ok`.
+ */
+const STAMINA = { sprint: 0.16, shot: 0.07, tackle: 0.08, pass: 0.03, dive: 0.06, clear: 0.04, walk: 0.05, rest: 0.09, pause: 0.12, low: 0.15, ok: 0.3 };
+
+/** Rettangolo arrotondato (con ripiego sul rettangolo semplice dove `roundRect` manca). */
+function rrect(c, x, y, w, h, r) {
+  c.beginPath();
+  if (c.roundRect) c.roundRect(x, y, w, h, r);
+  else c.rect(x, y, w, h);
+}
 
 /** Distanza del punto (px, py) dal segmento { ax, ay, bx, by }. */
 function segDist(px, py, s) {
@@ -953,11 +1056,16 @@ class Football {
     this.nameB = opts.away.name;
     this.colorA = hex(opts.home.c1);
     this.colorB = hex(opts.away.c1);
-    this.help = 'WASD/frecce muovi · SHIFT scatto · SPAZIO tiro (senza palla: contrasto) · K o J passaggio · Q portiere';
+    this.help = 'WASD/frecce muovi · SHIFT scatto (consuma la stamina) · SPAZIO tiro (senza palla: contrasto) · K o J passaggio · Q portiere';
     this.helpKeeper = 'PORTIERE: WASD muovi · SPAZIO tuffo (con W/S di lato) · con la palla: SPAZIO rinvio, K o J passaggio · Q torna in campo';
     this.goLabel = 'CALCIO D\'INIZIO!';
     this.lblKeeper = tr('PORTIERE');
     this.lblShot = tr('TIRO! Tuffati con SPAZIO');
+    // Stamina del tuo giocatore: lo scatto e le azioni intense la consumano, camminando o da fermo torna piano
+    this.stamina = 1;
+    this.tired = false;
+    this.lblStamina = tr('STAMINA');
+    this.lblTired = tr('Senza fiato!');
     this.FL = big ? 100 : 40;
     this.FW = big ? 64 : 20;
     this.GW = big ? 7.32 : 3;
@@ -994,6 +1102,21 @@ class Football {
   }
 
   get skill() { return this.ad.value(this.scoreA, this.scoreB, this.time / this.dur); }
+
+  /** Fattore 0,75-1 su corsa, potenza e precisione del tuo giocatore: con la stamina bassa rallenta e sbaglia di più. */
+  get fit() { return 0.75 + 0.25 * this.stamina; }
+
+  /** Stamina spesa da un'azione del tuo giocatore; sotto la soglia resti senza fiato (niente scatto). */
+  tire(v) {
+    this.stamina = Math.max(0, this.stamina - v);
+    if (this.stamina < STAMINA.low) this.tired = true;
+  }
+
+  /** Ricarica lenta (al secondo): camminando, da fermo o nelle pause del gioco. */
+  rest(rate, dt) {
+    this.stamina = Math.min(1, this.stamina + rate * dt);
+    if (this.tired && this.stamina >= STAMINA.ok) this.tired = false;
+  }
 
   kickoff(team) {
     for (const a of this.agents) {
@@ -1032,7 +1155,10 @@ class Football {
   }
 
   speedOf(a, sprint) {
-    if (a === this.ctrl) return a.gk ? (sprint ? 7.2 : 5.8) : (sprint ? 8.6 : 6.6);
+    if (a === this.ctrl) {
+      const run = sprint && !this.tired;
+      return (a.gk ? (run ? 7.2 : 5.8) : (run ? 8.6 : 6.6)) * this.fit;
+    }
     if (a.team === 1) return (a.gk ? 6.2 : 5.4) + this.skill * 2.3;
     return a.gk ? 6.5 : 6.1;
   }
@@ -1064,10 +1190,13 @@ class Football {
   shoot(a, aimY = null) {
     const dir = this.attackDir(a.team);
     const gx = dir * this.FL / 2 + dir * 0.6;
-    const acc = a.team === 1 ? 0.4 + this.skill * 0.55 : (a === this.ctrl ? 0.85 : 0.6);
+    const mine = a === this.ctrl;
+    // Il tuo tiro: preciso e potente con la stamina piena, più impreciso e debole quando sei stanco
+    const acc = a.team === 1 ? 0.4 + this.skill * 0.55 : (mine ? 0.55 + 0.3 * this.stamina : 0.6);
     const want = aimY != null ? aimY * this.GW * 0.42 : rand(-0.35, 0.35) * this.GW;
     const ty = want + (1 - acc) * rand(-this.GW, this.GW) * 0.9;
-    this.kick(a, gx, ty, this.big ? 27 : 22);
+    this.kick(a, gx, ty, (this.big ? 27 : 22) * (mine ? 0.82 + 0.18 * this.stamina : 1));
+    if (mine) this.tire(STAMINA.shot);
     // Tiro avversario: passi al portiere e il gioco rallenta per darti il tempo di tuffarti
     if (a.team === 1) { this.gkCtl = true; this.slowmo = SLOWMO_TIME; }
   }
@@ -1091,7 +1220,10 @@ class Football {
     if (!best) return false;
     const d = Math.hypot(best.x - a.x, best.y - a.y);
     const lead = 0.25;
-    this.kick(a, best.x + best.vx * lead, best.y + best.vy * lead, clamp(d * 1.6 + 6, 9, this.big ? 21 : 17));
+    // Stanco, il tuo passaggio arriva meno preciso
+    const miss = a === this.ctrl ? (1 - this.stamina) * 1.4 : 0;
+    this.kick(a, best.x + best.vx * lead + rand(-miss, miss), best.y + best.vy * lead + rand(-miss, miss), clamp(d * 1.6 + 6, 9, this.big ? 21 : 17));
+    if (a === this.ctrl) this.tire(STAMINA.pass);
     return true;
   }
 
@@ -1124,6 +1256,7 @@ class Football {
     this.ad.tick(dt);
     if (this.celebrate > 0) {
       this.celebrate -= dt;
+      this.rest(STAMINA.pause, dt);
       this.integrateBall(dt, true);
       this.updateDives(dt);
       if (this.celebrate <= 0 && !this.over) this.kickoff(this.nextKick);
@@ -1168,6 +1301,11 @@ class Football {
     const mx = (inp.down('KeyD', 'ArrowRight') ? 1 : 0) - (inp.down('KeyA', 'ArrowLeft') ? 1 : 0);
     const my = (inp.down('KeyS', 'ArrowDown') ? 1 : 0) - (inp.down('KeyW', 'ArrowUp') ? 1 : 0);
     const sprint = inp.down('ShiftLeft', 'ShiftRight');
+    // Stamina: lo scatto la consuma, camminare o stare fermi la ricarica piano (più in fretta nelle pause)
+    const moving = mx !== 0 || my !== 0;
+    if (this.pause > 0) this.rest(STAMINA.pause, dt);
+    else if (sprint && moving && !this.tired && c && !c.dive && c.stun <= 0) this.tire(STAMINA.sprint * dt);
+    else this.rest(moving ? STAMINA.walk : STAMINA.rest, dt);
     if (c && c.gk) this.controlKeeper(c, mx, my, sprint, inp, dt);
     else if (c && c.stun <= 0) {
       const len = Math.hypot(mx, my) || 1;
@@ -1179,9 +1317,10 @@ class Football {
         if (inp.pressed('Space', 'Mouse0')) this.shoot(c, my !== 0 ? my : null);
         else if (inp.pressed('KeyK', 'KeyJ')) this.pass(c, mx || my ? { x: c.fx, y: c.fy } : null);
       } else if (inp.pressed('Space', 'Mouse0') && b.owner && b.owner.team === 1 && Math.hypot(b.owner.x - c.x, b.owner.y - c.y) < 1.5) {
-        // Contrasto
-        if (Math.random() < 0.6 - this.skill * 0.15) { b.owner.stun = 0.7; b.owner = c; b.last = 0; audio.kick(0.4); }
+        // Contrasto (riesce meno quando sei stanco)
+        if (Math.random() < (0.6 - this.skill * 0.15) * (0.7 + 0.3 * this.stamina)) { b.owner.stun = 0.7; b.owner = c; b.last = 0; audio.kick(0.4); }
         else { c.stun = 0.45; this.ad.punish(3); } // contrasto sbagliato: il bot riparte veloce
+        this.tire(STAMINA.tackle);
       }
     }
 
@@ -1255,8 +1394,10 @@ class Football {
   /** Rinvio lungo del portiere verso la metà campo avversaria (W/S per angolarlo). */
   clearance(k, my) {
     const dir = this.attackDir(k.team);
-    const ty = clamp(k.y + my * this.FW * 0.3 + rand(-2, 2), -this.FW / 2 + 1.5, this.FW / 2 - 1.5);
-    this.kick(k, k.x + dir * this.FL * 0.5, ty, this.big ? 24 : 18);
+    const mine = k === this.ctrl;
+    const ty = clamp(k.y + my * this.FW * 0.3 + rand(-2, 2) * (mine ? 2 - this.stamina : 1), -this.FW / 2 + 1.5, this.FW / 2 - 1.5);
+    this.kick(k, k.x + dir * this.FL * 0.5, ty, (this.big ? 24 : 18) * (mine ? 0.85 + 0.15 * this.stamina : 1));
+    if (mine) this.tire(STAMINA.clear);
   }
 
   /** Tuffo: nella direzione tenuta (o verso la palla vicina, oppure parata sul posto), poi qualche istante a terra. */
@@ -1269,7 +1410,8 @@ class Football {
     }
     const len = Math.hypot(dx, dy);
     if (len > 0) { dx /= len; dy /= len; }
-    const sp = this.big ? 7.6 : 6.2;
+    const sp = (this.big ? 7.6 : 6.2) * (k === this.ctrl ? this.fit : 1);
+    if (k === this.ctrl) this.tire(STAMINA.dive);
     k.dive = { t: 0, dur: 0.42, rec: 0.55, dx, dy, tried: false };
     k.vx = dx * sp;
     k.vy = dy * sp;
@@ -1525,9 +1667,11 @@ class Football {
         c.beginPath(); c.arc(X(a.x + a.fx * 0.42), Y(a.y + a.fy * 0.42), r * 0.25, 0, Math.PI * 2); c.fill();
       }
       if (a === this.ctrl) {
-        c.strokeStyle = '#ffd24a'; c.lineWidth = 2.5;
+        // Senza fiato: l'anello del tuo giocatore diventa arancione
+        const ring = this.tired ? '#ff8a3d' : '#ffd24a';
+        c.strokeStyle = ring; c.lineWidth = 2.5;
         c.beginPath(); c.arc(X(a.x), Y(a.y), r + 5, 0, Math.PI * 2); c.stroke();
-        c.fillStyle = '#ffd24a';
+        c.fillStyle = ring;
         c.beginPath(); c.moveTo(X(a.x), Y(a.y) - r - 8); c.lineTo(X(a.x) - 6, Y(a.y) - r - 17); c.lineTo(X(a.x) + 6, Y(a.y) - r - 17); c.closePath(); c.fill();
         if (a.gk) {
           c.font = `800 ${Math.max(10, Math.round(r * 0.8))}px Inter, sans-serif`;
@@ -1565,6 +1709,7 @@ class Football {
       }
       c.fillStyle = '#fff'; c.fillRect(mX(b.x) - 1.5, mY(b.y) - 1.5, 3, 3);
     }
+    this.drawStamina(c, W, H, t);
     // Rallentatore sul tiro avversario: bande scure e invito al tuffo
     if (this.slowmo > 0) {
       const bh = Math.round(H * 0.06);
@@ -1579,6 +1724,37 @@ class Football {
       c.fillStyle = '#ffd24a';
       c.fillText(this.lblShot, W / 2, ty);
     }
+  }
+
+  /** Barra della stamina in basso a sinistra: verde, gialla, rossa; lampeggia quando resti senza fiato. */
+  drawStamina(c, W, H, t) {
+    const s = this.stamina;
+    const w = clamp(W * 0.2, 120, 220), h = Math.max(8, Math.round(H * 0.014));
+    const fs = Math.round(clamp(H * 0.018, 10, 14));
+    const x = 18, y = H - h - 18;
+    c.fillStyle = 'rgba(6,14,9,0.66)';
+    rrect(c, x - 10, y - fs - 14, w + 20, h + fs + 24, 9); c.fill();
+    c.font = `800 ${fs}px Inter, sans-serif`;
+    c.textBaseline = 'alphabetic';
+    c.textAlign = 'left';
+    c.fillStyle = this.tired ? (Math.sin(t * 10) > 0 ? '#ff5a4a' : '#ffb0a6') : 'rgba(255,255,255,0.88)';
+    c.fillText(this.tired ? this.lblTired : this.lblStamina, x, y - 7);
+    c.textAlign = 'right';
+    c.fillStyle = 'rgba(255,255,255,0.7)';
+    c.fillText(`${Math.round(s * 100)}%`, x + w, y - 7);
+    c.fillStyle = 'rgba(255,255,255,0.14)';
+    rrect(c, x, y, w, h, h / 2); c.fill();
+    if (s > 0.005) {
+      const g = c.createLinearGradient(x, 0, x + w, 0);
+      if (s > 0.5) { g.addColorStop(0, '#2bbf6e'); g.addColorStop(1, '#6ff0a4'); }
+      else if (s > STAMINA.low) { g.addColorStop(0, '#e0a21a'); g.addColorStop(1, '#ffd24a'); }
+      else { g.addColorStop(0, '#c9302c'); g.addColorStop(1, '#ff6a52'); }
+      c.fillStyle = g;
+      rrect(c, x, y, Math.max(h, w * s), h, h / 2); c.fill();
+    }
+    // Tacca della soglia: sotto non si scatta
+    c.fillStyle = 'rgba(255,255,255,0.6)';
+    c.fillRect(x + w * STAMINA.low - 1, y - 2, 2, h + 4);
   }
 
   /** Portiere in tuffo (o a terra): corpo allungato dai piedi ai guanti, guanti bianchi alle estremità. */

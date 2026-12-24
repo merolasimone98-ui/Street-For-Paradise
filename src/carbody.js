@@ -3,6 +3,7 @@
 // conducente (sedile, schienale, testa sempre sotto il tetto) e cruscotto funzionante per la prima persona.
 // Coordinate locali dell'auto: muso verso +Z, guida a sinistra = +X, suolo a y = 0.
 import * as THREE from 'three';
+import { gripNode } from './hands.js';
 
 const lerp = THREE.MathUtils.lerp;
 const clamp = THREE.MathUtils.clamp;
@@ -125,6 +126,21 @@ function prismGeo(input, xa, xb, bev) {
   return geo;
 }
 
+/**
+ * Incavo del vano portaoggetti nella plancia: { x0, x1, y0, y1, z (faccia della plancia), d (profondità), pts (sezione con
+ * l'incavo, già allargata dello smusso e) }. null se la plancia è troppo bassa o stretta.
+ */
+function gloveLayout(o, pts, half, e) {
+  const [zr, yB] = pts[0], zf = pts[1][0], yF = pts[2][1], [zm, yT] = pts[3];
+  const y0 = yB + 0.022, y1 = Math.min(yT - 0.06, y0 + 0.17), x1 = half < 0.5 ? -0.16 : -0.18, x0 = Math.max(-half + 0.035, x1 - 0.37); // accanto alla manopola della radio
+  if (y1 - y0 < 0.075 || x1 - x0 < 0.22) return null;
+  const top = (z) => (z <= zm ? yT : yT + (yF - yT) * ((z - zm) / Math.max(1e-6, zf - zm)));
+  let d = 0.21;
+  while (d > 0.08 && (top(zr + d) < y1 + 0.016 || zr + d > zf - 0.03)) d -= 0.01;
+  const q = [[zr - e, yB - e], [zf + e, yB - e], [zf + e, yF + e], [zm, yT + e], [zr + 0.04, yT + e], [zr - e, yT - 0.05], [zr - e, y1], [zr + d, y1], [zr + d, y0], [zr - e, y0]];
+  return { x0, x1, y0, y1, z: zr - e, d: d + e, pts: q };
+}
+
 /** Sagoma piatta (z, y) sul piano x (pannelli interni: rivestimenti, paratie). */
 function flatGeo(points, x) {
   const shape = new THREE.Shape();
@@ -169,6 +185,9 @@ export const STEER_LOCK = 0.45;
 const WHEEL_TILT = 0.42;
 const RIM_R = 0.17;
 const LEVER_LEN = 0.16;
+/** Freno a mano tra i sedili: perno davanti (rispetto al bacino del guidatore), asta verso il guidatore, angoli giù/tirata. */
+const HB_PIVOT = 0.02, HB_LEN = 0.25, HB_GRIP = 0.19;
+export const HB_REST = -0.07, HB_UP = -0.52;
 /** Pedaliera rispetto al centro del posto di guida (frizione a sinistra, acceleratore a destra = −X). */
 const PEDAL_X = { clutch: 0.13, brake: -0.02, gas: -0.15 };
 /** Mani sulla corona: «9 e 15», 75° dalla sommità. */
@@ -342,6 +361,12 @@ export function passengerFit(o, s, female, seat) {
   return { s, female: !!female, rec, hip, eye, meshPos: new THREE.Vector3(hip.x, hip.y - 0.95 * s, hip.z), pose };
 }
 
+/** Rotazione delle mani sul volante (rad): lo seguono fino a circa 45°, poi la corona scorre tra le dita (al massimo 68°). */
+export function wheelHands(steer) {
+  const a = -steer * 2.4, k = Math.abs(a);
+  return k <= 0.75 ? a : Math.sign(a) * (0.75 + 0.45 * (1 - Math.exp(-(k - 0.75) / 0.45)));
+}
+
 /** Punto della corona del volante (angolo dalla sommità, + verso +X) nel riferimento dell'abitacolo. */
 function rimPoint(o, angle, rot, out) {
   const x = RIM_R * Math.sin(angle), y = RIM_R * Math.cos(angle), z = -0.025;
@@ -355,8 +380,8 @@ const _p = new THREE.Vector3();
 /**
  * Bersagli della posa di guida (characters.js, stato 'drive') in unità del modello rispetto al bacino:
  * piede destro su acceleratore/freno, sinistro sulla frizione (manuale) o sul poggiapiede, mani sulla corona
- * che segue il volante, mano destra sul pomello durante la cambiata.
- * st: { steer, gas, brake, footBrake, clutch, shift (0..1), knob: Vector3, manual }
+ * che segue il volante, mano destra sul pomello durante la cambiata e sulla leva del freno a mano quando la tiri.
+ * st: { steer, gas, brake, footBrake, clutch, shift (0..1), knob: Vector3, manual, hb (0..1), hbGrip: Vector3 }
  */
 export function driverPose(o, fit, st, d = {}) {
   const s = fit.s, h = fit.hip;
@@ -380,7 +405,7 @@ export function driverPose(o, fit, st, d = {}) {
     d.footR = 0.45;
   }
   rel(_p, 'legR');
-  const rot = clamp(-(st.steer || 0) * 2.4, -1.1, 1.1);
+  const rot = wheelHands(st.steer || 0);
   rel(rimPoint(o, -GRIP_ANGLE, rot, _p), 'armL');
   rel(rimPoint(o, GRIP_ANGLE, rot, _p), 'armR');
   d.rollL = -1.2;
@@ -394,6 +419,17 @@ export function driverPose(o, fit, st, d = {}) {
     a[2] = lerp(a[2], (_p.z - h.z) / s, w);
     d.rollL = lerp(-1.2, -0.25, w);
   }
+  // Freno a mano: la mano destra lascia il volante e impugna la leva (ha la precedenza sulla cambiata)
+  const hw = clamp(st.hb || 0, 0, 1);
+  if (hw > 0 && st.hbGrip) {
+    _p.set(st.hbGrip.x + 0.012, st.hbGrip.y + 0.028, st.hbGrip.z);
+    const a = d.armL;
+    a[0] = lerp(a[0], (_p.x - h.x) / s, hw);
+    a[1] = lerp(a[1], (_p.y - h.y) / s, hw);
+    a[2] = lerp(a[2], (_p.z - h.z) / s, hw);
+    d.rollL = lerp(d.rollL, -0.55, hw);
+  }
+  d.lean = st.lean || null; // busto verso il vano portaoggetti o il finestrino (glovebox.js)
   return d;
 }
 
@@ -712,7 +748,15 @@ export function buildCarBody(group, kind, s, m) {
   };
   const archIn = o.archAt(cz1) && o.dashBottom < r + archR + 0.07;
   const zOut = archIn ? Math.max(zr + 0.15, wb - archR - 0.02) : cz1;
-  I.add(trim, prismGeo(dashPts(cz1), -(archIn ? xH : xs), archIn ? xH : xs, 0.015), 0, 0, 0);
+  // Vano portaoggetti davanti al passeggero: un incavo vero nella plancia (sportello, luce e contenuto in glovebox.js)
+  const dashW = archIn ? xH : xs, dashB = 0.015;
+  const glove = gloveLayout(o, dashPts(cz1), dashW, dashB);
+  o.glove = glove;
+  if (glove) {
+    I.add(trim, prismGeo(dashPts(cz1), -dashW, glove.x0 + dashB, dashB), 0, 0, 0);
+    I.add(trim, prismGeo(glove.pts, glove.x0, glove.x1, 0), 0, 0, 0);
+    I.add(trim, prismGeo(dashPts(cz1), glove.x1 - dashB, dashW, dashB), 0, 0, 0);
+  } else I.add(trim, prismGeo(dashPts(cz1), -dashW, dashW, dashB), 0, 0, 0);
   if (archIn) for (const sx of [-1, 1]) I.add(trim, prismGeo(dashPts(zOut), sx > 0 ? xH - 0.01 : -xs, sx > 0 ? xs : -xH + 0.01, 0.015), 0, 0, 0);
   // Palpebra del quadro strumenti e piantone dello sterzo
   // Il quadrante sta davanti alla faccia della plancia (z < zr), sotto una palpebra che sporge verso il guidatore
@@ -789,6 +833,24 @@ export function buildCarBody(group, kind, s, m) {
   }
   shell.add(lever);
 
+  // ---- Freno a mano: leva tra i sedili, dietro il cambio, perno in fondo; si alza quando lo tiri (mano destra) ----
+  const hb = new THREE.Group();
+  hb.position.set(0, o.consoleTop + 0.012, o.ref.hip.z + HB_PIVOT);
+  hb.rotation.x = HB_REST;
+  {
+    const L2 = new DetailBatch();
+    // asta in acciaio scuro, impugnatura in pelle e pulsante di sblocco cromato in punta
+    L2.add(trim, new THREE.BoxGeometry(0.03, 0.022, HB_LEN).translate(0, 0.011, HB_LEN / 2), 0, 0, 0);
+    L2.add(leather, new THREE.CylinderGeometry(0.019, 0.0175, 0.13, 14).rotateX(-Math.PI / 2).translate(0, 0.017, HB_LEN - 0.07), 0, 0, 0);
+    L2.add(m.chrome, new THREE.CylinderGeometry(0.008, 0.008, 0.012, 12).rotateX(Math.PI / 2).translate(0, 0.017, HB_LEN + 0.004), 0, 0, 0);
+    for (const mesh of L2.build(hb, { noDeform: true })) mesh.castShadow = false;
+    // cuffia in pelle sul tunnel, ferma: la leva esce dalla sua fessura
+    const B2 = new DetailBatch();
+    B2.add(leather, new THREE.BoxGeometry(0.06, 0.02, 0.1), 0, o.consoleTop + 0.01, o.ref.hip.z + HB_PIVOT + 0.035);
+    for (const mesh of B2.build(shell, { noDeform: true })) mesh.castShadow = false;
+  }
+  shell.add(hb);
+
   // ---- Prima persona: quadro strumenti, radio, pedaliera, specchietto interno ----
   const cg = new THREE.Group();
   cg.name = 'cockpit';
@@ -844,7 +906,19 @@ export function buildCarBody(group, kind, s, m) {
     cluster: clusterCanvas, clusterTex, drawn: 0,
     eye: o.ref.eye.clone(),
   };
-  const rig = { spin, lever, knob: new THREE.Vector3().copy(o.lever).add(new THREE.Vector3(0, LEVER_LEN, 0)), pedals, seat, layout: o };
+  // Impugnature per le mani di chi guida (hands.js): corona a ore 9 e 3 (hands gira con wheelHands), pomello, freno a mano
+  const hands = new THREE.Group();
+  pivot.add(hands);
+  const rim = (side, a) => {
+    const s = Math.sin(a), c = Math.cos(a), up = a < 0 ? 1 : -1, k = 0.8; // k: palmo di lato alla corona, un po' da dietro
+    return gripNode(hands, side, [RIM_R * s, RIM_R * c, 0], [up * c, -up * s, 0], [-k * s, -k * c, 0.6], 0.019);
+  };
+  const grips = {
+    L: rim('L', -GRIP_ANGLE), R: rim('R', GRIP_ANGLE),
+    knob: gripNode(lever, 'L', [0, LEVER_LEN, 0], [1, 0, 0.12], [0, -0.95, -0.3], 0.026, { kind: 'ball', out: 0.05 }),
+    hb: gripNode(hb, 'L', [0, 0.017, HB_GRIP - 0.01], [0.25, 0.5, 0.83], [0.75, -0.65, 0.1], 0.0185, { out: 0.05, y: 0.014, axis: [0, 0, 1] }),
+  };
+  const rig = { trim, metal: m.chrome, spin, hands, lever, hb, grips, knob: new THREE.Vector3().copy(o.lever).add(new THREE.Vector3(0, LEVER_LEN, 0)), pedals, seat, layout: o };
   return { shell, layout: o, cockpit, rig, blink: { L: amberL, R: amberR } };
 }
 
@@ -858,6 +932,12 @@ export function leverTarget(gear, gears, manual, speed, parked) {
   if (!manual || !gears) return { rx: -0.25, rz: 0, label: 'D' };
   const col = Math.min(2, Math.floor((gear - 1) / 2));
   return { rx: gear % 2 ? 0.28 : -0.28, rz: [-0.2, 0, 0.2][col], label: String(gear) };
+}
+
+/** Centro dell'impugnatura del freno a mano (abitacolo) per l'inclinazione attuale della leva. */
+export function handbrakeGrip(rig, out) {
+  const l = rig.hb, a = l.rotation.x;
+  return out.set(l.position.x, l.position.y - HB_GRIP * Math.sin(a) + 0.017 * Math.cos(a), l.position.z + HB_GRIP * Math.cos(a) + 0.017 * Math.sin(a));
 }
 
 /** Posizione del pomello (abitacolo) per le rotazioni attuali della leva. */

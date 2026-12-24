@@ -7,7 +7,8 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { Batch, canvasTex } from './railway.js';
-import { makePerson, HumanAnimator, randomLook, makeHeldItem } from './characters.js';
+import { makePerson, HumanAnimator, randomLook } from './characters.js';
+import { ChestOfDrawers, CHEST, Suitcase, CASE } from './storageart.js';
 import { disposeObject3D } from './ui.js';
 import { tr } from './i18n.js';
 import { audio } from './audio.js';
@@ -1905,6 +1906,13 @@ export function buildSuite(I, K, room) {
   us(0.2, 0.64, 0, 0.9, 11.53, 11.97);
   ceilingLight(4.4, 9.9, 0.25);
 
+  // Cassettiera della camera da letto, contro la parete del salotto: tre cassetti per le tue cose
+  const chest = new ChestOfDrawers('hotel');
+  chest.root.position.set(X(3.7), y0, Z(7.57));
+  chest.root.rotation.y = RY.pv;
+  g.add(chest.root);
+  us(3.7 - CHEST.W / 2, 3.7 + CHEST.W / 2, 0, CHEST.H, 7.33, 7.33 + CHEST.D);
+
   // ---------- Fisica, collider della camera, interazioni ----------
   const wallMeshes = bw.build(g, false);
   for (const m of wallMeshes) { I.collidables.push(m); cams.push(m); }
@@ -1917,26 +1925,25 @@ export function buildSuite(I, K, room) {
     its.push(o);
     return o;
   };
-  // Valigia sul portavaligie dell'ingresso (sdraiata, ruote verso il muro): visibile quando la lasci in camera
-  const bag = new THREE.Group();
-  const bagMesh = makeHeldItem('suitcase');
-  bagMesh.rotation.z = Math.PI / 2;
-  bagMesh.position.set(-0.31, 0, -0.02);
-  bagMesh.traverse((o) => { if (o.isMesh) o.castShadow = true; });
-  bag.add(bagMesh);
-  bag.position.set(X(8.15), Y(0.605), Z(3.25));
+  // Valigia sul portavaligie dell'ingresso (sdraiata, cerniera verso il muro): visibile quando la lasci in camera
+  const bagArt = new Suitcase(), bag = bagArt.root;
+  bag.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  bag.userData.case = bagArt;
+  bag.position.set(X(8.15), Y(0.49 + CASE.FOOT), Z(3.25));
   bag.rotation.y = Math.PI / 2;
   bag.visible = false;
   g.add(bag);
   const suite = {
-    room: r, group: g, body, cams, its, mats, bag, tvMat: SM.tv, tvOn: true,
+    room: r, group: g, body, cams, its, mats, bag, chest, tvMat: SM.tv, tvOn: true,
+    chestUnit: { art: chest, x: O.x + X(3.7), y: O.y + y0, z: O.z + Z(7.57), rotY: RY.pv },
     // Luci della suite (coordinate locali): salotto e camera da letto
     lights: [[X(4.0), y0 + Hc - 0.55, Z(5.6), 8], [X(4.4), y0 + Hc - 0.55, Z(9.9), 8]],
   };
-  it(3.5, 9.7, `dormire (camera ${r.number})`, 'sleep', { lie: new THREE.Vector3(O.x + X(2.1), O.y + y0 + 0.76, O.z + Z(bvC)), facing: Math.PI / 2 }, 1.5);
+  it(3.5, 9.7, `dormire (camera ${r.number})`, 'sleep', { lie: new THREE.Vector3(O.x + X(2.1), O.y + y0 + 0.76, O.z + Z(bvC)), facing: Math.PI / 2, w: 1.9 }, 1.5);
   it(5.4, 0.75, () => (K.svc ? K.svc.innerLabel(r) : null), 'hotel', { kind: 'inner', room: r.number }, 1.0);
   it(3.0, 5.4, () => (suite.tvOn ? 'spegnere la TV' : 'accendere la TV'), 'hotel', { kind: 'tv', room: r.number }, 1.2);
-  it(7.45, 3.25, () => (K.svc ? K.svc.bagLabel(r) : null), 'hotel', { kind: 'bag', room: r.number }, 1.0);
+  it(7.45, 3.25, () => (K.svc ? K.svc.bagLabel(r) : null), 'hotel', { kind: 'bag', room: r.number }, 1.0).alt = () => (K.svc ? K.svc.bagAlt(r) : null);
+  it(3.7, 8.35, () => (K.svc && K.svc.ownRoom(r) ? 'aprire i cassetti' : null), 'hotel', { kind: 'drawers', room: r.number }, 1.0);
   return suite;
 }
 
@@ -1948,7 +1955,7 @@ export function removeSuite(I, suite) {
   if (kb >= 0) I.bodies.splice(kb, 1);
   for (const m of suite.cams) { const k = I.collidables.indexOf(m); if (k >= 0) I.collidables.splice(k, 1); }
   for (const o of suite.its) { const k = I.interactables.indexOf(o); if (k >= 0) I.interactables.splice(k, 1); }
-  if (suite.bag) { suite.group.remove(suite.bag); disposeObject3D(suite.bag); }
+  for (const o of [suite.bag, suite.chest && suite.chest.root]) if (o) { suite.group.remove(o); disposeObject3D(o); }
   if (suite.group.parent) suite.group.parent.remove(suite.group);
   suite.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
   for (const m of suite.mats) { if (m.map) m.map.dispose(); m.dispose(); }
@@ -2022,12 +2029,24 @@ export class HotelService {
     return !!(this.suite && h && h.room === this.suite.room.number && this.insideRoom(this.suite.room));
   }
 
-  /** Portavaligie della suite: lasci la valigia o la riprendi (solo nella tua camera). */
+  /** La camera r è quella che hai prenotato. */
+  ownRoom(r) {
+    const h = this.game.state.hotel;
+    return !!(r && this.suite && this.suite.room === r && h && h.room === r.number);
+  }
+
+  /** Portavaligie della suite: [E] lascia la valigia o la apre lì dov'è (solo nella tua camera). */
   bagLabel(r) {
-    const st = this.game.state, h = st.hotel;
-    if (!r || !this.suite || this.suite.room !== r || !h || h.room !== r.number) return null;
-    if (h.bag) return 'riprendere la valigia dal portavaligie';
+    const st = this.game.state;
+    if (!this.ownRoom(r)) return null;
+    if (st.hotel.bag) return 'aprire la valigia';
     return st.has('valigia') ? 'lasciare la valigia sul portavaligie' : null;
+  }
+
+  /** Portavaligie: [F] riprende la valigia. */
+  bagAlt(r) {
+    if (!this.ownRoom(r) || !this.game.state.hotel.bag) return null;
+    return { label: 'riprendere la valigia dal portavaligie', act: () => this.game.toggleLuggage('hotel') };
   }
 
   /** Valigia sul portavaligie quando l'hai lasciata in camera (state.hotel.bag). */
@@ -2059,7 +2078,9 @@ export class HotelService {
       const door = r && this.doorOf(r);
       if (door) this.roomDoor(door, d.kind === 'inner');
     } else if (d.kind === 'bag') {
-      if (this.bagLabel(hotelRoom(d.room))) this.game.toggleLuggage('hotel');
+      if (this.bagLabel(hotelRoom(d.room))) this.game.useLuggage('hotel');
+    } else if (d.kind === 'drawers') {
+      this.game.openDrawers();
     } else if (d.kind === 'tv' && this.suite) {
       this.suite.tvOn = !this.suite.tvOn;
       this.suite.tvMat.color.setHex(this.suite.tvOn ? 0xffffff : 0x050505);

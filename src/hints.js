@@ -50,18 +50,27 @@ const HINTS = {
   },
   car: {
     times: 3, dur: 9, when: riding(isCar),
-    kb: () => row([kbd('W'), 'Accelera'], [kbd('S'), 'Frena e retromarcia'], [kbd('A', 'D'), 'Sterza'])
-      + row([kbd('SPAZIO'), 'Freno a mano'], [kbd('H'), 'Clacson'], [kbd('T'), 'Abbaglianti'])
-      + row([kbd('R'), 'Radio'], [kbd('Z', 'C'), 'Frecce'], [kbd('F'), 'Scendi']),
-    touch: () => row([btn('GAS', 'FRENO'), 'Pedali'], [btn('◀', '▶'), 'Sterzo'])
-      + row([btn('📯'), 'Clacson'], [btn('💡'), 'Abbaglianti']),
+    // Le monoposto da gara non hanno il freno a mano su SHIFT (resta SPAZIO) e non derapano
+    kb: (g) => row([kbd('W'), 'Accelera'], [kbd('S'), 'Frena e retromarcia'], [kbd('A', 'D'), 'Sterza'])
+      + row([kbd(g.driving && g.driving.race ? 'SPAZIO' : 'SHIFT SX'), 'Freno a mano'], [kbd('H'), 'Clacson'], [kbd('T'), 'Abbaglianti'])
+      + row([kbd('R'), 'Radio'], [kbd('Z', 'C'), 'Frecce'], [kbd('F'), 'Scendi'])
+      + (g.driving && g.driving.race ? '' : note('Freno a mano in curva: il retrotreno scivola, controsterza per tenere la derapata.')),
+    touch: (g) => row([btn('GAS', 'FRENO'), 'Pedali'], [btn('◀', '▶'), 'Sterzo'])
+      + (g.driving && g.driving.race ? row([btn('📯'), 'Clacson'], [btn('💡'), 'Abbaglianti'])
+        : row([btn('FRENO A MANO'), 'Derapata'], [btn('📯'), 'Clacson'], [btn('💡'), 'Abbaglianti'])),
+  },
+  glove: { // hai con te il certificato dell'auto che stai guidando: si ripone nel cruscotto
+    times: 3, dur: 9, when: (g) => { const v = g.driving, p = v && !v.spec.ride && g.insurance.policy(v.uid); return !!p && p.where === 'bag' && Math.abs(v.speed) < 2; },
+    kb: () => row([kbd('O'), 'Riponi il certificato nel cruscotto']),
+    touch: () => row([btn('🗂️'), 'Riponi il certificato nel cruscotto']),
   },
   quad: {
     times: 2, dur: 9, when: riding(isQuad),
     kb: () => row([kbd('W'), 'Accelera'], [kbd('S'), 'Frena e retromarcia'], [kbd('A', 'D'), 'Sterza'])
-      + row([kbd('H'), 'Clacson'], [kbd('T'), 'Abbaglianti'], [kbd('Z', 'C'), 'Frecce'], [kbd('F'), 'Scendi']),
+      + row([kbd('SHIFT SX'), 'Freno a mano'], [kbd('H'), 'Clacson'], [kbd('T'), 'Abbaglianti'])
+      + row([kbd('Z', 'C'), 'Frecce'], [kbd('F'), 'Scendi']),
     touch: () => row([btn('GAS', 'FRENO'), 'Pedali'], [btn('◀', '▶'), 'Sterzo'])
-      + row([btn('📯'), 'Clacson'], [btn('💡'), 'Abbaglianti']),
+      + row([btn('FRENO A MANO'), 'Derapata'], [btn('📯'), 'Clacson'], [btn('💡'), 'Abbaglianti']),
   },
   moto: {
     times: 3, dur: 10, when: riding(isMoto),
@@ -188,6 +197,7 @@ export class HintService {
     const nav = !!(g.nav && g.nav.active);
     if (nav && !L.nav) this.want('nav');
     L.nav = nav;
+    if (HINTS.glove.when(g)) this.want('glove');
     const room = !!multiplayer.inRoom;
     if (room && !L.room) this.want('chat');
     L.room = room;
@@ -283,13 +293,16 @@ const CONTROLS_KB = [
     [kbd('TASTO DESTRO'), 'Mira'], [kbd('TASTO SINISTRO'), 'Spara'],
   ]],
   ['Alla guida', [
-    [kbd('W'), 'Accelera'], [kbd('S'), 'Frena e retromarcia'], [kbd('A', 'D'), 'Sterza'], [kbd('SPAZIO'), 'Freno a mano'],
+    [kbd('W'), 'Accelera'], [kbd('S'), 'Frena e retromarcia'], [kbd('A', 'D'), 'Sterza'],
+    [kbd('SHIFT SX', 'SPAZIO'), 'Freno a mano (auto e quad: derapata)'],
     [kbd('E', 'Q'), 'Marcia su / giù (cambio manuale)'], [kbd('SHIFT'), 'Impennata'], [`${kbd('CTRL')}+${kbd('S')}`, 'Stoppie'],
     [kbd('H'), 'Clacson'], [kbd('T'), 'Abbaglianti'], [kbd('R'), 'Radio'], [kbd('Z', 'C'), 'Frecce'], [kbd('X'), 'Quattro frecce'],
+    [kbd('O'), 'Cruscotto: certificato di assicurazione (in auto)'],
+    [kbd('E', 'N'), 'Al controllo: porgi il documento / non ce l\'hai'],
   ]],
   ['Menu', [
     [kbd('TAB'), 'Inventario e telefono'], [kbd('ESC'), 'Mappa, navigatore e menu'], [kbd('C'), 'Scheda'],
-    [kbd('T', 'Y', 'INVIO'), 'Chat con gli amici'],
+    [kbd('T', 'Y', 'INVIO'), 'Chat con gli amici'], [kbd('SPAZIO'), 'Fotocamera del telefono: scatta'], [kbd('ROTELLA'), 'Fotocamera del telefono: zoom'],
   ]],
 ];
 const CONTROLS_TOUCH = [
@@ -300,8 +313,10 @@ const CONTROLS_TOUCH = [
   ]],
   ['Alla guida', [
     [btn('GAS', 'FRENO'), 'Pedali'], [btn('◀', '▶'), 'Sterzo'], [btn('M+', 'M−'), 'Marcia su / giù (cambio manuale)'],
+    [btn('FRENO A MANO'), 'Freno a mano: derapata (auto e quad)'],
     [btn('IMPENNA'), 'Impennata'], [btn('STOPPIE'), 'Stoppie'], [btn('📯'), 'Clacson'], [btn('💡'), 'Abbaglianti'],
     [btn('⬅', '➡'), 'Frecce'], [btn('⚠'), 'Quattro frecce'],
+    [btn('🗂️'), 'Cruscotto: certificato di assicurazione (in auto)'],
   ]],
   ['Menu', [
     [btn('🎒'), 'Inventario e telefono'], [btn('⏸'), 'Mappa, navigatore e menu'], [btn('💬'), 'Chat con gli amici'],

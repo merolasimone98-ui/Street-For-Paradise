@@ -1,6 +1,7 @@
 // Stato persistente del giocatore: salute, stamina, aura, portafoglio, banca, inventario, vestiti, veicoli.
-import { DEFAULT_OUTFIT, CLOTHES, itemInfo } from './items.js';
+import { DEFAULT_OUTFIT, CLOTHES, ITEMS, PENALTIES, itemInfo } from './items.js';
 import { legacyLicenses } from './licenses.js';
+import { FIRST_DOC_DAYS } from './civicdata.js';
 
 /** Gruppi di collisione Cannon-es condivisi da tutti i moduli. */
 export const GROUPS = { WORLD: 1, PLAYER: 2, NPC: 4, VEHICLE: 8 };
@@ -15,6 +16,27 @@ function pruneKeys(played) {
   for (const [k, v] of Object.entries(played)) if ((Number(k.split(':')[1]) || 0) > max - 14) out[k] = v;
   return out;
 }
+
+/** Pile di oggetti { id, qty, from? } lette dal salvataggio (valigia e cassetti): solo oggetti esistenti, una pila per tipo. */
+function cleanStacks(list) {
+  const out = [];
+  for (const it of Array.isArray(list) ? list : []) {
+    if (!it || !ITEMS[it.id] || !((it.qty | 0) > 0)) continue;
+    const old = out.find((x) => x.id === it.id), from = it.from && typeof it.from === 'object' && !Array.isArray(it.from) ? it.from : null;
+    if (old) { old.qty += it.qty | 0; if (from) mergeFrom(old, from); } else out.push({ id: it.id, qty: it.qty | 0, ...(from ? { from: { ...from } } : {}) });
+  }
+  return out;
+}
+
+/** Aggiunge a una pila le città in cui sono stati vinti medaglie e trofei. */
+function mergeFrom(it, from) {
+  const f = it.from && typeof it.from === 'object' && !Array.isArray(it.from) ? it.from : {};
+  for (const [city, n] of Object.entries(from)) if ((n | 0) > 0) f[city] = (f[city] | 0) + (n | 0);
+  it.from = f;
+}
+
+/** Cassetti di un mobile: tre elenchi di pile. */
+const cleanDrawers = (d) => [0, 1, 2].map((i) => cleanStacks(Array.isArray(d) ? d[i] : null));
 
 export class PlayerState {
   /**
@@ -64,7 +86,6 @@ export class PlayerState {
     this.hospitalBill = Math.max(0, s.hospitalBill ?? 0);
     this.high = Math.max(0, s.high ?? 0);
     this.highDrug = s.highDrug || null; // sostanza più pesante ancora in corpo (intensità degli effetti)
-    this.churchOfferings = s.churchOfferings || { day: -1, n: 0 }; // offerte in chiesa che danno Aura oggi
     this.stats.drugs = this.stats.drugs || 0;
     this.stats.debtPenalties = this.stats.debtPenalties || 0;
     this.happyLog = Array.isArray(s.happyLog) ? s.happyLog.slice(0, 8) : [];
@@ -74,15 +95,19 @@ export class PlayerState {
     this.impound = Array.isArray(s.impound) ? s.impound.slice() : [];
     // Sport: medagliere e tornei già disputati (chiave "sport:giorno"); danza e musica: lezioni della settimana
     const sp = s.sports || {};
-    this.sports = { medals: { gold: 0, silver: 0, bronze: 0, ...(sp.medals || {}) }, played: { ...(sp.played || {}) }, races: sp.races || 0 };
+    this.sports = {
+      medals: { gold: 0, silver: 0, bronze: 0, ...(sp.medals || {}) }, played: { ...(sp.played || {}) }, races: sp.races || 0,
+      duels: { ...(sp.duels && typeof sp.duels === 'object' ? sp.duels : {}) }, // testa a testa con gli amici (duel.js)
+    };
     this.arts = { ...(s.arts || {}) };
     // Quiz di Tecnologia Musicale (Laboratorio Musicale): giorno dell'ultimo quiz, compito da correggere (risposte
     // salvate mentre lo fai), ultimo risultato, quiz fatti/superati, voto migliore e nome scritto sul compito
     this.school = { day: -1, pending: null, last: null, count: 0, passed: 0, best: 0, name: '', ...(s.school || {}) };
     // Inferno a 0 Aura: salvataggi ricevuti e indice del prossimo brano del Vangelo detto da Gesù
     this.inferno = { jesus: 0, rescues: 0, ...(s.inferno || {}) };
-    // Cimitero: settimana dell'ultima preghiera con i fiori sulla tomba dei genitori e fiori posati
-    this.cemetery = { week: -999, flowers: null, ...(s.cemetery || {}) };
+    // Cimitero (familygraves.js): settimana dell'ultima preghiera con i fiori, fiori posati e giorno; i nonni a parte
+    const cem = s.cemetery || {};
+    this.cemetery = { week: -999, flowers: null, day: 0, ...cem, grand: { week: -999, flowers: null, day: 0, ...(cem.grand || {}) } };
     // Benedizione pasquale della casa: anno dell'ultima benedizione (+5 Aura una volta l'anno), rifiuti e avvisi
     this.blessing = { year: 0, declinedDay: -1, noticeDay: -1, count: 0, ...(s.blessing || {}) };
     // Viaggi in treno: città in cui ti trovi (null = città natale), biglietto in tasca, notti in albergo
@@ -91,6 +116,20 @@ export class PlayerState {
     // Biglietto «fisico» nell'inventario (salvataggi precedenti: si aggiunge se c'è un biglietto)
     if (this.ticket && !this.count('biglietto_treno')) this.addItem('biglietto_treno', 1);
     if (!this.ticket && this.count('biglietto_treno')) this.inventory = this.inventory.filter((i) => i.id !== 'biglietto_treno');
+    // Voli (flights.js): biglietto aereo o carta d'imbarco; oggetti lasciati ai controlli { idCittà: [{ id, qty }] }
+    this.flight = s.flight && s.flight.to ? { ...s.flight } : null;
+    this.custody = {};
+    for (const [k, l] of Object.entries(s.custody && typeof s.custody === 'object' ? s.custody : {})) { const c = cleanStacks(l); if (c.length) this.custody[k] = c; }
+    // Documenti del Comune (civicdata.js): { from, to } in giorni di gioco (from null = quelli di quando eri minorenne)
+    // per carta d'identità, tessera sanitaria e passaporto; certs = certificati ritirati { residence, family, birth }
+    const dc = s.docs || {};
+    // Monumenti: biglietto d'ingresso di oggi { city, day } e permesso del sacerdote per l'organo (chiave porta:città:giorno)
+    const vi = s.visit && typeof s.visit === 'object' ? s.visit : {};
+    this.visit = { city: vi.city || null, day: Number(vi.day) || -1, organ: vi.organ || null };
+    // Assicurazione dei veicoli (insurance.js): polizze per uid, classe di merito, giorni di tolleranza, storico
+    const ins = s.insurance && typeof s.insurance === 'object' ? s.insurance : {};
+    this.insurance = { policies: { ...(ins.policies || {}) }, cls: ins.cls || 14, grace: { ...(ins.grace || {}) }, history: (ins.history || []).slice(0, 12), coffee: ins.coffee || 0 };
+    this.docs = { id: dc.id || null, health: dc.health || null, passport: dc.passport || null, certs: { ...(dc.certs || {}) } };
     // Albergo: città, camera, prima notte, notti prenotate, ultima notte dormita (chiave nell'inventario)
     this.hotel = { city: null, room: null, from: -1, nights: 0, slept: -1, ...(s.hotel || {}) };
     if ('nightDay' in this.hotel) {
@@ -102,6 +141,11 @@ export class PlayerState {
         if (!this.count('chiave_hotel')) this.addItem('chiave_hotel', 1);
       }
     }
+    // Valigia e cassetti (storage.js): oggetti riposti, a pile { id, qty, from? }. I cassetti hanno una chiave per mobile:
+    // 'home' (casa di famiglia), 'house:<id>' (case comprate), 'hotel' (la camera prenotata)
+    this.luggage = cleanStacks(s.luggage);
+    this.drawers = {};
+    for (const [k, d] of Object.entries(s.drawers && typeof s.drawers === 'object' ? s.drawers : {})) this.drawers[k] = cleanDrawers(d);
     this.stats.trips = this.stats.trips || 0;
     this.stats.fares = this.stats.fares || 0;
     // Autodromo: gare già disputate oggi (chiave "serie:giorno"), trofei, giri veloci e gare corse
@@ -119,13 +163,33 @@ export class PlayerState {
       theory: { ...(lc.theory || {}) }, failed: { ...(lc.failed || {}) },
       exams: lc.exams || 0, passed: lc.passed || 0, checks: lc.checks || 0, seized: lc.seized || 0,
     };
+    // Controlli su strada (patrols.js): biglietti rimasti nel sacchetto da dieci (1 = ti fermano) e quante volte sei scappato
+    const pt = s.patrol || {};
+    this.patrol = { bag: Array.isArray(pt.bag) ? pt.bag.slice(0, 10).map((t) => (t ? 1 : 0)) : [], fled: pt.fled || 0 };
+    // PassaMano: annunci, chat e vendite dell'usato (usedmarket.js); tra amici (marketnet.js, friendsale.js)
+    // me = il tuo identificativo, hold = soldi messi da parte, sent = veicoli consegnati da confermare, got = acquisti conclusi
+    const mk = s.market || {}, list = (x) => (Array.isArray(x) ? x : []);
+    this.market = { me: typeof mk.me === 'string' ? mk.me : '', seq: mk.seq || 0, ads: list(mk.ads), draft: mk.draft || null, chats: list(mk.chats), sold: list(mk.sold), hold: { ...(mk.hold || {}) }, sent: { ...(mk.sent || {}) }, got: list(mk.got) };
     // Bici iniziale nel garage di casa (consegnata una volta sola, anche ai salvataggi precedenti)
     this.starterBike = !!s.starterBike;
     // Il telefono è un oggetto dell'inventario: si apre solo cliccandolo nel menu TAB
     if (!this.has('telefono')) this.inventory.unshift({ id: 'telefono', qty: 1 });
-    // Documenti sempre in tasca: carta d'identità e (dopo il primo esame superato) patente di guida
-    if (!this.has('carta_identita')) this.inventory.push({ id: 'carta_identita', qty: 1 });
+    // Portafoglio sempre in tasca, con carta d'identità, tessera sanitaria e (dopo il primo esame) patente di guida
+    for (const id of ['portafoglio', 'carta_identita', 'tessera_sanitaria']) if (!this.has(id)) this.inventory.push({ id, qty: 1 });
     this.syncLicenseCard();
+  }
+
+  /** Prima carta d'identità e prima tessera sanitaria: valgono ancora qualche giorno (anche nei salvataggi precedenti). */
+  ensureDocs(day) {
+    for (const k of ['id', 'health']) if (!this.docs[k]) this.docs[k] = { from: null, to: day + FIRST_DOC_DAYS[k] - 1 };
+    if (this.docs.passport && !this.has('passaporto')) this.addItem('passaporto', 1);
+    if (!this.docs.passport && this.has('passaporto')) this.removeItem('passaporto', this.count('passaporto'));
+  }
+
+  /** Il documento c'è ed è ancora valido nel giorno di gioco `day` (kind: 'id' | 'health' | 'passport'). */
+  docValid(kind, day) {
+    const d = this.docs[kind];
+    return !!d && day <= d.to;
   }
 
   /** La patente nell'inventario c'è solo se hai almeno una categoria. */
@@ -171,11 +235,13 @@ export class PlayerState {
       lastChurchPenaltyDay: this.lastChurchPenaltyDay, drunk: Math.round(this.drunk), houses: this.houses,
       jobs: this.jobs, happiness: Math.round(this.happiness * 10) / 10, happyLog: this.happyLog,
       hospitalBill: this.hospitalBill, high: Math.round(this.high), helmet: this.helmet, highDrug: this.highDrug,
-      churchOfferings: this.churchOfferings, impound: this.impound,
+      impound: this.impound,
       sports: { ...this.sports, played: pruneKeys(this.sports.played) }, arts: this.arts, school: this.school, inferno: this.inferno, cemetery: this.cemetery,
       blessing: this.blessing, location: this.location, ticket: this.ticket, hotel: this.hotel,
       racing: { ...this.racing, played: pruneKeys(this.racing.played) },
-      licenses: this.licenses, starterBike: this.starterBike,
+      licenses: this.licenses, patrol: this.patrol, market: this.market, starterBike: this.starterBike, luggage: this.luggage,
+      flight: this.flight, custody: this.custody, docs: this.docs, visit: this.visit, insurance: this.insurance,
+      drawers: Object.fromEntries(Object.entries(this.drawers).filter(([, d]) => d.some((x) => x.length))),
     };
   }
 
@@ -221,7 +287,7 @@ export class PlayerState {
       if (!this.wardrobe.includes(this.outfit.shoes)) this.wardrobe.push(this.outfit.shoes);
       return true;
     }
-    if (id === 'telefono') return false; // il telefono non si consuma né si regala
+    if (id === 'telefono' || id === 'portafoglio') return false; // telefono e portafoglio non si consumano né si regalano
     const it = this.inventory.find((i) => i.id === id);
     if (!it || it.qty < qty) return false;
     it.qty -= qty;
@@ -232,10 +298,50 @@ export class PlayerState {
     return true;
   }
 
+  /* ---------- Valigia e cassetti: gli oggetti si spostano a pile ---------- */
+  /** I tre cassetti di un mobile ('home', 'house:<id>', 'hotel'). */
+  drawersOf(key) { return (this.drawers[key] ||= cleanDrawers(null)); }
+
+  /**
+   * Sposta fino a qty pezzi di un oggetto da un elenco di pile a un altro (medaglie e trofei portano con sé le città in cui
+   * sono stati vinti). Ritorna quanti ne ha spostati.
+   */
+  moveItems(from, to, id, qty = 1) {
+    const it = from.find((x) => x.id === id), n = it ? Math.min(qty, it.qty) : 0;
+    if (n <= 0) return 0;
+    let cities = null;
+    if (it.from && typeof it.from === 'object') {
+      const keys = Object.keys(it.from);
+      // Pezzi già ceduti senza aggiornare le città: si scalano le vittorie più vecchie
+      let over = keys.reduce((s, k) => s + (it.from[k] | 0), 0) - it.qty;
+      for (const k of keys) { const c = Math.min(Math.max(0, over), it.from[k] | 0); it.from[k] -= c; over -= c; }
+      cities = {};
+      let left = n;
+      for (const k of keys.reverse()) {
+        const c = Math.min(left, it.from[k] | 0);
+        if (c > 0) { cities[k] = c; it.from[k] -= c; left -= c; }
+        if (!(it.from[k] > 0)) delete it.from[k];
+      }
+    }
+    it.qty -= n;
+    if (it.qty <= 0) from.splice(from.indexOf(it), 1);
+    let dst = to.find((x) => x.id === id);
+    if (dst) dst.qty += n;
+    else to.push((dst = { id, qty: n }));
+    if (cities && Object.keys(cities).length) mergeFrom(dst, cities);
+    // Ciò che hai riposto non è più in mano né in testa
+    if (from === this.inventory && !this.has(id)) {
+      if (this.equipped === id) this.equipped = null;
+      if (this.helmet === id) this.helmet = null;
+    }
+    return n;
+  }
+
   groupedInventory() {
     const groups = {};
     for (const it of this.inventory) {
       const info = itemInfo(it.id);
+      if (info.inWallet) continue; // documenti e carte stanno nel portafoglio (wallet.js)
       (groups[info.cat] ||= []).push({ ...info, qty: it.qty });
     }
     // I vestiti (this.wardrobe) stanno nell'armadio di casa, non nell'inventario
@@ -289,6 +395,24 @@ export class PlayerState {
     this.auraLog.unshift({ delta: Math.round(delta * 10) / 10, reason, t: Date.now() });
     this.auraLog = this.auraLog.slice(0, 12);
     return this.aura - before;
+  }
+
+  /** Aura ricevuta oggi da un gesto con il tetto giornaliero ('homeless' = doni di carità, 'church' = offerte e candele). */
+  auraToday(kind, day) {
+    const d = this.daily[`${kind}Aura`];
+    return d && d.day === day ? d.n : 0;
+  }
+
+  /** Quanta Aura può ancora dare oggi quel gesto. */
+  auraLeft(kind, day) { return Math.max(0, Math.round((PENALTIES.charityAuraMax - this.auraToday(kind, day)) * 100) / 100); }
+
+  /** Dona Aura (valore esatto) entro il tetto giornaliero del gesto. Ritorna quella arrivata davvero, 0 se il tetto è raggiunto. */
+  changeAuraCapped(kind, day, amount, reason) {
+    const gain = Math.round(Math.min(this.auraLeft(kind, day), amount) * 100) / 100;
+    if (gain <= 0) return 0;
+    this.daily[`${kind}Aura`] = { day, n: Math.round((this.auraToday(kind, day) + gain) * 100) / 100 };
+    this.changeAura(gain, reason, true);
+    return gain;
   }
 
   auraTitle() {

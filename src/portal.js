@@ -412,6 +412,7 @@ export class HotelWindows {
     this.shotDay = L.day;
     this.shotDusk = L.dusk;
     this.shotClock = this.clockNow();
+    if (g.fleet) g.fleet.still(g.player.feet); // auto in sosta: tutte, non solo quelle inquadrate prima di entrare
     this.queue.length = 0;
     for (const w of this.wins) for (let f = 0; f < FACES.length; f++) this.queue.push({ w, f });
   }
@@ -540,7 +541,7 @@ export class HotelWindows {
   /** Paradiso, Inferno, viaggio: niente finestre-portale né foto. */
   blocked() {
     const g = this.game;
-    return !this.active || !!g.paradise || !!g.inferno || !!(g.railway && g.railway.trip) || !!(g.openUis && g.openUis.has('journey'));
+    return !this.active || !!g.paradise || !!g.inferno || !!(g.railway && g.railway.trip) || !!(g.flights && g.flights.trip) || !!(g.openUis && g.openUis.has('journey'));
   }
 
   /** 'in' dalla hall (piano terra dell'albergo), 'out' dalla strada vicino alla porta, null altrimenti. */

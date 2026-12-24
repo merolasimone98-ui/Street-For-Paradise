@@ -87,7 +87,7 @@ function makePriest() {
   const tip = new THREE.Object3D();
   tip.position.y = 0.26;
   asp.add(tip);
-  u.holdR.add(asp);
+  u.holdMain.add(asp);
   // Secchiello dell'acqua santa nella mano sinistra
   const bucket = new THREE.Group();
   const pail = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.05, 0.11, 16), silver);
@@ -98,7 +98,7 @@ function makePriest() {
   const bail = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.005, 6, 18, Math.PI), silver);
   bail.position.y = -0.08;
   bucket.add(pail, water, bail);
-  u.handL.add(bucket);
+  u.handR.add(bucket);
   p.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   return { p, tip };
 }
@@ -231,8 +231,8 @@ class BlessingScene extends SceneBase {
       this.flick -= dt;
       const k = Math.sin((1 - this.flick / 0.45) * Math.PI);
       const u = pr.p.userData;
-      u.armR.rotation.x = -0.9 - k * 1.1;
-      u.foreArmR.rotation.x = -0.6 + k * 0.5;
+      u.armL.rotation.x = -0.9 - k * 1.1; // braccio destro (lato −X)
+      u.foreArmL.rotation.x = -0.6 + k * 0.5;
     }
     // Gocce: volo balistico, poi un piccolo luccichio a terra
     for (let i = 0; i < this.N; i++) {

@@ -1,5 +1,6 @@
 // Piatti 3D realistici per ristorante e pizzeria (procedurali): ogni portata ha forma e ingredienti propri.
 import * as THREE from 'three';
+import { itemModel } from './props.js';
 
 const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0, ...o });
 const glossy = (color, o = {}) => new THREE.MeshPhysicalMaterial({ color, roughness: 0.35, clearcoat: 0.6, clearcoatRoughness: 0.4, ...o });
@@ -69,6 +70,15 @@ export function makeDish(id, fallbackColor = 0xc0392b) {
   const g = new THREE.Group();
   const food = new THREE.Group();
   let p;
+  if (id.startsWith('sf_')) { // specialità della città: lo stesso modello dello street food, nel piatto
+    p = plate(0.17);
+    const m = itemModel(id);
+    m.position.y = 0.014;
+    food.add(m);
+    g.add(p, food);
+    g.userData.food = food;
+    return g;
+  }
   switch (id) {
     case 'margherita': case 'marinara': case 'diavola': case 'capricciosa': case 'quattro_formaggi': {
       p = plate(0.17);

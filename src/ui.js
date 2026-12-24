@@ -31,6 +31,8 @@ export function toast(text, ms = 2200) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('show'), ms);
 }
+/** Toglie subito l'avviso (si apre una finestra che dice la stessa cosa). */
+export function hideToast() { clearTimeout(toastTimer); $('toast').classList.remove('show'); }
 
 /** Modale di conferma. Ritorna Promise<boolean>. */
 export function confirmDialog({ title, text, ok = 'Conferma', cancel = 'Annulla' }) {

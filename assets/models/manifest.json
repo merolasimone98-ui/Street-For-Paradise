@@ -1,5 +1,13 @@
 {
   "vehicles": {
-    "sportiva": { "file": "coupe_sportiva.glb", "rotateY": 0, "wheels": "model", "only": "player" }
+    "sportiva": {
+      "file": "coupe_sportiva.glb",
+      "rotateY": 0,
+      "wheels": "model",
+      "paint": ["Coupe_Paint"],
+      "head": "Coupe_Head",
+      "tail": "Coupe_Tail",
+      "blink": ["Coupe_Blink_L", "Coupe_Blink_R"]
+    }
   }
 }

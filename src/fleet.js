@@ -36,7 +36,7 @@ const specOf = (model) => { const d = VEHICLE_MODELS[model]; return { ...SPECS[d
    ===================================================================== */
 /** Pezzi di un modello nelle coordinate del veicolo: [{ pos, nor, idx, cat, color, rough, metal, hub, r }]. */
 function partsOf(model) {
-  const s = specOf(model), built = buildModelMesh(model, 0xffffff), root = built.group, ride = !!s.ride;
+  const s = specOf(model), built = buildModelMesh(model, 0xffffff, { flat: true }), root = built.group, ride = !!s.ride;
   let rider = null;
   if (ride) {
     rider = makePerson(RIDER);

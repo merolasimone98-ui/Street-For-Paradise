@@ -13,7 +13,9 @@
 // - rotateY: gradi per far guardare il muso verso +Z (default 0)
 // - paint: nomi dei materiali da colorare con la tinta del veicolo (default nessuno)
 // - wheels: "model" = usa le ruote del file (nodi con "wheel" nel nome), "procedural" = ruote del gioco (default)
-// - only: "player" = solo sui mezzi del giocatore (traffico e auto in sosta restano procedurali)
+// - head, tail: materiali di fari e stop; blink: [sinistra, destra] = frecce (si accendono come quelli dei veicoli del gioco)
+// La stessa carrozzeria si usa ovunque: veicoli veri, saloni (buildModelMesh) e, con le tinte piatte al posto della
+// texture (opzione flat), i mezzi istanziati del traffico lontano e dei parcheggi.
 // - fit: "length" (default) scala il modello alla lunghezza del corpo fisico
 import * as THREE from 'three';
 
@@ -93,6 +95,7 @@ class ModelLibrary {
       o.castShadow = true;
       o.receiveShadow = true;
       o.userData.sharedAsset = true; // geometria/texture del file: condivise fra tutti i cloni
+      o.geometry.userData.shared = o.geometry.userData.sharedAsset = true;
       for (const m of [].concat(o.material)) {
         if (!m) continue;
         m.userData.sharedAsset = true;
@@ -111,12 +114,13 @@ class ModelLibrary {
 
   /**
    * Crea una copia del modello scalata e centrata sul corpo fisico del veicolo.
-   * Ritorna { root, shell, wheels: [{ node, front, r }], steerNodes, paintMats, mixer } oppure null
-   * (shell = tutto tranne le ruote, r = raggio vero della ruota in metri).
+   * Ritorna { root, shell, wheels: [{ node, front, r }], steerNodes, paintMats, lights: { head, tail }, blink, mixer }
+   * oppure null (shell = tutto tranne le ruote, r = raggio vero della ruota in metri, lights/blink null se non ci sono).
+   * flat = senza texture: ogni zona di colore diventa una mesh a tinta piatta (per chi unisce i pezzi per colore).
    */
-  createVehicle(model, kind, spec, color, owner = 'player') {
+  createVehicle(model, kind, spec, color, { flat = false } = {}) {
     const entry = this.vehicleEntry(model, kind);
-    if (!entry || (entry.cfg.only && entry.cfg.only !== owner)) return null;
+    if (!entry) return null;
     const { template, cfg, clips } = entry;
     // SkeletonUtils.clone: ogni copia ha il proprio scheletro (un .clone() normale lo condividerebbe)
     const inner = this.SkeletonUtils ? this.SkeletonUtils.clone(template) : template.clone(true);
@@ -155,6 +159,7 @@ class ModelLibrary {
             p.userData.sharedAsset = false;
             p.userData.paint = true; // il tuning del garage può ridipingerlo
             p.color.setHex(color);
+            p.envMapIntensity = 1.25;
             if (p.isMeshPhysicalMaterial) { p.clearcoat = Math.max(p.clearcoat, 1); p.clearcoatRoughness = Math.min(p.clearcoatRoughness, 0.05); }
             cloned.set(m, p);
             paintMats.push(p);
@@ -164,6 +169,27 @@ class ModelLibrary {
         o.material = Array.isArray(o.material) ? o.material.map(swap) : swap(o.material);
       });
     }
+
+    // Fari, stop e frecce: un materiale per copia, acceso dal veicolo alzando l'emissione
+    const lamp = (name, hex, rest) => {
+      let own = null;
+      if (name) inner.traverse((o) => {
+        if (!o.isMesh || Array.isArray(o.material) || o.material.name !== name) return;
+        if (!own) {
+          own = o.material.clone();
+          own.userData.sharedAsset = false;
+          own.emissive.setHex(hex);
+          own.emissiveMap = own.map;
+          own.emissiveIntensity = rest;
+          own.roughness = 0.15;
+        }
+        o.material = own;
+      });
+      return own;
+    };
+    const lights = { head: lamp(cfg.head, 0xfff2d6, 0.05), tail: lamp(cfg.tail, 0xff1a1a, 0.06) };
+    const bl = [].concat(cfg.blink || []), L = lamp(bl[0], 0xff7a00, 0.04), R = lamp(bl[1], 0xff7a00, 0.04);
+    const blink = L && R ? { L, R } : null;
 
     // Ruote del file: ogni ruota va sotto un perno centrato (rotazione pulita) e, davanti, sotto un perno di sterzo
     const wheels = [];
@@ -190,6 +216,9 @@ class ModelLibrary {
       }
     }
 
+    // Dopo le ruote: le tinte piatte dividono le mesh, i perni devono già essere al loro posto
+    if (flat) flatten(root, new Set([...paintMats, ...Object.values(lights), L, R]));
+
     // Animazioni del file (es. luci, antenne): un mixer per copia, aggiornato da models.update(dt)
     let mixer = null;
     if (clips && clips.length) {
@@ -198,7 +227,7 @@ class ModelLibrary {
       mixer.clipAction(idle).play();
       this.mixers.add(mixer);
     }
-    return { root, shell: inner, wheels, steerNodes, paintMats, mixer, scale: k, replacesWheels: cfg.wheels === 'model' };
+    return { root, shell: inner, wheels, steerNodes, paintMats, lights, blink, mixer, scale: k, replacesWheels: cfg.wheels === 'model' };
   }
 
   releaseMixer(mixer) {
@@ -214,6 +243,85 @@ class ModelLibrary {
 function isAncestor(a, b) {
   for (let p = b.parent; p; p = p.parent) if (p === a) return true;
   return false;
+}
+
+/* ---------- Tinte piatte ---------- */
+const TEXELS = new Map(); // texture → pixel ridotti { data, w, h }
+const TONES = 6; // livelli per canale nel raggruppare le facce per colore
+
+function texelsOf(map) {
+  let t = TEXELS.get(map);
+  if (!t) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 512;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.drawImage(map.image, 0, 0, c.width, c.height);
+    t = { data: x.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height };
+    TEXELS.set(map, t);
+  }
+  return t;
+}
+
+/** Colore sRGB (0-255) della texture al centro di ogni faccia: [[r, g, b, a, b, c], …] con gli indici dei vertici. */
+function faceColors(geo, map) {
+  const t = texelsOf(map), uv = geo.attributes.uv, ix = geo.index, n = ix ? ix.count : uv.count, out = [];
+  const wrap = (v) => v - Math.floor(v);
+  for (let i = 0; i < n; i += 3) {
+    const [a, b, c] = [0, 1, 2].map((k) => (ix ? ix.getX(i + k) : i + k));
+    const u = wrap((uv.getX(a) + uv.getX(b) + uv.getX(c)) / 3), v = wrap((uv.getY(a) + uv.getY(b) + uv.getY(c)) / 3);
+    const p = (Math.min(t.h - 1, Math.floor(v * t.h)) * t.w + Math.min(t.w - 1, Math.floor(u * t.w))) * 4;
+    out.push([t.data[p], t.data[p + 1], t.data[p + 2], a, b, c]);
+  }
+  return out;
+}
+
+/** Toglie le texture: vernice e luci (own) prendono una tinta media, le altre mesh si dividono in una mesh per colore. */
+function flatten(root, own) {
+  const meshes = [], sums = new Map();
+  root.traverse((o) => { if (o.isMesh && !Array.isArray(o.material) && o.material.map && o.geometry.attributes.uv) meshes.push(o); });
+  for (const o of meshes) {
+    const mat = o.material, faces = faceColors(o.geometry, mat.map);
+    if (own.has(mat)) {
+      const s = sums.get(mat) || [0, 0, 0, 0];
+      for (const f of faces) { s[0] += f[0]; s[1] += f[1]; s[2] += f[2]; s[3]++; }
+      sums.set(mat, s);
+      continue;
+    }
+    const groups = new Map();
+    for (const f of faces) {
+      const key = [0, 1, 2].map((k) => Math.round((f[k] / 255) * TONES)).join();
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(f);
+    }
+    for (const list of groups.values()) {
+      const map = new Map(), pos = [], nor = [], idx = [], P = o.geometry.attributes.position, N = o.geometry.attributes.normal, s = [0, 0, 0];
+      for (const f of list) {
+        for (let k = 0; k < 3; k++) {
+          s[k] += f[k] / 255 / list.length;
+          const v = f[3 + k];
+          if (!map.has(v)) { map.set(v, map.size); pos.push(P.getX(v), P.getY(v), P.getZ(v)); nor.push(N.getX(v), N.getY(v), N.getZ(v)); }
+          idx.push(map.get(v));
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+      g.setIndex(idx);
+      const m = new THREE.MeshStandardMaterial({ roughness: mat.roughness, metalness: mat.metalness });
+      m.color.setRGB(s[0], s[1], s[2], THREE.SRGBColorSpace);
+      const part = new THREE.Mesh(g, m);
+      part.position.copy(o.position);
+      part.quaternion.copy(o.quaternion);
+      part.scale.copy(o.scale);
+      part.name = o.name;
+      o.parent.add(part);
+    }
+    o.parent.remove(o);
+  }
+  for (const [m, s] of sums) {
+    if (!m.userData.paint) m.color.setRGB(s[0] / s[3] / 255, s[1] / s[3] / 255, s[2] / s[3] / 255, THREE.SRGBColorSpace);
+    m.map = m.emissiveMap = null;
+  }
 }
 
 export const models = new ModelLibrary();

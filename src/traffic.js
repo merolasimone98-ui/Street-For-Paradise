@@ -161,6 +161,7 @@ export class TrafficManager {
       fit = v.fitDriver(mesh);
       v.seatDriver(fit);
       mesh.position.copy(fit.meshPos);
+      mesh.visible = v.hasCabin;
       v.cabin.add(mesh);
       v.setCabinReveal(0.52); // vetri un po' più chiari: il guidatore si vede da fuori
     }

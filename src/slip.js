@@ -43,12 +43,32 @@ function sheet(rows, ex, canvas) {
 
 /* ---------- Auto: sul vetro, con il bordo basso sotto la spazzola ---------- */
 const _ray = new THREE.Raycaster();
+/** Parabrezza di una carrozzeria da file: si cerca il vetro dall'alto, dal muso verso il tetto (una volta per lato). */
+function fileGlass(v, side) {
+  const s = v.spec, memo = (v.fileGlass = v.fileGlass || {});
+  if (memo[side]) return memo[side];
+  let glass = null;
+  if (v.glb) v.glb.shell.traverse((o) => { if (!glass && o.isMesh && o.material.transparent) glass = o; });
+  const x = side * 0.32, hits = [];
+  if (glass) {
+    v.mesh.updateWorldMatrix(true, true);
+    const down = V(0, -1, 0).transformDirection(v.mesh.matrixWorld);
+    for (let z = s.len / 2; z > -0.6 && (!hits.length || hits[0].z - z < 0.62); z -= 0.03) {
+      _ray.set(V(x, 3, z).applyMatrix4(v.mesh.matrixWorld), down);
+      _ray.far = 4;
+      const h = _ray.intersectObject(glass, false)[0];
+      if (h) hits.push(v.mesh.worldToLocal(h.point.clone()));
+    }
+  }
+  const a = hits[0], b = hits[hits.length - 1];
+  return (memo[side] = hits.length > 5
+    ? { parent: v.mesh, base: a, up: b.clone().sub(a).setX(0).normalize(), glass }
+    : { parent: v.mesh, base: V(x, s.h * 0.68, s.len * 0.2), up: V(0, 0.62, -0.78).normalize(), glass: null });
+}
+
 function glassFrame(v, side) {
   const L = v.layout;
-  if (!L) { // carrozzeria da file: misure indicative
-    const s = v.spec;
-    return { parent: v.shell || v.mesh, base: V(side * 0.32, s.h * 0.68, s.len / 2 - s.len * 0.3), up: V(0, 0.62, -0.78).normalize(), glass: null };
-  }
+  if (!L || !v.shell) return fileGlass(v, side); // carrozzeria da file (models.js)
   const rise = L.roofY - 0.04 - L.glassBase, up = V(0, rise, -L.C.ws).normalize();
   return { parent: v.shell, base: V(side * Math.min(0.34, L.W / 2 - 0.42), L.glassBase, L.gFront), up, glass: v.shell.children.find((o) => o.isMesh && o.material && o.material.userData && o.material.userData.glass) || null };
 }

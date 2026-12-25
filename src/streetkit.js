@@ -36,7 +36,7 @@ export const TAXI_YELLOW = 0xf2c200;
 function bakeVehicle(model) {
   if (BAKED.has(model)) return BAKED.get(model);
   const def = VEHICLE_MODELS[realModel(model)];
-  const { group, layout } = buildModelMesh(realModel(model), 0xffffff);
+  const { group, layout } = buildModelMesh(realModel(model), 0xffffff, { flat: true });
   group.updateMatrixWorld(true);
   const parts = { paint: [], glass: [], metal: [], rest: [], lamp: [] };
   group.traverse((o) => {

@@ -1024,9 +1024,16 @@ export function buildVehicleMesh(kind, color, style = null, extra = {}) {
  * Mesh di un modello (esposizione nei concessionari, mezzi istanziati): stessa carrozzeria dei mezzi veri, senza fisica.
  * plates = false: portatarga vuoto, come un mezzo ancora da immatricolare.
  */
-export function buildModelMesh(model, color, { plates = true } = {}) {
+export function buildModelMesh(model, color, { plates = true, flat = false } = {}) {
   const def = VEHICLE_MODELS[model] || VEHICLE_MODELS.berlina;
   const spec = { ...SPECS[def.kind], ...(def.spec || {}) };
+  // Carrozzeria da file (models.js): la stessa dei veicoli veri. flat = a tinte piatte, per i mezzi istanziati
+  const glb = models.createVehicle(model, def.kind, spec, color ?? def.colors[0], { flat });
+  if (glb && glb.mixer) models.releaseMixer(glb.mixer);
+  if (glb && glb.replacesWheels) {
+    for (const m of glb.paintMats) paintTone(color ?? def.colors[0], m.color);
+    return { group: glb.root, wheels: glb.wheels, steerNodes: glb.steerNodes, lights: glb.lights, blink: glb.blink, layout: null };
+  }
   const built = buildVehicleMesh(def.kind, color ?? def.colors[0], def.style || null, { spec, electric: !!def.electric, plate: plateStyle(model) });
   if (plates) plainPlates(built.group);
   return built;
@@ -1115,7 +1122,7 @@ export class Vehicle {
     if (this.odo === null) this.odo = this.odoStart || 0;
     this.setLights(0, false);
     // Modello .glb opzionale (assets/models/manifest.json): sostituisce la carrozzeria procedurale
-    this.glb = this.race ? null : models.createVehicle(this.model, this.kind, this.spec, this.color, this.owner);
+    this.glb = this.race ? null : models.createVehicle(this.model, this.kind, this.spec, this.color);
     if (this.glb) {
       const keep = this.glb.replacesWheels ? [] : [...this.wheels.map((w) => w.node), ...this.steerNodes];
       for (const child of [...this.mesh.children]) {
@@ -1135,6 +1142,11 @@ export class Vehicle {
         this.wheels = this.glb.wheels;
         this.steerNodes = this.glb.steerNodes;
       }
+      // Fari, stop e frecce del file, se il manifest li indica
+      if (this.glb.lights.head && this.glb.lights.tail) this.lightMats = this.glb.lights;
+      if (this.glb.blink) this.blinkMats = this.glb.blink;
+      this.lightLevel = -1;
+      this.setLights(0, false);
     }
     // Targa: testo dall'identificativo (bici, monopattini e mezzi da gara non ne hanno). plated = montata: quella che
     // leggono agenti, semafori e autovelox. Le pattuglie portano le loro (policecar.js)

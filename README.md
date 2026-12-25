@@ -257,9 +257,9 @@ Tutto il gioco funziona senza file esterni. Per usare un modello `.glb` al posto
 - **rotateY**: gradi per girare il modello finché il muso guarda in avanti (prova 0, 90, 180 o 270).
 - **paint**: nomi dei materiali della carrozzeria; prendono il colore scelto nel concessionario.
 - **wheels**: `"model"` usa le ruote del file (nodi con *Wheel* o *Ruota* nel nome), `"procedural"` tiene quelle del gioco.
-- **only**: `"player"` usa il modello solo sui tuoi veicoli; traffico e auto in sosta restano quelli generati.
+- **head**, **tail**, **blink**: nomi dei materiali di fari, stop e frecce (`[sinistra, destra]`): si accendono come quelli degli altri veicoli.
 
-Già incluso: `coupe_sportiva.glb`, la carrozzeria delle tue Coupé sportive, da «CAR Model» di Ignition Labs (CC-BY, modificato: vedi `LICENSE`).
+Già incluso: `coupe_sportiva.glb`, la carrozzeria di tutte le Coupé sportive (tue, nel traffico, in sosta e in salone), da «CAR Model» di Ignition Labs (CC-BY, modificato: vedi `LICENSE`).
 
 
 Il modello viene scalato da solo alla lunghezza del veicolo (anche se esportato in centimetri) e appoggiato a terra.

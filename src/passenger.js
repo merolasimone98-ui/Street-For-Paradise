@@ -229,6 +229,10 @@ export class PassengerService {
     }
     const fit = v.passengerFit(pl.mesh, r.s);
     if (!fit) { this.leave('driver'); return; }
+    if (!v.hasCabin) { // carrozzeria da file senza interni: come al posto di guida, il corpo non si disegna
+      pl.setPose('hidden', _p.copy(v.mesh.position), v.heading);
+      return;
+    }
     pl.drivePose = fit.pose;
     pl.rideSteer = 0;
     pl.phoneFront = false;

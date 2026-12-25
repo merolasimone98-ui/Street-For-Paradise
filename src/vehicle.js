@@ -1115,7 +1115,7 @@ export class Vehicle {
     if (this.odo === null) this.odo = this.odoStart || 0;
     this.setLights(0, false);
     // Modello .glb opzionale (assets/models/manifest.json): sostituisce la carrozzeria procedurale
-    this.glb = this.race ? null : models.createVehicle(this.model, this.kind, this.spec, this.color);
+    this.glb = this.race ? null : models.createVehicle(this.model, this.kind, this.spec, this.color, this.owner);
     if (this.glb) {
       const keep = this.glb.replacesWheels ? [] : [...this.wheels.map((w) => w.node), ...this.steerNodes];
       for (const child of [...this.mesh.children]) {
@@ -1149,25 +1149,24 @@ export class Vehicle {
     if (this.police) this.addPoliceLivery();
     scene.add(this.mesh);
     // Parti deformabili (carrozzeria, paraurti, luci): si piegano/spostano con gli urti
-    // Per i .glb le parti sono dentro un nodo scalato: gli spostamenti vanno divisi per la scala (k)
+    // Per i .glb si piega la carrozzeria intera: scocca e vetri restano uniti e le ruote (sotto i loro perni) non si toccano
     const parts = [];
     if (this.glb) {
-      this.glb.root.traverse((o) => { if (o.isMesh && !this.wheels.some((w) => isDescendant(w.node, o))) parts.push(o); });
+      parts.push(this.glb.shell);
     } else {
       // Auto: i pannelli della scocca (gli interni hanno userData.noDeform)
       for (const c of (this.shell || this.mesh).children) if (c.isMesh && !c.userData.noDeform && !this.wheels.some((w) => w.node === c)) parts.push(c);
     }
-    const dk = this.glb ? 1 / this.glb.scale : 1;
     this.deformables = parts.map((m) => {
       // Ammaccature proporzionate alla parte: i pannelli grandi si spostano e inclinano poco (restano lontani dalle ruote)
       let kt = 1, ko = 1;
-      if (this.shell && m.geometry) {
-        if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
-        const size = Math.max(0.05, m.geometry.boundingSphere.radius);
+      if (this.glb || (this.shell && m.geometry)) {
+        if (!this.glb && !m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
+        const size = this.glb ? this.spec.len / 2 : Math.max(0.05, m.geometry.boundingSphere.radius);
         kt = Math.min(1, 0.2 / size);
         ko = Math.min(1, 0.4 / size);
       }
-      return { m, k: dk, kt, ko, pos: m.position.clone(), rot: m.rotation.clone(), off: new THREE.Vector3(), tilt: new THREE.Vector3() };
+      return { m, kt, ko, pos: m.position.clone(), rot: m.rotation.clone(), off: new THREE.Vector3(), tilt: new THREE.Vector3() };
     });
     this.health = THREE.MathUtils.clamp(o.health ?? 100, 0, 100);
     this.broken = this.health <= 0;
@@ -1557,8 +1556,8 @@ export class Vehicle {
       this.dropApplied = drop;
     } else if (drop !== this.dropApplied && this.deformables) {
       for (const d of this.deformables) {
-        d.pos.y -= (drop - this.dropApplied) * d.k;
-        d.m.position.copy(d.pos).addScaledVector(d.off, d.k * d.ko);
+        d.pos.y -= drop - this.dropApplied;
+        d.m.position.copy(d.pos).addScaledVector(d.off, d.ko);
       }
       this.dropApplied = drop;
     }
@@ -1682,7 +1681,7 @@ export class Vehicle {
       d.off.z = THREE.MathUtils.clamp(d.off.z + (Math.random() - 0.5) * 0.06 * k, -0.1, 0.1);
       d.tilt.x = THREE.MathUtils.clamp(d.tilt.x + (Math.random() - 0.5) * 0.12 * k, -0.18, 0.18);
       d.tilt.z = THREE.MathUtils.clamp(d.tilt.z + (Math.random() - 0.5) * 0.12 * k, -0.18, 0.18);
-      d.m.position.copy(d.pos).addScaledVector(d.off, d.k * d.ko);
+      d.m.position.copy(d.pos).addScaledVector(d.off, d.ko);
       d.m.rotation.set(d.rot.x + d.tilt.x * d.kt, d.rot.y, d.rot.z + d.tilt.z * d.kt);
     }
   }
@@ -2120,7 +2119,8 @@ export class Vehicle {
     this.wheelSpin += roll;
     // Freno a mano tirato: le ruote posteriori si fermano (al rilascio riprendono a girare)
     this.rearSpin += roll * (this.hbK > 0 && this.drifts ? 1 - THREE.MathUtils.smoothstep(this.hbK, 0.15, 0.6) : 1) + this.burnK * BURN_SPIN * dt;
-    for (const w of this.wheels) w.node.rotation.x = w.front === false ? this.rearSpin : this.wheelSpin;
+    // Ruote di un modello da file (w.r = raggio vero): più piccole girano più svelte, senza slittare sull'asfalto
+    for (const w of this.wheels) w.node.rotation.x = (w.front === false ? this.rearSpin : this.wheelSpin) * (w.r ? this.spec.wheelR / w.r : 1);
     for (const n of this.steerNodes) n.rotation.y = this.steer * 0.45;
     if (this.shell) {
       // Sospensioni: la scocca beccheggia in accelerazione/frenata e rolla in curva (le ruote restano a terra);

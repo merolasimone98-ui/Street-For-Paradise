@@ -257,6 +257,10 @@ Tutto il gioco funziona senza file esterni. Per usare un modello `.glb` al posto
 - **rotateY**: gradi per girare il modello finché il muso guarda in avanti (prova 0, 90, 180 o 270).
 - **paint**: nomi dei materiali della carrozzeria; prendono il colore scelto nel concessionario.
 - **wheels**: `"model"` usa le ruote del file (nodi con *Wheel* o *Ruota* nel nome), `"procedural"` tiene quelle del gioco.
+- **only**: `"player"` usa il modello solo sui tuoi veicoli; traffico e auto in sosta restano quelli generati.
+
+Modelli solo per il tuo computer: metti file e `manifest.json` (stesso formato) in `assets/models/local/`. La cartella non finisce su GitHub né nello zip e si legge soltanto aprendo il gioco da `localhost` o `127.0.0.1`.
+
 
 Il modello viene scalato da solo alla lunghezza del veicolo (anche se esportato in centimetri) e appoggiato a terra.
 Nel traffico il tuo modello si vede da vicino; i mezzi lontani e le auto in sosta lungo i marciapiedi restano nella versione generata, più leggera.

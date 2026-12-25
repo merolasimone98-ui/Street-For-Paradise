@@ -143,7 +143,7 @@ export const SHOWROOMS = {
 export const SHOWROOM_TYPES = Object.keys(SHOWROOMS);
 export const floorLabel = (S, f) => S.floorNames[f] || `Piano ${f}`;
 
-/** Nuovo identificativo (e quindi nuova targa) per un veicolo esposto. */
+/** Identificativo di un veicolo esposto (da qui nasce la targa quando la si fa in agenzia). */
 const newUid = () => `v${Date.now().toString(36)}${Math.floor(Math.random() * 46656).toString(36).padStart(3, '0')}`;
 
 /* =====================================================================
@@ -924,7 +924,7 @@ function buildDisplays(H) {
     const color = def.colors[ci % def.colors.length];
     const y0 = f * FH;
     const car = !spec.ride;
-    const built = buildModelMesh(model, color);
+    const built = buildModelMesh(model, color, { plates: false }); // in salone i mezzi non sono ancora immatricolati
     const mesh = built.group;
     mesh.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = true; } });
     // Vernice della carrozzeria (per cambiare colore dalla scheda)
@@ -1125,11 +1125,11 @@ export class ShowroomService {
     const def = VEHICLE_MODELS[slot.model];
     const lic = licenseFor(st.licenses.held, slot.model);
     const need = requiredLicense(slot.model);
-    const plate = plateFor(slot.model, slot.uid);
+    const plate = plateFor(slot.model, slot.uid); // i mezzi a motore nuovi sono ancora da immatricolare
     const color = this.selColor.has(i) ? this.selColor.get(i) : slot.color;
     const facts = vehicleFacts(slot.model, g.settings.speedUnit);
     const plateHtml = plate
-      ? `<div class="vc-plate"><span class="vc-eu">★<br>I</span><b data-notr>${esc(plate)}</b></div>`
+      ? '<div class="vc-plate none"><b>Da fare in agenzia</b></div>'
       : `<div class="vc-plate none"><b>${def.kind === 'kick' && def.electric ? 'Contrassegno adesivo' : 'Senza targa'}</b></div>`;
     const licHtml = need
       ? (lic.ok ? `<b class="ok">Patente ${need} ✓ (la hai)</b>` : `<b class="warn">Serve la ${esc(LICENSES[need].name)}${lic.auto ? ' (la tua AM vale solo per il cambio automatico)' : ''}</b>`)
@@ -1140,8 +1140,8 @@ export class ShowroomService {
     const canBuy = this.verified && lic.ok;
     const body = `${msg}<div class="vc">
       <div class="vc-top">
-        <div class="vc-id"><span class="vc-icon">${kindIcon(def.kind)}</span><div><small>Targa del mezzo esposto</small>${plateHtml}</div></div>
-        <div class="vc-price"><small>Prezzo chiavi in mano</small><b>${formatMoney(def.price)}</b><small>Messa su strada inclusa</small></div>
+        <div class="vc-id"><span class="vc-icon">${kindIcon(def.kind)}</span><div><small>Targa</small>${plateHtml}</div></div>
+        <div class="vc-price"><small>Prezzo</small><b>${formatMoney(def.price)}</b><small>${plate ? 'Consegna inclusa, targa esclusa' : 'Consegna a casa inclusa'}</small></div>
       </div>
       <div class="vc-grid">${facts.map(([k, v]) => `<div class="vc-cell"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}
         <div class="vc-cell"><span>Patente richiesta</span>${licHtml}</div></div>
@@ -1150,7 +1150,7 @@ export class ShowroomService {
       ${dl.payToggleHtml()}
       <div class="chips"><button class="btn-solid" data-act="buy" ${canBuy ? '' : 'disabled'}>Acquista · ${formatMoney(def.price)}</button>
       ${this.verified ? '' : '<button class="btn-ghost" data-act="close">Vado alla reception</button>'}</div>
-      <p class="muted small">Il mezzo nuovo viene consegnato nel garage di casa (box libero) con la targa indicata.</p></div>`;
+      <p class="muted small">${plate ? 'Il mezzo nuovo viene consegnato nel garage di casa (box libero) senza targa: la fai all\'Agenzia Assicurativa del Centro Civico e la monta l\'officina.' : 'Il mezzo nuovo viene consegnato nel garage di casa (box libero).'}</p></div>`;
     dl.show({
       title: def.name,
       subtitle: `<span>${esc(this.S.short)}</span> · <span>${esc(floorLabel(this.S, slot.f))}</span>`,
@@ -1182,10 +1182,10 @@ export class ShowroomService {
     dl.close();
     const uid = slot.uid;
     const plate = plateFor(slot.model, uid);
-    slot.uid = newUid(); // il prossimo cliente vedrà una nuova targa
+    slot.uid = newUid(); // in pedana arriva un altro esemplare
     g.onPurchaseVehicle(slot.model, color, { uid, spot: this.door.spot || null });
     setTimeout(() => {
-      if (!this.disposed) g.toast(`🔑 Il venditore ti consegna le chiavi${plate ? ` e il libretto (targa ${plate})` : ''}. Complimenti per l'acquisto!`, 4200);
+      if (!this.disposed) g.toast(plate ? '🔑 Il venditore ti consegna chiavi e documenti: con quelli fai la targa in agenzia. Complimenti per l\'acquisto!' : '🔑 Il venditore ti consegna le chiavi. Complimenti per l\'acquisto!', 4200);
     }, 1800);
   }
 

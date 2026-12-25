@@ -70,7 +70,7 @@ function cleanAd(o) {
   const def = VEHICLE_MODELS[o.m], price = int(o.p, 5, 999000);
   if (def.hidden || price == null) return null;
   return {
-    id: o.i, uid: o.u, model: o.m, name: def.name, plate: plateFor(o.m, o.u) || '', color: int(o.c, 0, 0xffffff) ?? def.colors[0], km: int(o.k, 0, 1e9) ?? 0,
+    id: o.i, uid: o.u, model: o.m, name: def.name, plate: o.np ? '' : plateFor(o.m, o.u) || '', color: int(o.c, 0, 0xffffff) ?? def.colors[0], km: int(o.k, 0, 1e9) ?? 0,
     cond: int(o.h, 0, 100) ?? 100, price, busy: !!o.d, f: (Array.isArray(o.f) ? o.f : []).filter((x) => test(PID, x)).slice(0, 3),
   };
 }
@@ -124,7 +124,7 @@ export class MarketNet {
 
   wire() {
     return this.m.data.ads.filter((a) => this.sale.mine(a.uid)).slice(0, MAX_ADS).map((a) => ({
-      i: a.id, u: a.uid, m: a.model, c: a.color, k: a.km, h: a.cond, p: a.price, d: a.st === 'deal' ? 1 : 0, f: a.photos.filter((p) => p.src.startsWith(JPEG)).map((p) => this.print(p)),
+      i: a.id, u: a.uid, m: a.model, c: a.color, k: a.km, h: a.cond, p: a.price, d: a.st === 'deal' ? 1 : 0, np: a.plate ? 0 : 1, f: a.photos.filter((p) => p.src.startsWith(JPEG)).map((p) => this.print(p)),
     }));
   }
 

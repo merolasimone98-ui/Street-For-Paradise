@@ -1,5 +1,6 @@
 // Documenti di carta: biglietto aereo e carta d'imbarco, passaporto, certificato di assicurazione, certificati del Comune,
-// biglietto d'ingresso dei monumenti, passaggio di proprietà dei veicoli usati (buyers.js, marketnet.js).
+// biglietto d'ingresso dei monumenti, passaggio di proprietà dei veicoli usati (buyers.js, marketnet.js), avviso di
+// violazione (la multa lasciata sul parabrezza o arrivata dall'autovelox, fines.js).
 // Ogni documento è disegnato su canvas (coordinate in millimetri, vedi Sheet di walletart.js) con i dati veri del
 // giocatore: la stessa immagine si vede nelle finestre (data-paper) e in mano al personaggio. Grafica di fantasia.
 // - setPaper(tipo, dati): dati del documento del giocatore; null = nessuno (e chi guarda un amico vede il foglio senza dati).
@@ -431,6 +432,76 @@ function drawCert(S, t) {
 }
 
 /* ---------------------------------------------------------------------------------------------------------------
+   Avviso di violazione (100 × 200 mm): il foglietto rosa della multa, sul parabrezza, in mano e nelle finestre
+   --------------------------------------------------------------------------------------------------------------- */
+/** Testo a capo entro max millimetri: ritorna le righe (al massimo n, l'ultima si stringe). */
+function wrapped(S, text, size, max, n, { w = 600, f = 'Inter' } = {}) {
+  const g = S.g, lines = [''];
+  g.save();
+  g.font = `${w} ${(size * S.px).toFixed(2)}px ${f}, "Segoe UI", Arial, sans-serif`;
+  for (const s of String(text).split(' ')) {
+    const last = lines[lines.length - 1], t = last ? `${last} ${s}` : s;
+    if (last && lines.length < n && g.measureText(t).width > max * S.px) lines.push(s); else lines[lines.length - 1] = t;
+  }
+  g.restore();
+  return lines;
+}
+
+function drawFine(S, t) {
+  const W = S.w, H = S.h, p = S.px, ink = '#33161d', cc = !!t && t.force === 'carabinieri', main = cc ? '#1b2036' : '#173f7c', soft = 'rgba(51,22,29,0.66)';
+  S.rect(0, 0, W, H, S.gradient(0, 0, W, H, ['#f6dcdc', '#efcfd2']));
+  guilloche(S, prng(64), ['rgba(150,40,62,0.12)', 'rgba(60,70,120,0.09)'], { y: 21, h: H - 21, n: 15 });
+  // Testata: forza, città e comando
+  S.rect(0, 0, W, 20, main);
+  S.rect(0, 20, W, 1, cc ? '#c4171f' : '#e8eaed');
+  emblem(S, 11, 10, 7, '#f3efe6', 0.32);
+  S.text(up(t ? tr(t.office) : ''), 21, 9.4, 6, { w: 600, f: 'Oswald', c: '#ffffff', sp: 0.3, max: W - 26 });
+  S.text(t ? tr(t.town) : '', 21, 15.4, 3.1, { w: 500, c: 'rgba(255,255,255,0.82)', max: W - 26 });
+  S.text(tr('Avviso di violazione'), 6, 31, 7, { w: 600, f: 'Oswald', c: ink, max: 60 });
+  S.text(t ? `N. ${t.no}` : '', W - 6, 30.6, 3.4, { w: 600, f: MONO, c: ink, a: 'right', max: 30 });
+  S.line(6, 34.4, W - 6, 34.4, 'rgba(51,22,29,0.35)', 0.25);
+  const F = (l, v, x, y, max, size = 4) => S.field(tr(l), t ? v : null, x, y, { max, size, gap: 4.6, c: ink, lc: soft });
+  F('Data', t && t.date, 6, 40.4, 30); F('Ora', t && t.time, 40, 40.4, 16); F('Veicolo', t && tr(t.vehicle), 60, 40.4, 34);
+  // Targa come sul veicolo (chi non ce l'ha: bici e monopattini)
+  if (!t || t.plate) {
+    S.text(tr('Targa'), 6, 52.4, 1.62, { w: 500, c: soft });
+    S.rect(6, 54, 46, 11, '#ffffff', 1.2);
+    S.rect(6, 54, 5, 11, '#1f4fa8', 1.2); S.rect(47, 54, 5, 11, '#1f4fa8', 1.2);
+    S.path(6, 54, 46, 11, 1.2); S.g.strokeStyle = '#20262c'; S.g.lineWidth = 0.35 * p; S.g.stroke();
+    S.text(t ? t.plate : '', 29, 62.6, 8.4, { w: 700, f: 'Oswald', c: '#14181d', a: 'center', max: 33, sp: 0.4 });
+  } else F('Targa', tr(t.bare ? 'Assente' : 'Non prevista'), 6, 52.4, 44, 4.6);
+  S.text(tr('Luogo'), 58, 52.4, 1.62, { w: 500, c: soft });
+  if (t) wrapped(S, tr(t.place), 3.6, 37, 2).forEach((s, i) => S.text(s, 58, 57.6 + i * 4.6, 3.6, { w: 600, c: ink, max: 37 }));
+  // Che cosa è successo
+  S.rect(6, 70, W - 12, 29, 'rgba(150,40,62,0.1)', 1.4);
+  S.text(tr('Violazione'), 10, 75.4, 2.3, { w: 500, c: soft });
+  if (t) wrapped(S, tr(t.what), 5.4, W - 21, 2, { f: 'Oswald' }).forEach((s, i, all) => S.text(s, 10, (all.length > 1 ? 82.6 : 84.4) + i * 6.4, 5.4, { w: 600, f: 'Oswald', c: ink, max: W - 20 }));
+  S.text(t ? tr(t.note) : '', 10, 95.6, 2.7, { w: 500, c: ink, max: W - 20 });
+  // Importi
+  S.text(tr('Da pagare'), 6, 107.6, 2.3, { w: 500, c: soft });
+  S.text(t ? t.amount : '', 6, 119, 11.5, { w: 700, f: 'Oswald', c: '#9c1230', max: 46 });
+  if (t && t.cut) {
+    S.rect(54, 104, W - 60, 17.4, '#fbf1f0', 1.4);
+    S.text(tr('Con lo sconto del 30%'), 57, 109, 2.5, { w: 600, c: '#1d5c37', max: W - 66 });
+    S.text(t.cut, 57, 116.4, 6, { w: 700, f: 'Oswald', c: '#1d5c37', max: 20 });
+    S.text(t.cutTo, W - 9, 116.2, 2.7, { w: 500, c: ink, a: 'right', max: 18 });
+  }
+  S.text(t ? t.due : '', 6, 126.4, 2.7, { w: 500, c: ink, max: W - 12 });
+  // Bollettino da pagare
+  for (let x = 2; x < W; x += 3) S.rect(x, 131, 1.6, 0.35, 'rgba(51,22,29,0.5)');
+  S.rect(6, 136, W - 12, 11, '#f2c21a', 1.6);
+  S.text(tr('Si paga alle Poste Italiane'), 10, 143.2, 4.6, { w: 600, f: 'Oswald', c: '#16305e', max: W - 20 });
+  S.text(tr('In contanti o con carta, a qualsiasi sportello.'), 6, 152.6, 2.7, { w: 500, c: ink, max: W - 12 });
+  matrix(S, 8, 158, 27, t ? t.seed % 99991 : 5, ink);
+  const rnd = prng(t ? t.seed : 9); // codice a barre
+  for (let x = 42; x < W - 7;) { const w = 0.35 + rnd() * 1.1; S.rect(x, 158, w, 12.5, ink); x += w + 0.35 + rnd() * 0.9; }
+  S.text(t ? t.no.replace(/\D/g, '').padStart(12, '0') : '', 42, 174.4, 2.7, { w: 500, f: MONO, c: ink, max: W - 49 });
+  if (t) { stamp(S, W - 22, 184, 10.5, tr(t.office), cc ? 'rgba(27,32,54,0.6)' : 'rgba(34,62,140,0.62)', 0.18); S.text(t.sign, 44, 187, 5, { f: PEN, c: '#1c2f63', rot: -0.07, max: 34 }); }
+  S.line(42, 189.6, 74, 189.6, 'rgba(51,22,29,0.4)', 0.2);
+  S.text(tr('L\'agente'), 42, 193, 2.2, { c: soft });
+}
+
+/* ---------------------------------------------------------------------------------------------------------------
    Immagini, finestre e modelli in mano
    --------------------------------------------------------------------------------------------------------------- */
 const KINDS = {
@@ -441,6 +512,7 @@ const KINDS = {
   cert: { w: 148, h: 210, draw: drawCert, name: 'Certificato' },
   visit: { w: 160, h: 70, draw: drawVisit, name: 'Biglietto d\'ingresso' },
   deed: { w: 210, h: 148, draw: drawDeed, name: 'Passaggio di proprietà' },
+  fine: { w: 100, h: 200, draw: drawFine, name: 'Avviso di violazione' },
 };
 const CACHE = new Map();
 
@@ -475,6 +547,7 @@ PAPERS.boarding = flat('boarding');
 PAPERS.policy = flat('policy');
 PAPERS.cert = flat('cert');
 PAPERS.visit = flat('visit');
+PAPERS.fine = flat('fine');
 /** Passaporto chiuso: libretto con la copertina goffrata e il taglio delle pagine. */
 PAPERS.passport = (own) => {
   const { w: W, h: H } = KINDS.cover, g = sheetMesh(paperCanvas('cover', own ? undefined : null), W, H, { rough: 0.52, one: true }), T = 0.0034;

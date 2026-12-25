@@ -471,7 +471,9 @@ function materialDetail(game) {
 
 /** Ogni fotogramma: intensità delle insegne secondo la notte e il post-processing in uso. */
 export function updateSceneGraphics(game, pipeline, night) {
-  materialDetail(game).setSignGlow(!!(pipeline && pipeline.want && pipeline.composer), night);
+  const bloom = !!(pipeline && pipeline.want && pipeline.composer);
+  materialDetail(game).setSignGlow(bloom, night);
+  if (game.world) game.world.bloom = bloom; // lampade dei semafori: più tenui senza alone, così il colore resta netto (updateTraffic)
 }
 
 /* ---------- Misuratore FPS ---------- */

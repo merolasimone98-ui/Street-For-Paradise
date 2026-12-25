@@ -1,5 +1,5 @@
 // Finestre di dialogo del gameplay: negozi, concessionario, banca, ATM, menù ristorante, scontrino, donazioni, guardaroba.
-import { ITEMS, CLOTHES, CLOTH_SLOTS, VEHICLE_MODELS, MENUS, SHOP_STOCK, DRINKS, TUNING, BARBER, DEALER_STOCK, ENGINE_STAGES, HELMETS, PENALTIES, TOW_REPAIR, TAXI_FARE, itemInfo, basePrice } from './items.js';
+import { ITEMS, CLOTHES, CLOTH_SLOTS, VEHICLE_MODELS, MENUS, SHOP_STOCK, DRINKS, TUNING, BARBER, DEALER_STOCK, ENGINE_STAGES, HELMETS, PENALTIES, TOW_REPAIR, TAXI_FARE, itemInfo, basePrice, SERVICE_PRICES } from './items.js';
 import { calendarHtml, dayInfo, formatDate, MONTHS_IT } from './calendar.js';
 import { formatMoney, getCity } from './birthdata.js';
 import { licenseFor, LICENSES } from './licenses.js';
@@ -597,12 +597,22 @@ export class Dialogs {
           ${btn}
         </div>`;
       }).join('') + (elsewhere.length ? `<p class="muted">In deposito in altre città: ${elsewhere.map((t) => `${esc(t.name)} (${esc(getCity(t.city || homeId).city)})`).join(', ')}.</p>` : '');
+      const plates = g.plates.shopHtml(esc, kindIcon);
       this.show({
         title: 'Officina · accettazione',
         subtitle: 'Il meccanico ripara carrozzeria e motore: il veicolo torna come nuovo ovunque sia parcheggiato.',
-        body: this.payToggleHtml() + msg + (towed ? `<div class="shop-section">Veicoli in deposito</div><div class="shop-list">${towed}</div><div class="shop-section">Riparazioni</div>` : '') + `<div class="shop-list">${rows}</div>`,
+        body: this.payToggleHtml() + msg + plates + (towed ? `<div class="shop-section">Veicoli in deposito</div><div class="shop-list">${towed}</div>` : '') + (towed || plates ? '<div class="shop-section">Riparazioni</div>' : '') + `<div class="shop-list">${rows}</div>`,
         handlers: {
           pay: (d) => { this.payMethod = d.m; render(); },
+          // Targa ritirata all'agenzia (con te o nel cruscotto): il meccanico la avvita al portatarga
+          plate: (d) => {
+            if (!g.plates.jobs().some((j) => j.uid === d.uid && j.here && j.at !== 'none')) { render(); return; }
+            if (!g.state.payWith(SERVICE_PRICES.plateMount, this.payMethod)) { render('<p class="warn">Fondi insufficienti.</p>'); return; }
+            const name = g.plates.fit(d.uid);
+            audio.cash();
+            render(`<p class="ok"><b>${esc(name)}</b>: <span>targa montata davanti e dietro. Ora puoi circolare in regola.</span></p>`);
+            this.refreshWallet();
+          },
           redeem: (d) => {
             const t = g.state.impound[Number(d.i)];
             if (!t) return;

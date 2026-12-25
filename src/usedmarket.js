@@ -6,7 +6,6 @@
 // italiano: lo traduce il DOM, come il resto dell'interfaccia.
 import { VEHICLE_MODELS } from './items.js';
 import { formatMoney } from './birthdata.js';
-import { plateFor } from './licenses.js';
 import { localFirstName, localSurname } from './names.js';
 import { clockOf } from './railway.js';
 import { audio } from './audio.js';
@@ -65,7 +64,7 @@ export class UsedMarket {
 
   /** Dati dell'annuncio presi dal veicolo com'è adesso. */
   facts(v) {
-    return { model: v.model, color: v.color, name: v.name, plate: plateFor(v.model, v.uid) || '', km: Math.round(v.odo || 0), cond: Math.round(v.health), value: valueOf(v) };
+    return { model: v.model, color: v.color, name: v.name, plate: this.game.plates.text(v), km: Math.round(v.odo || 0), cond: Math.round(v.health), value: valueOf(v) };
   }
 
   where(v) {
@@ -403,7 +402,7 @@ export class UsedMarket {
    * (l'acquirente ci sale e parte): chi chiama la libera quando è lontana. bank = pagato con un bonifico.
    */
   handOver(v, price, who, { keep = false, chat = null, bank = this.payBy(price) === 'bank' } = {}) {
-    const g = this.game, ad = this.data.ads.find((a) => a.uid === v.uid) || null;
+    const g = this.game, ad = this.data.ads.find((a) => a.uid === v.uid) || null, plate = g.plates.text(v);
     if (g.driving === v) g.exitVehicle();
     audio.engineStop(v.uid);
     v.owner = 'sold';
@@ -416,7 +415,7 @@ export class UsedMarket {
       this.withdraw(ad, { sold: chat });
     }
     if (this.data.draft && this.data.draft.uid === v.uid) this.data.draft = null;
-    this.data.sold.unshift({ name: v.name, plate: plateFor(v.model, v.uid) || '', price, day: g.day, who });
+    this.data.sold.unshift({ name: v.name, plate, price, day: g.day, who });
     this.data.sold.length = Math.min(this.data.sold.length, KEEP_SOLD);
     g.state.vehicles = g.vehicles.serializeOwned();
     g.state.changeHappiness(4, 'Hai venduto un tuo veicolo');

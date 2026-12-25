@@ -1,19 +1,25 @@
 // Pattuglie e posti di blocco di Polizia e Carabinieri (game.patrols).
 // - Poche auto girano nel traffico (traffic.js: addGuest) con due agenti a bordo; di sera tengono i lampeggianti lenti.
-// - Tre posti di blocco (checkpoint.js) presidiano i punti strategici della città e cambiano ogni SLOT_HOURS ore di gioco:
+// - Cinque posti di blocco (checkpoint.js) presidiano i punti strategici della città e cambiano ogni SLOT_HOURS ore di gioco:
 //   quali e di quale forza dipende solo da città, giorno e ora, così gli amici in multiplayer vedono gli stessi.
-// - Quando ne incroci uno alla guida si pesca da un sacchetto mescolato di dieci biglietti, uno solo dice «alt»
-//   (state.patrol.bag): una volta su dieci ti fermano per i documenti (roadcheck.js), le altre ti lasciano passare.
-// - Se non ti fermi parte l'inseguimento (police.js). Presi dopo la fuga: PENALTIES.fleeDays giorni di prigione e
-//   PENALTIES.fleeFine di multa (game.busted). Chi è già ricercato e passa davanti a una pattuglia se la ritrova dietro.
+// - Quando ne incroci uno alla guida si pesca da un sacchetto mescolato (state.patrol): a un posto di blocco una volta su
+//   quattro l'agente alza la paletta mentre arrivi, una pattuglia di passaggio ti ferma una volta su dieci.
+// - Un'infrazione vista da una pattuglia o dagli agenti di un posto di blocco (roadwatch.js → notice) fa accendere subito
+//   lampeggianti e sirena: hai HALT secondi per fermarti. Se ti fermi c'è il controllo dei documenti (roadcheck.js) con la
+//   multa per quello che hai fatto; se non ti fermi scattano le stelle e parte l'inseguimento (police.js).
+// - Presi dopo la fuga: PENALTIES.fleeDays giorni di prigione e PENALTIES.fleeFine di multa (game.busted). Chi è già
+//   ricercato e passa davanti a una pattuglia se la ritrova dietro.
+// - Passando accanto a un veicolo tuo in divieto di sosta la pattuglia si ferma e un agente lascia la multa (mode 'fine',
+//   fines.js); se sei in un edificio le pattuglie continuano il giro senza essere disegnate (indoors).
 // - Su auto e agenti non pesa la distanza: oltre SHOW metri l'auto esce dalla scena, gli agenti lontani sono istanze (folk.js).
 import * as THREE from 'three';
 import { Vehicle } from './vehicle.js';
-import { Checkpoint, strategicSites } from './checkpoint.js';
+import { Checkpoint, strategicSites, HAND } from './checkpoint.js';
 import { RoadOfficer } from './roadofficers.js';
 import { RoadCheck, footpath } from './roadcheck.js';
 import { pursue, freshStart } from './pursuit.js';
 import { boardCrew, showCrew } from './officers.js';
+import { INFRACTIONS, exempt } from './roadwatch.js';
 import { HALF, CELL } from './world.js';
 import { PENALTIES } from './items.js';
 import { formatMoney } from './birthdata.js';
@@ -23,26 +29,25 @@ import { MOBILE } from './settings.js';
 import { $ } from './ui.js';
 
 const FORCES = ['polizia', 'carabinieri'];
-const POSTS = 3; // posti di blocco attivi insieme in tutta la città
-const SLOT_HOURS = 3; // ore di gioco prima che cambino posto
-const APART = 230; // m tra un posto di blocco e l'altro
-const BAG = 10; // biglietti nel sacchetto: uno solo dice «alt»
+const POSTS = 5; // posti di blocco attivi insieme in tutta la città
+const SLOT_HOURS = 2; // ore di gioco prima che cambino posto
+const APART = 170; // m tra un posto di blocco e l'altro
+const BAG = { post: 4, roam: 10 }; // biglietti nei due sacchetti: uno solo dice «alt»
 const BUILD = MOBILE ? 150 : 220, DROP = BUILD + 70; // m: posto di blocco montato e smontato
 const SHOW = MOBILE ? 110 : 170; // m: auto di pattuglia nella scena
 const AWAY = 290; // m: oltre, la pattuglia riparte da una strada vicino a te
 const MEET = 24; // m: a questa distanza una pattuglia ti nota
 const CHASE_CAR = 75, CHASE_POST = 46; // m: se sei già ricercato ti vengono dietro
-const COOL = 120; // secondi senza altre fermate dopo un controllo
-const BLOCK_IN = -24; // m prima dell'agente: da qui l'alt vale per te
-const HALT_POST = 24, HALT_PATROL = 30; // secondi per fermarti
-const BRAKE = { throttle: false, brake: true, steer: 0, handbrake: true };
+const COOL = 75; // secondi senza altri controlli a caso dopo una fermata
+const CALM = 10; // secondi in cui non contano le infrazioni appena ti hanno lasciato andare
+const BLOCK_IN = -26; // m prima dell'agente: da qui l'alt vale per te
+const LOOKOUT = 70; // m a cui gli agenti di un posto di blocco vedono arrivare i mezzi
+const HALT = 10, GRACE = 2.5; // secondi per fermarti, e quelli in più per chi sta già frenando
+export const BRAKE = { throttle: false, brake: true, steer: 0, handbrake: true }; // ferma e tenuta dal freno a mano
 
 const clamp = THREE.MathUtils.clamp;
 const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const hash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };
-/** In bici e in monopattino, in gara e all'esame non ti ferma nessuno. */
-const exempt = (v) => v.kind === 'bike' || v.kind === 'kick' || v.owner === 'race' || v.owner === 'exam';
-
 /** Da cinematica (nel traffico) o parcheggiata a dinamica, con la velocità che ha. */
 function wake(v) {
   const h = v.heading, s = v.speed;
@@ -62,15 +67,16 @@ export class PatrolService {
     this.plan = []; // posti di blocco di questa fascia oraria: [{ site, force }]
     this.slot = null;
     this.posts = new Map(); // id del luogo → Checkpoint montato
-    this.units = []; // pattuglie in giro: { car, force, guest, mode: 'roam' | 'stop' | 'leave', officer, … }
+    this.units = []; // pattuglie in giro: { car, force, guest, mode: 'roam' | 'stop' | 'leave' | 'board' | 'chase' | 'fine', officer, job, … }
     this.spare = []; // auto con l'equipaggio pronte per un posto di blocco
     this.behind = []; // agenti investiti rimasti a piedi: la loro pattuglia è partita all'inseguimento
-    this.stop = null; // fermata in corso: { kind, unit, v, t, limit, still, state: 'halt' | 'pull' | 'check' }
+    this.stop = null; // fermata in corso: { kind, unit, v, t, still, why (infrazioni viste), state: 'halt' | 'pull' | 'check' }
     this.count = 0;
-    this.cool = 25; // niente fermate appena entri in gioco
+    this.cool = 25; // niente controlli a caso appena entri in gioco
+    this.calm = 6;
     this.t = this.planT = this.scanT = this.refillT = 0;
     this.visible = true;
-    this.el = { box: $('hud-patrol'), text: $('hud-patrol-t'), bar: $('hud-patrol-bar') };
+    this.el = { box: $('hud-patrol'), text: $('hud-patrol-t'), num: $('hud-patrol-n'), bar: $('hud-patrol-bar') };
     this.shown = null;
     for (const f of FORCES) this.spare.push(this.makeCar(f));
   }
@@ -105,11 +111,16 @@ export class PatrolService {
     while (this.units.length > n) {
       const u = this.units.filter((q) => q.mode === 'roam').sort((a, b) => b.d - a.d)[0];
       if (!u) return;
-      this.units.splice(this.units.indexOf(u), 1);
-      this.game.traffic.removeGuest(u.guest);
-      u.car.dispose();
+      this.dismiss(u);
     }
     while (this.units.length < n) this.enlist();
+  }
+
+  /** Una pattuglia in meno. */
+  dismiss(u) {
+    this.units.splice(this.units.indexOf(u), 1);
+    this.game.traffic.removeGuest(u.guest);
+    u.car.dispose();
   }
 
   /** Una pattuglia in più, su una strada attorno a te. */
@@ -125,6 +136,7 @@ export class PatrolService {
   deploy(u, first = false) {
     const g = this.game, v = u.car, p = g.mapPosition();
     if (u.officer) { u.officer.dispose(); u.officer = null; }
+    u.job = null;
     showCrew(v, true, true);
     this.unpark(v);
     if (!u.guest) {
@@ -154,7 +166,7 @@ export class PatrolService {
   /* ---------- Posti di blocco ---------- */
   /** Nessuna auto in sosta dove vanno vettura e birilli. */
   free(s) {
-    const w = this.game.world, [dx, dz] = s.d, hit = (x, z) => { const a = (x - s.x) * dx + (z - s.z) * dz, l = (x - s.x) * -dz + (z - s.z) * dx; return a > -23 && a < 10 && l > 3 && l < 8.5; };
+    const w = this.game.world, [dx, dz] = s.d, hit = (x, z) => { const a = (x - s.x) * dx + (z - s.z) * dz, l = (x - s.x) * -dz + (z - s.z) * dx; return a > -24 && a < 14 && l > 3 && l < 8.5; };
     return !(w.parkedDecor || []).some((q) => hit(q.x, q.z)) && !(w.parkingSpots || []).some((q) => hit(q[0] ?? q.x, q[1] ?? q.z));
   }
 
@@ -209,10 +221,12 @@ export class PatrolService {
     if (dt <= 0) return;
     if (g.interior || g.paradise || g.inferno) {
       if (this.stop && !g.transitioning) { if (g.interior) this.flee('fled'); else this.reset(); } // infilarsi in un edificio o in garage è una fuga
+      if (g.interior && !this.visible) this.indoors(dt, g.mapPosition());
       return;
     }
     this.t += dt;
     this.cool = Math.max(0, this.cool - dt);
+    this.calm = Math.max(0, this.calm - dt);
     const p = g.mapPosition();
     if ((this.planT -= dt) <= 0) { this.planT = 0.6; this.tidy(p); this.refill(p); }
     for (const c of this.posts.values()) c.update(dt, p);
@@ -231,6 +245,56 @@ export class PatrolService {
     for (const u of this.units) if (!u.guest) u.car.sync(dt);
   }
 
+  /** Sei in un edificio: le pattuglie continuano il giro e, se passano accanto a un veicolo in divieto, lasciano la multa. */
+  indoors(dt, p) {
+    const g = this.game, tr = g.traffic;
+    for (const u of this.units) {
+      if (u.mode === 'fine') { if (g.fines.hidden(u, dt)) { this.deploy(u); u.car.mesh.visible = false; } continue; }
+      if (u.mode !== 'roam' || !u.guest || (u.job && g.fines.workIndoors(u, dt))) continue;
+      tr.glide(u.guest, dt);
+      u.d = dist(u.guest, p);
+      if (u.d < AWAY) u.awayT = 12 + Math.random() * 25;
+      else if ((u.awayT -= dt) <= 0) { u.guest.retry = 0; tr.respawn(u.guest, p); }
+      const s = this.sight(u, dt);
+      if (s) u.job = this.job(s);
+    }
+  }
+
+  /** Ogni quarto di secondo: c'è un veicolo in divieto qui accanto? Ritorna { v, why } quando la pattuglia gli è arrivata vicino. */
+  sight(u, dt) {
+    if ((u.seeT = (u.seeT || 0) - dt) > 0) return null;
+    const s = this.game.fines.spotted(u.guest), was = u.eyeD || Infinity, d = s ? dist(u.guest, s.v.body.position) : 0;
+    u.eyeD = d > 12 && d <= was ? d : 0;
+    u.seeT = u.eyeD ? 0.12 : 0.25;
+    return u.eyeD ? null : s;
+  }
+
+  job({ v, why }) { const p = v.body.position; return { v, why, side: this.game.fines.sideOf(v), at: { x: p.x, z: p.z }, st: 'brake', t: 0 }; }
+
+  /** Di nuovo all'aperto: ogni pattuglia dov'è arrivata, mai sopra un altro mezzo; chi stava scrivendo la multa è ancora lì. */
+  outdoors() {
+    const g = this.game, tr = g.traffic;
+    for (const u of this.units) {
+      if (u.mode !== 'roam' || !u.guest) continue;
+      const c = u.guest, hit = () => tr.cars.some((o) => o !== c && o.pts.length && dist(o, c) < 7.5) || g.vehicles.list.some((o) => !o.inGarage && dist(o.body.position, c) < 4);
+      const busy = u.job && !u.job.done && u.job.t > 5 && g.vehicles.list.includes(u.job.v);
+      for (let n = 0; n < 24 && hit(); n++) tr.glide(c, 0.7);
+      this.place(u);
+      if (!busy) { u.job = null; continue; }
+      this.leaveTraffic(u);
+      u.mode = 'fine';
+      g.fines.resume(u);
+    }
+  }
+
+  /** La pattuglia esce dal traffico e guida per conto suo. */
+  leaveTraffic(u) {
+    this.game.traffic.removeGuest(u.guest);
+    u.guest = null;
+    wake(u.car);
+    this.unpark(u.car);
+  }
+
   tickUnit(u, dt, p) {
     const g = this.game, v = u.car, night = g.lastNight || 0;
     u.d = dist(v.body.position, p);
@@ -241,11 +305,19 @@ export class PatrolService {
       v.lightBar.slow = true;
       if (u.d < AWAY) u.awayT = 12 + Math.random() * 25;
       else if ((u.awayT -= dt) <= 0 && g.traffic.respawn(u.guest, p)) this.place(u);
+      const s = g.police.stars || this.stop ? null : this.sight(u, dt);
+      if (!s) return;
+      if (!g.fines.watched(s.v)) { g.fines.leave(s.v, u.force, s.why); return; } // sei lontano: il foglio lo trovi quando torni
+      this.leaveTraffic(u);
+      v.lightBar.slow = v.sirenOn = true;
+      u.job = this.job(s);
+      u.mode = 'fine';
       return;
     }
     v.setLights(night > 0.3 ? 1 : 0, Math.abs(v.speed) < 1);
     if (u.officer) u.officer.tick(dt, dist(u.officer.pos, p), u.officer.eyes(p.x, p.z));
     if (u.mode === 'chase' && u.officer && u.officer.fall) this.launch(u);
+    if (u.mode === 'fine') { g.fines.work(u, dt, p); return; }
     if (u.mode === 'leave') {
       // Controllo finito, tutti a bordo: riparte (sorpassandoti se sei ancora fermo lì davanti)
       v.update(dt, BRAKE);
@@ -258,23 +330,31 @@ export class PatrolService {
     }
   }
 
-  /** Una pattuglia passata all'inseguimento viene sostituita dopo un po'. */
+  /** Una pattuglia passata all'inseguimento viene sostituita dopo un po'; quelle in più (uscite da un posto di blocco) rientrano. */
   refill(p) {
+    if (this.units.length > this.count) {
+      const u = this.units.find((q) => q.mode === 'roam' && q.d > 110 && this.game.traffic.hidden(q.guest.x, q.guest.z));
+      if (u) this.dismiss(u);
+    }
     if (this.units.length >= this.count || this.game.police.stars) { this.refillT = 45; return; }
     if ((this.refillT -= 0.6) > 0 || this.game.driving && Math.abs(this.game.driving.speed) > 12) return;
     this.enlist();
   }
 
   /* ---------- Incontri ---------- */
-  /** Un biglietto dal sacchetto: true = ti fermano. */
-  ticket() {
-    const P = this.game.state.patrol;
-    if (!P.bag.length) {
-      P.bag = Array.from({ length: BAG }, (_, i) => (i ? 0 : 1));
-      for (let i = BAG - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [P.bag[i], P.bag[j]] = [P.bag[j], P.bag[i]]; }
+  /** Un biglietto dal sacchetto dei posti di blocco ('post') o delle pattuglie ('roam'): true = ti fermano. */
+  ticket(kind) {
+    const P = this.game.state.patrol, n = BAG[kind];
+    if (!P[kind].length) {
+      const bag = Array.from({ length: n }, (_, i) => (i ? 0 : 1));
+      for (let i = n - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [bag[i], bag[j]] = [bag[j], bag[i]]; }
+      P[kind] = bag;
     }
-    return P.bag.pop() === 1;
+    return P[kind].pop() === 1;
   }
+
+  /** Stai arrivando a quel posto di blocco nel suo senso di marcia? (L = c.locate) */
+  inLane(c, L, v) { return Math.abs(L.lat + HAND) < 8.5 && Math.cos(v.heading - c.heading) > 0.55; }
 
   /** Chi ti incrocia: posti di blocco sulla tua strada e pattuglie vicine. */
   scan(p, v) {
@@ -285,40 +365,108 @@ export class PatrolService {
       const L = c.locate(p);
       if (wanted) { c.signal = null; if (L.d < CHASE_POST && idle && pol.officerSees(c.officer, at)) c.scramble((car) => this.adopt(car)); continue; }
       if (L.d > 130) c.met = false;
-      if (L.d > 78 || !v || L.along > 16) { c.signal = null; if (L.d > 78) c.order = null; }
+      // Ti aveva visto fare un'infrazione e hai cambiato strada prima della paletta: ti vengono dietro
+      if (c.order === 'halt' && c.why && v && idle && (L.d > 80 || L.along > 17)) { this.board(c, v, c.why); return; }
+      if (L.d > 80 || !v || L.along > 16) { c.signal = null; if (L.d > 80) c.order = null; }
       if (!v || !idle) continue;
-      const lane = Math.abs(L.lat + 4.9) < 8.5 && Math.cos(v.heading - c.heading) > 0.55;
-      if (!c.met && lane && L.along > -64 && L.along < -12) {
+      const lane = this.inLane(c, L, v);
+      // Targa mancante o fari spenti: l'agente se ne accorge da sé tra un attimo (notice), non ti fa prima segno di passare
+      const flaw = L.along < -54 && !this.calm && !exempt(v) && ((g.plates.missing(v) && !this.excused(v)) || g.roadwatch.unlit);
+      if (!c.met && !flaw && lane && L.along > -70 && L.along < -12) {
         c.met = true;
         const free = exempt(v);
-        c.order = c.signal = !free && !this.cool && this.ticket() ? 'halt' : 'wave';
+        c.order = c.signal = !free && !this.cool && this.ticket('post') ? 'halt' : 'wave';
         if (c.signal === 'halt') { audio.whistle(0.9); g.toast(c.force === 'carabinieri' ? '🚔 Posto di blocco dei Carabinieri: l\'agente alza la paletta. Accosta a destra e fermati.' : '🚔 Posto di blocco della Polizia: l\'agente alza la paletta. Accosta a destra e fermati.', 4200); } else g.toast('👮 Posto di blocco: l\'agente ti fa segno di proseguire.', 2400);
       }
-      if (c.order === 'halt' && lane && L.along > BLOCK_IN) { c.order = null; this.stop = { kind: 'post', unit: c, v, t: 0, limit: HALT_POST, still: 0, fast: 0, state: 'halt' }; return; }
+      // L'alt vale da quando sei davanti a lui, o se ti sei già fermato un po' prima: in ogni caso è l'agente che viene da te
+      if (c.order === 'halt' && lane && (L.along > BLOCK_IN || (L.along > -52 && Math.abs(v.speed) < 1))) { c.order = null; this.begin('post', c, v, c.why || []); c.why = null; return; }
     }
     for (const u of this.units) {
+      if (u.mode === 'fine' && wanted && idle && u.d < CHASE_CAR && pol.canSee(u.car, at)) { this.pursue(u); continue; }
       if (u.mode !== 'roam') continue;
       if (wanted) { if (u.d < CHASE_CAR && idle && pol.canSee(u.car, at)) this.pursue(u); continue; }
       if (u.d > 120) { u.met = false; continue; }
       if (u.met || !v || !idle || exempt(v) || u.d > MEET || !pol.canSee(u.car, at)) continue;
       u.met = true;
-      if (!this.cool && this.ticket()) { this.halt(u, v); return; }
+      if (!this.cool && this.ticket('roam')) { this.halt(u, v); return; }
     }
   }
 
+  /** Comincia una fermata; why = infrazioni viste: [{ kind, kmh, lim }]. */
+  begin(kind, unit, v, why, t = 0) {
+    this.stop = { kind, unit, v, t, still: 0, state: 'halt', why, bound: this.game.plates.missing(v) && this.game.plates.bound(v) };
+  }
+
+  /**
+   * Infrazione appena commessa (roadwatch.js): se una pattuglia o un agente di un posto di blocco ti ha visto ti ferma.
+   * Ritorna true se ci pensa lui.
+   */
+  notice(kind, v, data = {}) {
+    const g = this.game, pol = g.police, s = this.stop, w = { kind, ...data };
+    if (s) {
+      // Ti stanno già fermando: anche questa finisce nel verbale
+      if (s.v !== v || s.state !== 'halt' || kind === 'speed' || s.why.length > 2 || s.why.some((q) => q.kind === kind)) return false;
+      s.why.push(w);
+      return true;
+    }
+    if (pol.stars || this.calm || g.driving !== v || g.transitioning || g.action || g.knockdown || exempt(v) || (kind === 'plate' && this.excused(v))) return false;
+    const p = v.body.position, at = { x: p.x, y: p.y, z: p.z }, far = INFRACTIONS[kind].see;
+    for (const u of this.units) if (u.mode === 'roam' && u.d < far && pol.canSee(u.car, at)) { this.halt(u, v, [w]); return true; }
+    // Chi sta al posto di blocco guarda proprio i mezzi che arrivano: targa e fari li nota da più lontano
+    const post = Math.max(far, LOOKOUT);
+    for (const c of this.posts.values()) {
+      if (c.gone || c.busy || !c.officers.some((o) => !o.fall && dist(o.pos, at) < post && pol.officerSees(o, at))) continue;
+      if (c.order === 'halt') { c.why = [...(c.why || []).filter((q) => q.kind !== kind), w]; return true; }
+      // Se devi ancora arrivare davanti all'agente alza la paletta, altrimenti salgono in macchina e ti seguono
+      const L = c.locate(p);
+      if (this.inLane(c, L, v) && L.along > -74 && L.along < -20 && Math.abs(v.speed) < 30) {
+        c.met = true;
+        c.order = c.signal = 'halt';
+        c.why = [w];
+        audio.whistle(0.9);
+        g.toast(this.seen(c.force, kind), 4200);
+      } else this.board(c, v, [w]);
+      return true;
+    }
+    return false;
+  }
+
+  /** Avviso di chi ti ha visto. */
+  seen(force, kind) { return `🚨 ${INFRACTIONS[kind].name}: ${force === 'carabinieri' ? 'i Carabinieri ti hanno visto' : 'la Polizia ti ha visto'}. Fermati entro ${HALT} secondi!`; }
+
+  /** Per la targa mancante hai già il verbale, o gli agenti ti hanno creduto: per qualche ora non ti fermano di nuovo per questo. */
+  excused(v) { const t = this.game.state.patrol.slip[v.uid]; return t !== undefined && this.game.day * 24 + this.game.hour < t; }
+  excuse(v, hours) { this.game.state.patrol.slip[v.uid] = Math.round((this.game.day * 24 + this.game.hour + hours) * 10) / 10; }
+
+  /** Dal posto di blocco: gli agenti corrono in macchina e ti vengono dietro con la sirena (il tempo per fermarti è lo stesso). */
+  board(c, v, why, t = 0) {
+    const u = { car: c.car, force: c.force, guest: null, mode: 'board', officer: null, d: 0, met: true, awayT: 0, t: 0 };
+    c.order = c.why = null;
+    c.car.sirenOn = true;
+    c.car.lightBar.slow = false;
+    this.begin('patrol', u, v, why, t);
+    audio.siren(HALT);
+    this.game.toast(why.length ? this.seen(c.force, why[0].kind) : c.force === 'carabinieri' ? '🚨 I Carabinieri salgono in macchina e ti vengono dietro: fermati subito!' : '🚨 La Polizia sale in macchina e ti viene dietro: fermati subito!', 4200);
+    c.scramble((car) => {
+      if (this.game.disposed) return;
+      if (this.game.police.stars) { this.adopt(car); return; }
+      wake(car);
+      this.units.push(u);
+      u.mode = this.stop && this.stop.unit === u ? 'stop' : 'leave';
+      u.t = 0.5;
+    });
+  }
+
   /** La pattuglia esce dal traffico, accende tutto e ti si mette dietro. */
-  halt(u, v) {
+  halt(u, v, why = []) {
     const g = this.game;
-    g.traffic.removeGuest(u.guest);
-    u.guest = null;
-    wake(u.car);
-    this.unpark(u.car);
+    this.leaveTraffic(u);
     u.car.sirenOn = true;
     u.car.lightBar.slow = false;
     u.mode = 'stop';
-    this.stop = { kind: 'patrol', unit: u, v, t: 0, limit: HALT_PATROL, still: 0, fast: 0, state: 'halt' };
-    audio.siren(3);
-    g.toast(u.force === 'carabinieri' ? '🚔 I Carabinieri ti fanno segno di accostare: fermati a destra.' : '🚔 La Polizia ti fa segno di accostare: fermati a destra.', 4200);
+    this.begin('patrol', u, v, why);
+    audio.siren(why.length ? HALT : 5);
+    g.toast(why.length ? this.seen(u.force, why[0].kind) : u.force === 'carabinieri' ? '🚔 I Carabinieri ti fanno segno di accostare: fermati a destra.' : '🚔 La Polizia ti fa segno di accostare: fermati a destra.', 4200);
   }
 
   /* ---------- Fermata ---------- */
@@ -328,28 +476,24 @@ export class PatrolService {
     if (g.police.stars && !g.transitioning) { if (u.officer && u.officer.fall) this.flee('hurt'); else this.join(s); return; }
     if (g.transitioning || g.knockdown) return; // dissolvenza o caduta: si aspetta (arresto e ricovero chiamano reset)
     if (!here && g.driving) { this.flee('fled'); return; }
-    const pos = here ? v.body.position : g.player.feet, car = u.car, patrol = s.kind === 'patrol';
+    const pos = here ? v.body.position : g.player.feet, car = u.car, patrol = s.kind === 'patrol', rolling = u.mode !== 'board';
     const d = patrol ? dist(car.body.position, pos) : dist(u, pos);
-    if (patrol && s.state !== 'check') this.follow(u, v, pos, dt);
-    else if (patrol) car.update(dt, BRAKE);
+    if (patrol && rolling) { if (s.state === 'check') car.update(dt, BRAKE); else this.follow(u, v, pos, dt); }
     if (s.state === 'check') return; // se ne occupa roadcheck.js
     s.t += dt;
     const speed = Math.abs(v.speed);
     s.still = speed < 0.7 ? s.still + dt : 0;
-    s.fast = speed > 19 && d > 28 ? s.fast + dt : Math.max(0, s.fast - dt);
     if (s.state === 'halt') {
-      const near = patrol || d < 38;
-      if (s.still > 0.5 && near) {
+      if (s.still > 0.5 && (patrol || d < 54)) {
         if (patrol) { s.state = 'pull'; s.pullT = 0; } else this.inspect(s, u.officer, []);
-        return;
-      }
-      if (s.t > s.limit || s.fast > 3.5 || (patrol ? d > 125 : d > 64 || u.locate(pos).along > 40)) this.flee('fled');
+      } else if (!patrol && speed > 3 && (u.locate(pos).along > 17 || d > 60)) this.board(u, v, s.why, s.t); // hai tirato dritto
+      else if (s.t > HALT && (speed > 3.5 || s.t > HALT + GRACE)) this.flee('fled'); // tempo scaduto: stelle e inseguimento
       return;
     }
     // Fermo: la pattuglia si ferma dietro e il capopattuglia scende dal lato del marciapiede
-    if (speed > 2.5) { s.state = 'halt'; s.t = Math.min(s.t, s.limit - 9); return; }
+    if (speed > 2.5) { s.state = 'halt'; s.t = Math.max(s.t, HALT - 5); return; }
     s.pullT += dt;
-    if ((Math.abs(car.speed) < 0.6 && d < 20) || (s.pullT > 9 && d < 45)) {
+    if (rolling && ((Math.abs(car.speed) < 0.6 && d < 20) || (s.pullT > 9 && d < 45))) {
       const door = this.door(car);
       u.officer = new RoadOfficer(g, u.force, { ...door, facing: car.heading, vest: false });
       showCrew(car, true, false);
@@ -359,7 +503,7 @@ export class PatrolService {
       // Non riesce ad arrivare (strada bloccata): ti lascia andare
       this.stop = null;
       g.toast('👮 La pattuglia ha un\'altra chiamata: puoi ripartire.', 3000);
-      u.mode = 'leave';
+      if (rolling) u.mode = 'leave';
       u.t = 0.5;
     }
   }
@@ -381,7 +525,7 @@ export class PatrolService {
     s.state = 'check';
     if (s.kind === 'post') { s.unit.busy = true; s.unit.signal = null; cars = [s.unit.car]; }
     if (s.kind === 'patrol') s.unit.car.lightBar.slow = true;
-    this.check.begin(s.v, { force: s.unit.force, officer, cars, onEnd: (r) => this.checked(s, r) });
+    this.check.begin(s.v, { force: s.unit.force, officer, cars, why: s.why, bound: s.bound, onEnd: (r) => this.checked(s, r) });
   }
 
   checked(s, r) {
@@ -390,6 +534,7 @@ export class PatrolService {
     this.stop = null;
     this.last = s;
     this.cool = COOL;
+    this.calm = CALM;
     if (s.kind === 'post') s.unit.resume(s.v);
     else this.aboard(s.unit, s.v, () => { s.unit.mode = 'leave'; s.unit.t = 1.4; });
   }
@@ -438,14 +583,14 @@ export class PatrolService {
 
   /** Il posto di blocco o la pattuglia della fermata s parte all'inseguimento. */
   give(s) {
-    if (s.kind === 'post') { s.unit.busy = false; s.unit.scramble((car) => this.adopt(car)); } else this.pursue(s.unit);
+    if (s.kind === 'post') { s.unit.busy = false; s.unit.scramble((car) => this.adopt(car)); } else if (s.unit.mode !== 'board') this.pursue(s.unit); // chi sta ancora salendo parte da solo (board)
   }
 
   /** Una pattuglia (con l'agente a terra che risale di corsa) parte all'inseguimento. */
   pursue(u) {
-    const g = this.game;
-    if (u.guest) { g.traffic.removeGuest(u.guest); u.guest = null; wake(u.car); this.unpark(u.car); }
+    if (u.guest) this.leaveTraffic(u);
     u.mode = 'chase';
+    u.job = null;
     u.car.sirenOn = true;
     u.car.lightBar.slow = false;
     if (u.officer && u.officer.fall) this.launch(u); else this.aboard(u, null, () => this.launch(u), true);
@@ -478,7 +623,8 @@ export class PatrolService {
     this.stop = null;
     this.check.cancel();
     this.cool = COOL;
-    for (const c of this.posts.values()) { if (!c.gone) c.resume(null, true); c.order = null; }
+    this.calm = CALM;
+    for (const c of this.posts.values()) { if (!c.gone) c.resume(null, true); c.order = c.why = null; }
     for (const u of this.units) if (u.mode !== 'roam') this.deploy(u);
     for (const o of this.behind) o.dispose();
     this.behind = [];
@@ -489,14 +635,18 @@ export class PatrolService {
   updateHud() {
     const s = this.stop;
     let text = null, k = null;
-    if (s && s.state === 'halt') { text = s.kind === 'post' ? 'Fermati al posto di blocco' : 'Accosta e fermati'; k = 1 - s.t / s.limit; } else if (s && (s.state === 'pull' || this.check.coming)) text = 'Resta a bordo: arriva l\'agente';
+    if (s && s.state === 'halt') { text = s.kind === 'post' ? 'Fermati al posto di blocco' : 'Accosta e fermati'; k = 1 - s.t / HALT; } else if (s && (s.state === 'pull' || this.check.coming)) text = 'Resta a bordo: arriva l\'agente';
+    else if (!s) for (const c of this.posts.values()) if (c.order === 'halt') text = 'Paletta alzata: accosta e fermati';
     if (text !== this.shown) {
       this.shown = text;
       this.el.box.classList.toggle('hidden', !text);
       this.el.box.classList.toggle('timed', k !== null);
       if (text) this.el.text.textContent = text;
     }
-    if (k !== null) this.el.bar.style.width = `${Math.round(clamp(k, 0, 1) * 100)}%`;
+    if (k === null) return;
+    this.el.bar.style.width = `${Math.round(clamp(k, 0, 1) * 100)}%`;
+    const n = String(Math.max(0, Math.ceil(HALT - s.t)));
+    if (n !== this.el.num.textContent) this.el.num.textContent = n;
   }
 
   /* ---------- Per gli altri servizi ---------- */
@@ -555,7 +705,9 @@ export class PatrolService {
   }
 
   setVisible(v) {
+    const back = v && !this.visible;
     this.visible = v;
+    if (back) this.outdoors();
     for (const c of this.posts.values()) c.setVisible(v);
     for (const u of this.units) { u.car.mesh.visible = v; if (u.officer) u.officer.setVisible(v); }
     for (const o of this.behind) o.setVisible(v);

@@ -39,7 +39,7 @@ const LITRES_CAT = { cibo: 0.6, medicinali: 0.3, illegali: 0.1, attrezzi: 0.5, a
 const LONG = 'Troppo lunga: in valigia non ci sta.', BIG = 'Troppo grande: in valigia non ci sta.';
 const CASE_NO = { motosega: LONG, mazza: LONG, trofeo_oro: BIG, trofeo_argento: BIG, trofeo_bronzo: BIG, tanica: 'La benzina in valigia è pericolosa: portala a mano.' };
 /** Oggetti che restano sempre con te. */
-const NEVER = new Set(['telefono', 'portafoglio', 'contanti', 'valigia', 'chiave_hotel', 'biglietto_treno', 'biglietto_aereo', 'carta_imbarco', 'biglietto_visita', 'passaporto', 'cert_residenza', 'cert_famiglia', 'cert_nascita', 'polizza']);
+const NEVER = new Set(['telefono', 'portafoglio', 'contanti', 'valigia', 'chiave_hotel', 'biglietto_treno', 'biglietto_aereo', 'carta_imbarco', 'biglietto_visita', 'passaporto', 'cert_residenza', 'cert_famiglia', 'cert_nascita', 'polizza', 'targa', 'multa']);
 
 /** L'oggetto si può riporre (in un cassetto o, se ci sta, in valigia). */
 export function storable(id) { const it = ITEMS[id]; return !!it && !NEVER.has(id) && !it.inWallet; }

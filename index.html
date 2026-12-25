@@ -436,7 +436,7 @@
       <!-- Testimoni di un reato: chi ti ha visto sta chiamando la polizia -->
       <div class="hud-witness hidden" id="hud-witness" aria-live="polite"><i aria-hidden="true">👁</i><span id="hud-witness-t"></span><b class="hw-bar"><u id="hud-witness-bar"></u></b></div>
       <!-- Pattuglia o posto di blocco: fermati (con il tempo che resta) o aspetta l'agente (patrols.js) -->
-      <div class="hud-patrol hidden" id="hud-patrol" aria-live="polite"><i aria-hidden="true"></i><span id="hud-patrol-t"></span><b class="hw-bar"><u id="hud-patrol-bar"></u></b></div>
+      <div class="hud-patrol hidden" id="hud-patrol" aria-live="polite"><i aria-hidden="true"></i><span id="hud-patrol-t"></span><b class="hp-num" id="hud-patrol-n" data-notr></b><b class="hw-bar"><u id="hud-patrol-bar"></u></b></div>
       <!-- Numero preso al Comune: persone davanti e sportello che chiama -->
       <div class="hud-queue hidden" id="hud-queue" aria-live="polite"><b id="hud-queue-n" data-notr></b><span id="hud-queue-t"></span><b class="hw-bar"><u id="hud-queue-bar"></u></b></div>
     </div>
@@ -457,7 +457,7 @@
     <div class="hud-vitals">
       <div class="hud-speed hidden" id="hud-speed">
         <div class="hud-gear hidden" id="hud-gear"><small id="hud-gear-mode">AUTO</small><b id="hud-gear-v">1</b><div class="hud-rpm-track"><i id="hud-rpm"></i></div></div>
-        <b id="hud-speed-v">0</b><span id="hud-speed-unit">km/h</span><em class="hud-beam hidden" id="hud-beam" title="Abbaglianti">◉ ABB</em><em class="hud-blink hidden" id="hud-blink" title="Frecce"><i class="bl">◀</i><i class="br">▶</i></em><small id="hud-speed-name"></small>
+        <b id="hud-speed-v">0</b><span id="hud-speed-unit">km/h</span><em class="hud-beam hidden" id="hud-beam" title="Fari"><svg viewBox="0 0 30 20" aria-hidden="true"><path d="M17 2.5c6 0 9.5 3.2 9.5 7.5s-3.5 7.5-9.5 7.5c-1.9 0-2.4-1.7-2.4-7.5S15.1 2.5 17 2.5z"/><path class="ray-low" d="M11.3 3.6 3 6.2M10.7 8 3 10.5M10.7 12.3 3 14.8M11.3 16.5 3 19"/><path class="ray-high" d="M11.3 3.8H3M10.7 7.9H3M10.7 12.1H3M11.3 16.2H3"/></svg></em><em class="hud-blink hidden" id="hud-blink" title="Frecce"><i class="bl">◀</i><i class="br">▶</i></em><small id="hud-speed-name"></small>
         <div class="veh-health"><span>🔧</span><div class="veh-track"><i id="hud-veh-bar"></i></div><b id="hud-veh-v">100%</b></div>
         <div class="veh-fuel" id="hud-fuel" title="Benzina"><span>⛽</span><div class="fuel-track"><i id="hud-fuel-bar"></i><em></em><em></em><em></em></div><b id="hud-fuel-v">100%</b></div>
       </div>

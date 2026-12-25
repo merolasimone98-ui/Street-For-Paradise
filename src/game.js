@@ -58,6 +58,7 @@ import { BASILICAS } from './basilicadata.js';
 import { VisitService } from './visits.js';
 import { TownHallService } from './townhall.js';
 import { InsuranceService } from './insurance.js';
+import { PlateService } from './plates.js';
 import { FamilyGraves } from './familygraves.js';
 import { FLOOD } from './floodlight.js';
 import { BEACON } from './policecar.js';
@@ -74,11 +75,15 @@ import { HotelWindows } from './portal.js';
 import { mpPanel, mpChat } from './mpui.js';
 import { compareText } from './i18n.js';
 import { FuelService } from './fuel.js';
+import { HeadBeams, LIGHT_NAMES } from './headlights.js';
 import { TouchControls } from './touch.js';
 import { HotelService, hotelRoom, floorName } from './hotel.js';
 import { ShowroomService, SHOWROOM_TYPES } from './showroom.js';
 import { DmvService } from './dmv.js';
 import { PatrolService } from './patrols.js';
+import { RoadWatch } from './roadwatch.js';
+import { FineService } from './fines.js';
+import { PostService } from './post.js';
 import { UsedMarket } from './usedmarket.js';
 import { TowService } from './towtruck.js';
 import { NavService } from './navigator.js';
@@ -225,6 +230,7 @@ export class Game {
     this.vehicles.homeCity = this.homeCity.id;
     // Da ospite i tuoi veicoli restano nella tua città; quelli comprati qui finiscono nel tuo garage di casa
     this.vehicles.guestMode = this.guest;
+    this.vehicles.plates = this.state.plates; // veicoli con la targa ancora da montare (plates.js)
     this.vehicles.spawnParked(this.world.parkingSpots, rng);
     if (this.world.style.taxi) {
       for (const v of this.vehicles.list.filter((x) => !x.spec.ride).slice(0, 5)) v.mesh.traverse((o) => { if (o.isMesh && o.material.clearcoat !== undefined && o.material.opacity === 1) o.material.color.set(this.world.style.taxi); });
@@ -249,9 +255,10 @@ export class Game {
     this.traffic = new TrafficManager(this, seededRandom((seed ^ 0x7a11c) >>> 0), gfx.crowd.cars);
     this.fleet.warm(TrafficManager.models);
     this.npcs.join(this); // passanti: folla leggera attorno a te (passersby.js, folk.js)
-    // Guida: radio (−1 = spenta), abbaglianti, clacson, caduta dalla moto
+    // Guida: radio (−1 = spenta), fari (null = automatici: anabbaglianti di notte), clacson, caduta dalla moto
     this.radioIdx = -1;
-    this.highBeam = false;
+    this.lightMode = null;
+    this.viewBack = null; // visuale da ritrovare uscendo dalla prima persona con [V]
     this.beamCheckT = 0;
     this.knockdown = null;
     // Ospedale (barella, ricovero, conto), spacciatori nei vicoli, effetto delle sostanze
@@ -291,8 +298,11 @@ export class Game {
     this.flights = new FlightService(this);
     this.visits = new VisitService(this); // biglietto e orari dei monumenti sacri
     this.townhall = new TownHallService(this); // sportelli del Comune: numeri, coda, documenti
+    this.plates = new PlateService(this); // targhe: agenzia, inventario o cruscotto, montaggio in officina
     this.insurance = new InsuranceService(this); // Agenzia Assicurativa, polizze e certificato nel cruscotto [O]
+    this.roadwatch = new RoadWatch(this); // infrazioni stradali viste da agenti e automobilisti
     this.patrols = new PatrolService(this); // pattuglie e posti di blocco di Polizia e Carabinieri
+    this.fines = new FineService(this); // autovelox, divieti di sosta e bigliettini sul veicolo
     this.market = new UsedMarket(this); // PassaMano: vendita dell'usato dal telefono (crea anche this.phonecam)
     this.graves = new FamilyGraves(this); // cimitero: tombe di mamma e papà e dei nonni
     this.player.updateHeld(this.state.equipped);
@@ -1070,6 +1080,8 @@ export class Game {
       this.taxi.update(dt);
       this.petrol.update(dt);
       this.dmv.update(dt);
+      this.roadwatch.update(dt);
+      this.fines.update(dt);
       this.patrols.update(dt);
       this.tow.update(dt);
       this.checkRedLight(dt);
@@ -1127,6 +1139,7 @@ export class Game {
     if (!this.locked && !this.touch.active && !this.phonecam.active && this.lockBlockingUis() === 0 && !this.transitioning && this.el.ctp.classList.contains('hidden')) {
       this.showClickToPlay('Clicca per riprendere', '');
     }
+    this.keyV = this.passenger.active && this.input.consumePressed('KeyV'); // da passeggero la legge la camera qui sotto
     const mouse = look ? this.input.consumeMouse() : { dx: 0, dy: 0, wheel: 0 };
     if (!look) this.input.consumeMouse();
     this.input.endFrame();
@@ -1179,14 +1192,16 @@ export class Game {
     this.hints.update(running ? dt : 0);
     this.escMenu.update(dt);
 
-    // Camera (terza o prima persona; in auto la prima persona mostra l'abitacolo)
+    // Camera (terza o prima persona; in auto la prima persona mostra l'abitacolo, in sella manubrio e strada)
     let focus = this.player.feet;
     const carFP = !!(this.driving && this.driving.cockpit && !this.driving.spec.ride);
+    const pv = !this.driving && this.passenger.active ? this.passenger.vehicle : null;
+    const saddle = this.driving && this.driving.spec.ride ? this.driving : pv && pv.spec.ride ? pv : null;
     const friendTaxi = this.taxiRide.active ? this.taxiRide.vehicle : null;
     const inTaxi = !!(this.taxi.car && (this.taxi.riding || this.taxi.state === 'boarded')) || !!friendTaxi;
     // Seduti al PC dell'aula del quiz: prima persona sugli occhi del personaggio (rotellina disattivata)
     const pcSeat = !!(this.musicQuiz && this.musicQuiz.fpActive);
-    this.rig.allowFirstPerson = (!this.driving && this.player.pose === 'auto') || carFP || inTaxi || pcSeat;
+    this.rig.allowFirstPerson = (!this.driving && this.player.pose === 'auto') || carFP || !!saddle || !!(pv && pv.cockpit) || inTaxi || pcSeat;
     let eyeOverride = null;
     if (pcSeat) {
       this.rig.firstPerson = true;
@@ -1202,12 +1217,8 @@ export class Game {
     } else if (this.driving) {
       const vp = this.driving.position;
       focus = new THREE.Vector3(vp.x, vp.y, vp.z);
-      if (carFP && this.rig.fpBlend > 0.02) {
-        // Occhi del conducente sul sedile regolato per lui (abitacolo sospeso: segue beccheggio e rollio)
-        const v = this.driving;
-        const fit = v.fitDriver(this.player.mesh);
-        v.mesh.updateMatrixWorld(true);
-        focus = v.cabin.localToWorld((fit ? fit.eye : v.cockpit.eye).clone());
+      if ((carFP || saddle) && this.rig.fpBlend > 0.02) {
+        focus = this.seatEye(this.driving);
         eyeOverride = 0;
       }
       this.driving.speedUnit = this.settings.speedUnit;
@@ -1220,10 +1231,12 @@ export class Game {
         if (d < -Math.PI) d += Math.PI * 2;
         this.rig.yaw += d * Math.min(1, dt * 2.5);
       }
-    } else if (this.passenger.active && this.passenger.vehicle) {
-      // Passeggero: la camera segue il mezzo dell'amico e, senza muovere il mouse, si rimette dietro
-      const pv = this.passenger.vehicle;
+    } else if (pv) {
+      // Passeggero: la camera segue il mezzo dell'amico e, senza muovere il mouse, si rimette dietro ([V] = prima persona)
+      if (control && this.keyV) this.toggleView();
       focus = pv.mesh.position.clone();
+      if (this.rig.fpBlend > 0.02) { focus = this.seatEye(pv, this.passenger.ride.s); eyeOverride = 0; }
+      pv.updateCockpit(!pv.spec.ride && this.rig.fpBlend > 0.3);
       this.mouseIdle = mouse.dx || mouse.dy ? 0 : this.mouseIdle + dt;
       if (this.mouseIdle > 1.2 && Math.abs(pv.speed) > 2) {
         let d = (pv.heading + (pv.speed < 0 ? 0 : Math.PI) - this.rig.yaw) % (Math.PI * 2);
@@ -1243,10 +1256,14 @@ export class Game {
     this.rig.aim = !!this.player.aiming;
     this.phonecam.look(mouse);
     this.rig.update(dt, mouse, focus, eye);
+    // In sella, in prima persona, l'orizzonte si inclina un po' con la piega (la testa resta più dritta della moto)
+    if (saddle && this.rig.fpBlend > 0.02 && !saddle.fallen) this.camera.rotateZ(-saddle.lean * 0.5 * this.rig.fpBlend * -Math.cos(this.rig.yaw - saddle.heading));
     // Gare, premiazioni e lezioni guidano la camera (inquadrature cinematografiche)
     if (this.cameraOverride) this.cameraOverride(dt, this.camera);
     // Zoom della mira; un'inquadratura cinematografica può stringere il campo visivo (teleobiettivo: cameraOverride.fov)
-    const fov = (this.phonecam.fov || (this.cameraOverride && this.cameraOverride.fov) || this.settings.fov) * (1 - 0.3 * (this.rig.aimBlend || 0));
+    // In sella, in prima persona, il campo è un po' più ampio: strada e manubrio insieme
+    const wide = saddle ? 10 * this.rig.fpBlend : 0;
+    const fov = (this.phonecam.fov || (this.cameraOverride && this.cameraOverride.fov) || this.settings.fov + wide) * (1 - 0.3 * (this.rig.aimBlend || 0));
     if (Math.abs(this.camera.fov - fov) > 0.05) {
       this.camera.fov = fov;
       this.camera.updateProjectionMatrix();
@@ -1270,7 +1287,7 @@ export class Game {
     // Guardando da vicino il portafoglio o la valigia gli occhi si abituano: di notte si vede comunque ciò che hai davanti
     const adapt = this.interior ? 1 : 1 + Math.max(this.wallet.view * (0.2 + 1.7 * light.night), this.storage.view * 1.5 * light.night, this.phonecam.night(light.night) - 1);
     this.renderer.toneMappingExposure += (this.dayCycle.exposure * adapt - this.renderer.toneMappingExposure) * Math.min(1, dt * 2);
-    this.updateHeadlights(light.night);
+    this.updateHeadlights(light.night, dt);
     // Traffico lontano e auto in sosta: istanze scelte per distanza e inquadratura, con la camera già al suo posto
     if (!this.interior && !this.paradise) {
       this.fleet.begin(this.camera, null, light.night);
@@ -1305,7 +1322,7 @@ export class Game {
       balance: this.driving && this.driving.motorTwoWheel
         ? { wheelie: this.driving.wheelie, stoppie: this.driving.stoppie, wLimit: this.driving.kind === 'moto' ? 1.12 : 0.98, sLimit: 0.82 }
         : null,
-      highBeam: !!(this.driving && this.highBeam),
+      lights: this.driving ? this.lightLevel() : 0,
       blink: this.driving && this.driving.indicator ? {
         mode: this.driving.indicator,
         l: this.driving.blinkLit && (this.driving.indicator === -1 || this.driving.indicator === 2),
@@ -1568,7 +1585,7 @@ export class Game {
     this.witness.crime(PENALTIES.runOverStars, 'Investimento di un passante', { pos: { x: p.x, y: n.pos.y, z: p.z }, noise: RUNOVER_NOISE, victim: n });
   }
 
-  /** Clacson, abbaglianti e radio del veicolo guidato. */
+  /** Clacson, cruscotto, fari, visuale, frecce e radio del veicolo guidato. */
   updateVehicleExtras(dt, control) {
     const v = this.driving;
     // Campanello per bici e monopattini, trombetta per motorini e quad, clacson per moto e auto
@@ -1586,13 +1603,15 @@ export class Game {
     } else if (this.hornOn) this.hornOff();
     // Vano nel cruscotto [O]: certificato di assicurazione da riporre, leggere o mostrare agli agenti
     if (control && this.input.consumePressed('KeyO')) this.insurance.pressO();
-    // Abbaglianti [T]
+    // Fari [T]: spenti → anabbaglianti → abbaglianti. Finché non li tocchi sono automatici (anabbaglianti di notte).
     if (control && this.input.consumePressed('KeyT')) {
-      this.highBeam = !this.highBeam;
+      this.lightMode = (this.lightLevel() + 1) % 3;
       audio.click();
-      this.toast(this.highBeam ? '💡 Abbaglianti accesi' : '💡 Abbaglianti spenti', 1200);
+      this.toast(LIGHT_NAMES[this.lightMode], 1200);
     }
-    if (this.highBeam) {
+    // Prima persona [V] e ritorno alla visuale di prima
+    if (control && this.input.consumePressed('KeyV')) this.toggleView();
+    if (this.lightLevel() === 2) {
       this.beamCheckT -= dt;
       if (this.beamCheckT <= 0) {
         this.beamCheckT = 0.5;
@@ -1637,6 +1656,44 @@ export class Game {
       this.radioIdx = this.radioIdx + 1 >= RADIO_STATIONS.length ? -1 : this.radioIdx + 1;
       this.applyRadio(v, true);
     }
+  }
+
+  /** Fari del mezzo che guidi: 0 spenti, 1 anabbaglianti, 2 abbaglianti. */
+  lightLevel() {
+    return this.lightMode ?? ((this.lastNight || 0) > 0.3 ? 1 : 0);
+  }
+
+  /** [V] alla guida (o da passeggero): prima persona, e di nuovo la visuale di prima con la stessa distanza. */
+  toggleView() {
+    const r = this.rig, v = this.driving || (this.passenger.active && this.passenger.vehicle);
+    if (!v || !r.allowFirstPerson) return;
+    if (r.firstPerson) {
+      const b = this.viewBack;
+      r.firstPerson = false;
+      r.targetDist = b ? b.dist : v.spec.ride ? 4.8 : 7.5;
+      r.pitch = b ? b.pitch : 0.22;
+      r.dist = 0.4;
+    } else {
+      this.viewBack = { dist: r.targetDist, pitch: r.pitch };
+      r.firstPerson = true;
+      r.pitch = !v.spec.ride ? 0.03 : v.motorTwoWheel || v.spec.wide ? 0.27 : 0.4; // in sella lo sguardo tiene dentro anche manubrio e mani
+      r.yaw = v.heading + Math.PI; // si parte guardando la strada
+    }
+    audio.click();
+  }
+
+  /** Occhi di chi sta sul mezzo: in sella dalla testa vera (segue piega e impennata), in auto dal sedile regolato. */
+  seatEye(v, seat = 0) {
+    const out = new THREE.Vector3();
+    if (v.spec.ride) {
+      // Un filo più indietro degli occhi dove il busto è dritto: così si vedono manubrio e mani
+      const head = this.player.mesh.userData.head, back = v.kind === 'bike' || v.kind === 'kick' ? 0.2 : v.spec.wide ? 0.16 : v.kind === 'moto' ? (v.def.style ? 0.06 : 0.14) : 0.08;
+      head.updateWorldMatrix(true, false);
+      return head.localToWorld(out.set(0, 0.14, 0.1 - back));
+    }
+    const fit = seat ? v.passengerFit(this.player.mesh, seat) : v.fitDriver(this.player.mesh);
+    v.mesh.updateMatrixWorld(true);
+    return v.cabin.localToWorld(out.copy(fit ? fit.eye : v.cockpit.eye));
   }
 
   applyRadio(v, announce = false) {
@@ -1720,13 +1777,14 @@ export class Game {
     let k = 0, speed = 0;
     if (on && !this.interior) {
       const v = this.driving;
-      if (v && v.skid > 0.03) { k = v.skid; speed = Math.hypot(v.speed, v.slip || 0); }
+      // Sgommando il mezzo è quasi fermo: il tono viene dalle ruote che girano a vuoto
+      if (v && v.skid > 0.03) { k = v.skid; speed = Math.max(Math.hypot(v.speed, v.slip || 0), v.burnK * 13); }
       const me = this.mapPosition(); // alla guida: il mezzo, non il corpo del giocatore
       for (const r of this.remotes.vehicleList()) {
         if (!(r.skid > 0.05) || !r.mesh.visible) continue;
         const p = r.body.position;
         const near = r.skid * THREE.MathUtils.clamp(1 - Math.hypot(p.x - me.x, p.z - me.z) / 70, 0, 1);
-        if (near > k) { k = near; speed = Math.abs(r.speed); }
+        if (near > k) { k = near; speed = Math.max(Math.abs(r.speed), r.burnK * 13); }
       }
     }
     if (k < 0.03) k = 0;
@@ -1765,12 +1823,11 @@ export class Game {
     // Pedone investito: in auto cade solo lui; in moto, scooter e bici cadete tutti e due
     const victim = this.checkPedestrianHits(v, dt);
     if (victim) { v.crash = 'pedestrian'; this.bikeCrash(v, victim); return; }
-    // Fari: anabbaglianti di notte, abbaglianti con T, luci di stop in frenata
-    const night = this.lastNight || 0;
-    v.setLights(this.highBeam ? 2 : night > 0.3 ? 1 : 0, (ctl.brake && v.speed > -0.3) || ctl.handbrake);
+    // Fari (T) e luci di stop in frenata
+    v.setLights(this.lightLevel(), (ctl.brake && v.speed > -0.3) || ctl.handbrake);
     this.updateVehicleExtras(dt, control);
     const dead = v.broken || v.fuel === 0; // in panne o a secco il motore non tira
-    audio.engineUpdate(v.uid, dead ? 0 : v.speed, v.spec.maxSpeed, ctl.throttle && !dead, v.gears && !dead ? v.rpm : null);
+    audio.engineUpdate(v.uid, dead ? 0 : v.speed, v.spec.maxSpeed, ctl.throttle && !dead, (v.gears || v.burnK > 0.05) && !dead ? v.rpm : null);
     if (v.impact > 0) {
       // Mezzi da gara: scocca e tuta protettive (spec.damageMul)
       const dmg = (v.impact - 6) * (v.spec.ride ? 5 * this.helmetFactor() : 2.5) * (v.spec.damageMul ?? 1);
@@ -1835,29 +1892,18 @@ export class Game {
   }
 
   /** Fari del veicolo guidato e torcia in mano: una sola SpotLight reale (sempre in scena, intensità 0 di giorno). */
-  updateHeadlights(night) {
+  updateHeadlights(night, dt = 0) {
     if (!this.headlight) {
       this.headlight = new THREE.SpotLight(0xfff1d6, 0, 60, 0.5, 0.45, 1.6);
       this.headlight.position.set(0, -500, 0);
       this.scene.add(this.headlight, this.headlight.target);
+      this.beams = new HeadBeams(this.scene); // forma del fascio, coni nell'aria e riflesso delle lenti (headlights.js)
     }
-    const v = this.driving;
-    const high = !!(v && this.highBeam);
-    const on = v && !this.interior && (night > 0.3 || (high && night > 0.12)) && !v.broken;
-    this.headlight.penumbra = v ? 0.45 : 0.75;
-    if (!on) { this.updateTorch(v ? 0 : night); return; }
-    const h = v.heading;
-    const p = v.body.interpolatedPosition;
-    const front = v.spec.ride ? 0.6 : v.spec.len / 2;
-    // Abbaglianti: fascio più stretto, più lungo e più potente
-    const reach = high ? 48 : 18;
-    this.headlight.distance = high ? 140 : 60;
-    this.headlight.angle = high ? 0.36 : 0.5;
-    this.headlight.position.set(p.x + Math.sin(h) * front, p.y + 0.8, p.z + Math.cos(h) * front);
-    this.headlight.target.position.set(p.x + Math.sin(h) * (front + reach), p.y - (high ? 0.2 : 0.5), p.z + Math.cos(h) * (front + reach));
-    this.headlight.target.updateMatrixWorld();
-    const k = Math.min(1, Math.max(0, night - 0.12) * 3);
-    this.headlight.intensity = (v.spec.ride ? 160 : 260) * (high ? 2.6 : 1) * k;
+    const v = this.interior ? null : this.driving;
+    if (this.beams.update(dt, v, v ? this.lightLevel() : 0, night, this.headlight, this.camera)) return;
+    this.headlight.penumbra = 0.75;
+    this.headlight.decay = 1.6;
+    this.updateTorch(this.driving ? 0 : night);
   }
 
   /** Torcia in mano di notte: il fascio parte dalla parabola e segue la visuale, entro l'ampiezza naturale del polso. */
@@ -2219,6 +2265,7 @@ export class Game {
     if (this.rentals) this.rentals.onNewDay();
     // Avvisi di scadenza: polizze dei veicoli e documenti del Comune
     this.insurance.newDay();
+    this.fines.newDay();
     this.graves.newDay();
     this.townhall.newDay();
     // Aura a zero: penalità di € 1.000 al giorno finché non risali (i contanti possono andare in debito)
@@ -2406,6 +2453,9 @@ export class Game {
           }
         }
       }
+      // Multa lasciata sul parabrezza o sul manubrio di un tuo veicolo
+      const slip = this.fines.near(feet);
+      if (slip) consider(slip.d, this.fines.label(slip.v), () => this.fines.read(slip.v));
       const saw = this.state.equipped === 'motosega';
       // Edicole in città: Madonna illuminata e crocifisso (+1 Aura per ogni preghiera)
       for (const s of this.world.shrines || []) {
@@ -2493,7 +2543,8 @@ export class Game {
     if (!fAction && !this.driving && !this.interior && this.player.grounded) {
       this.passenger.consider(feet, (label, act) => { fLabel = label; fAction = act; });
     }
-    this.hud.setPrompts(eLabel, fLabel);
+    // Durante l'alt o un controllo si resta a bordo: [F] funziona, ma non si suggerisce di scendere
+    this.hud.setPrompts(eLabel, this.driving && this.patrols.stop ? null : fLabel);
     if (eAction && this.input.consumePressed('KeyE')) eAction.act();
     if (fAction && this.input.consumePressed('KeyF')) fAction();
   }
@@ -2515,6 +2566,7 @@ export class Game {
       case 'shop': this.dialogs.shop(it.data.shop); break;
       case 'showroom': if (this.showroom) this.showroom.interact(it); break;
       case 'dmv': if (this.dmv) this.dmv.interact(it); break;
+      case 'post': if (this.post) this.post.interact(it); break;
       case 'bank': this.dialogs.bank(); break;
       case 'atm': this.dialogs.atm(); break;
       case 'wardrobe': this.dialogs.wardrobe(); break;
@@ -3085,6 +3137,8 @@ export class Game {
         if (this.driving === v) this.exitVehicle();
         audio.engineStop(v.uid);
         this.vehicles.remove(v);
+        this.plates.sold(v);
+        this.fines.sold(v);
       }
       aura = 8;
       value = 5000;
@@ -3310,10 +3364,13 @@ export class Game {
    * dall'ingresso dell'ospedale, accostato al marciapiede nel senso di marcia (con i danni che ha: se è in panne
    * lo ripara il meccanico dell'Officina, ovunque sia parcheggiato). Ritorna { name, broken } oppure null.
    */
-  parkAtHospital(v) {
+  parkAtHospital(v) { return this.parkAtDoor(v, this.hospital.door); }
+
+  /** Accosta il veicolo al marciapiede davanti a una porta (ospedale, stazione di Polizia). */
+  parkAtDoor(v, door) {
     if (!v || !this.vehicles.list.includes(v) || v.inGarage) return null;
     if (v.owner !== 'player' && v.owner !== 'stolen') return null; // mezzi da gara, della polizia o del traffico: no
-    const spot = this.hospitalParkingSpot(v);
+    const spot = this.parkingSpotAt(v, door);
     if (!spot) return null;
     if (this.driving === v) this.exitVehicle();
     v.crash = null;
@@ -3322,15 +3379,15 @@ export class Game {
     v.makeDynamic();
     v.teleport(spot.x, spot.z, spot.heading, 0);
     v.settle = 0;
+    this.fines.allow(v);
     v.mesh.visible = !this.interior;
     if (this.lastRide && this.lastRide.v === v) this.lastRide = null;
     this.state.vehicles = this.vehicles.serializeOwned();
     return { name: v.name, broken: v.broken };
   }
 
-  /** Posto libero accanto al marciapiede davanti all'ingresso dell'ospedale (corsia di destra, nel senso di marcia). */
-  hospitalParkingSpot(v) {
-    const door = this.hospital.door;
+  /** Posto libero accanto al marciapiede davanti a una porta (corsia di destra, nel senso di marcia). */
+  parkingSpotAt(v, door) {
     if (!door) return null;
     const nx = door.nx || 0, nz = door.nz || 0;
     // Asse della strada davanti alla porta: la linea della griglia oltre l'isolato, nella direzione della facciata
@@ -3346,10 +3403,10 @@ export class Game {
     }
     const heading = Math.atan2(-nz, nx); // corsia vicina al marciapiede: senso di marcia con il marciapiede a destra
     const along = { x: Math.sin(heading), z: Math.cos(heading) };
-    const others = [...this.vehicles.list, ...this.police.cars];
+    const others = [...this.vehicles.list, ...this.police.cars].filter((o) => o !== v && o.active).map((o) => o.body.position).concat(this.world.parkedDecor || []);
     for (const k of [0, 6.5, -6.5, 13, -13, 19.5, -19.5]) {
       const px = x + along.x * k, pz = z + along.z * k;
-      const busy = others.some((o) => o !== v && o.active && Math.hypot(o.body.position.x - px, o.body.position.z - pz) < 4.2);
+      const busy = others.some((o) => Math.hypot(o.x - px, o.z - pz) < 4.2);
       if (!busy) return { x: px, z: pz, heading };
     }
     return { x, z, heading };
@@ -3386,11 +3443,7 @@ export class Game {
     if (this.transitioning) return;
     this.meal.stop();
     const fled = this.police.fled;
-    const v = this.driving;
-    if (v) {
-      this.exitVehicle();
-      if (v.owner === 'stolen') { v.owner = 'npc'; this.state.vehicles = this.vehicles.serializeOwned(); }
-    }
+    if (this.driving) this.exitVehicle(); // il veicolo lo sistema arrest(): il tuo davanti alla centrale, quello rubato torna al proprietario
     if (this.passenger.active) this.passenger.leave('silent'); // passeggero di un amico: giù dal mezzo
     if (this.taxiRide.active) this.taxiRide.leave('silent'); // nel taxi di un amico: giù dal taxi
     const fine = fled ? PENALTIES.fleeFine : Math.min(this.state.cash, SERVICE_PRICES.bustedFine * Math.max(1, this.police.stars));
@@ -3432,6 +3485,7 @@ export class Game {
     this.driving = v;
     v.occupied = true;
     v.fallen = false; // rialza la moto caduta
+    this.fines.boarded(v); // la multa sul parabrezza la prendi salendo
     v.makeDynamic();
     if (!v.spec.ride && this.radioIdx >= 0) this.applyRadio(v);
     this.player.setPhysicsEnabled(false);
@@ -3445,6 +3499,7 @@ export class Game {
     this.rig.targetDist = tight ? 4.5 : v.spec.ride ? 4.8 : 7.5;
     this.rig.height = v.spec.ride ? 1.6 : 1.3;
     this.rig.yaw = v.heading + Math.PI;
+    this.viewBack = null;
     this.player.aiming = false;
     v.setIndicator(0);
     this.placeRider();
@@ -3509,7 +3564,7 @@ export class Game {
     v.setLights(0, false);
     v.setCabinReveal(0);
     this.cabinReveal = 0;
-    this.highBeam = false;
+    this.lightMode = null;
     this.player.pedalPhase = null;
     this.player.rideSteer = 0;
     this.player.phoneFront = false;
@@ -3549,6 +3604,7 @@ export class Game {
       const v = this.vehicles.add({ model, color, x: -9000, z: -9000, heading: 0, owner: 'player', uid: opts.uid || undefined });
       this.state.changeHappiness(10, `Nuovo veicolo: ${v.name}`);
       this.insurance.bought(v);
+      this.plates.bought(v); // nuovo di fabbrica: è ancora senza targa
       // Consegna nel garage fisico di casa (box libero); se è pieno, in strada davanti alla serranda
       if (this.garage.door && this.garage.store(v)) {
         this.toast(`${v.name} consegnata nel garage di casa (box ${v.bay + 1}). Entra dalla serranda accanto alla porta di casa (G sulla mappa).`, 4600);
@@ -3912,6 +3968,7 @@ export class Game {
     if (this.basilica) { this.basilica.dispose(); this.basilica = null; }
     if (this.hotelSvc) { this.hotelSvc.dispose(); this.hotelSvc = null; }
     if (this.showroom) { this.showroom.dispose(); this.showroom = null; }
+    if (this.post) { this.post.dispose(); this.post = null; }
     this.cameraOverride = null;
     this.player.workState = null;
     if (this.player.pose !== 'auto') { this.player.setPose('auto'); this.player.setPhysicsEnabled(true); }
@@ -3926,12 +3983,25 @@ export class Game {
     this.player.setPosition(spot.x, 0.2 + spot.y, spot.z, spot.facing);
   }
 
-  /** In prigione fino alle 8 del mattino, dopo `days` giorni (1 = una notte). */
+  /** Il veicolo che stavi usando quando ti arrestano: alla guida, lasciato da poco o fermo lì accanto (non quello sotto casa). */
+  rideAtArrest() {
+    const r = this.lastRide, v = this.driving || (r && r.v);
+    if (!v || !this.vehicles.list.includes(v) || v.inGarage || (v.owner !== 'player' && v.owner !== 'stolen')) return null;
+    if (this.driving === v || this.elapsed - r.time < 240) return v;
+    const p = this.mapPosition(), q = v.body.position, h = this.world.doors.find((d) => d.type === 'homegarage');
+    return Math.hypot(p.x - q.x, p.z - q.z) < 90 && !(h && Math.hypot(h.x - q.x, h.z - q.z) < 26) ? v : null;
+  }
+
+  /**
+   * In prigione fino alle 8 del mattino, dopo `days` giorni (1 = una notte). Il veicolo che stavi usando lo portano gli
+   * agenti: quando esci è parcheggiato davanti alla stazione di Polizia; se era rubato torna al proprietario.
+   */
   async arrest(reason, days = 1) {
     if (this.transitioning || this.disposed) return;
     this.transitioning = true;
     if (this.dialogs.isOpen) this.dialogs.close();
     if (this.convo.isOpen) this.convo.close();
+    const used = this.rideAtArrest(), stolen = !!used && used.owner === 'stolen';
     if (this.driving) this.exitVehicle();
     this.player.aiming = false;
     this.police.clear(true);
@@ -3950,6 +4020,8 @@ export class Game {
       this.player.setPosition(spot.x, 0.25, spot.z, spot.facing);
       this.rig.yaw = spot.facing;
     }
+    if (stolen) { used.owner = 'npc'; if (this.lastRide && this.lastRide.v === used) this.lastRide = null; st.vehicles = this.vehicles.serializeOwned(); }
+    const parked = stolen ? null : this.parkAtDoor(used, station);
     for (let i = 1; i <= days; i++) this.newDay(i < days);
     this.hour = 8;
     st.stamina = st.maxStamina;
@@ -3957,6 +4029,8 @@ export class Game {
     this.autosaver.saveNow();
     await fadeTo(0, 1.0);
     this.transitioning = false;
+    if (stolen) this.toast('Il veicolo rubato è tornato al suo proprietario.', 4200);
+    this.announceParked(parked, 'police');
   }
 
   /** Svenimento: per salute a zero oppure per ubriachezza oltre il 50% (kind = 'drunk'). */
@@ -4002,9 +4076,15 @@ export class Game {
     this.announceParked(parked);
   }
 
-  /** Avviso dopo il risveglio in ospedale: il tuo veicolo è parcheggiato qui fuori. */
-  announceParked(parked) {
+  /** Avviso quando esci dall'ospedale o dalla centrale: il tuo veicolo è parcheggiato qui fuori. */
+  announceParked(parked, where = 'hospital') {
     if (!parked || this.disposed) return;
+    if (where === 'police') {
+      this.toast(parked.broken
+        ? `${parked.name} è parcheggiato qui davanti, fuori dalla stazione di Polizia, ma è in panne: chiama il carro attrezzi.`
+        : `🔑 ${parked.name} è parcheggiato qui davanti, fuori dalla stazione di Polizia: puoi riprenderlo.`, 5200);
+      return;
+    }
     setTimeout(() => {
       if (this.disposed) return;
       this.toast(parked.broken
@@ -4144,23 +4224,21 @@ export class Game {
     // Asse est-ovest
     else if (Math.abs(p.z - iz) < ROAD / 2 && ((prev.x < ix - STOP && p.x >= ix - STOP) || (prev.x > ix + STOP && p.x <= ix + STOP))) axis = 1;
     if (axis < 0) return;
-    if (this.world.redSince(axis, this.elapsed) >= 1) this.redLightViolation();
+    if (this.world.redSince(axis, this.elapsed) >= 1) this.redLightViolation(v);
   }
 
-  redLightViolation() {
+  /** Rosso: se ti vede un agente ti ferma lui, altrimenti multa la telecamera (che senza targa non può leggere niente). */
+  redLightViolation(v) {
     const st = this.state;
     this.redLightCooldown = 4;
+    if (this.roadwatch.red(v)) { st.changeAura(-PENALTIES.redLightAura, 'Sei passato con il semaforo rosso', true); return; }
+    if (this.plates.missing(v)) { RoadWatch.flash(); this.toast('📸 La telecamera del semaforo non ha potuto leggere nessuna targa: niente multa.', 3400); return; }
     st.cash -= PENALTIES.redLightFine; // multa addebitata subito (può andare in debito)
     st.changeAura(-PENALTIES.redLightAura, 'Sei passato con il semaforo rosso', true);
     st.changeHappiness(-2, 'Multa per il rosso');
     st.stats.redLights = (st.stats.redLights || 0) + 1;
     audio.error();
-    audio.cameraFlash();
-    // Lampo bianco dell'autovelox/T-red
-    const flash = document.createElement('div');
-    flash.className = 'cam-flash';
-    document.body.appendChild(flash);
-    setTimeout(() => flash.remove(), 700);
+    RoadWatch.flash();
     this.toast(`📸 Sei passato con il rosso! Multa di ${formatMoney(PENALTIES.redLightFine)} e −${PENALTIES.redLightAura} Aura.`, 3600);
   }
 
@@ -4238,6 +4316,7 @@ export class Game {
       }
     }
     if (door.type === 'hotel' && this.interior.hotel) this.hotelSvc = new HotelService(this, this.interior);
+    if (door.type === 'post' && this.interior.post) this.post = new PostService(this, this.interior);
     // Concessionari a più piani: reception, schede dei veicoli, acquisti, scale e ascensore
     if (SHOWROOM_TYPES.includes(door.type) && this.interior.showroom) this.showroom = new ShowroomService(this, this.interior, door);
     // Valigia, armadio dei vestiti e cassetti: solo a casa tua. In casa di un amico o in una casa in vendita che stai
@@ -4279,6 +4358,7 @@ export class Game {
     if (this.basilica) { this.basilica.dispose(); this.basilica = null; }
     if (this.hotelSvc) { this.hotelSvc.dispose(); this.hotelSvc = null; }
     if (this.showroom) { this.showroom.dispose(); this.showroom = null; }
+    if (this.post) { this.post.dispose(); this.post = null; }
     this.interior.dispose();
     this.interior = null;
     this.currentDoor = null;
@@ -4369,6 +4449,8 @@ export class Game {
     if (id === 'biglietto_visita') return this.visits.itemDesc();
     if (id.startsWith('cert_')) return this.townhall.itemDesc(id);
     if (id === 'polizza') return this.insurance.itemDesc();
+    if (id === 'targa') return this.plates.itemDesc();
+    if (id === 'multa') return this.fines.itemDesc();
     if (id === 'passaporto') return this.state.docs.passport ? `Valido fino al ${this.docDate(this.state.docs.passport.to)}` : '';
     if (id === 'chiave_hotel') {
       const h = this.state.hotel;
@@ -4589,6 +4671,7 @@ export class Game {
     // Multiplayer: avatar e mezzi degli amici, chat e pannello legati a questa partita
     for (const u of this.unsubMp || []) u();
     this.remotes.dispose();
+    if (this.beams) this.beams.dispose();
     this.duel.dispose();
     this.benches.dispose();
     this.wallet.dispose();
@@ -4610,6 +4693,7 @@ export class Game {
     if (this.workshop) { this.workshop.dispose(); this.workshop = null; }
     if (this.hotelSvc) { this.hotelSvc.dispose(); this.hotelSvc = null; }
     if (this.showroom) { this.showroom.dispose(); this.showroom = null; }
+    if (this.post) { this.post.dispose(); this.post = null; }
     this.police.dispose();
     this.traffic.dispose();
     this.fleet.dispose();
@@ -4630,6 +4714,7 @@ export class Game {
     if (this.petrol) this.petrol.dispose();
     if (this.dmv) this.dmv.dispose();
     if (this.patrols) this.patrols.dispose();
+    if (this.fines) this.fines.dispose();
     if (this.phonecam) this.phonecam.dispose();
     if (this.market) this.market.dispose();
     if (this.tow) this.tow.dispose();

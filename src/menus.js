@@ -22,7 +22,7 @@ import { MARKET_SCREENS, MARKET_TITLES } from './marketphone.js';
 const LEGEND_NAMES = {
   atm: 'Bancomat', monument: 'Piazza del Monumento', cemetery: 'Cimitero', mural: 'Murales di Maradona',
   riviera: 'Riviera · Lungomare', food: 'Street food', fountain: 'Fontana', madonna: 'Madonna', crucifix: 'Crocifisso',
-  station: 'Stazione', airport: 'Aeroporto', townhall: 'Municipio', insurance: 'Agenzia assicurativa', basilica: 'Monumento da visitare', circuit: 'Autodromo', fuel: 'Distributore di benzina', mphome: 'Casa di un amico',
+  station: 'Stazione', airport: 'Aeroporto', townhall: 'Municipio', insurance: 'Agenzia assicurativa', basilica: 'Monumento da visitare', circuit: 'Autodromo', fuel: 'Distributore di benzina', mphome: 'Casa di un amico', cam: 'Autovelox',
 };
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -146,7 +146,8 @@ export class EscMenu {
   renderMap(page) {
     // Legenda: solo i simboli presenti sulla mappa di questa città, tutti in ordine alfabetico (nella lingua del gioco)
     const md = this.game.world.mapData;
-    const present = new Set(['atm', ...md.doors.filter((d) => d.active !== false).map((d) => d.icon || d.type), ...(md.landmarks || []).map((l) => l.type)]);
+    const cams = this.game.world.roadrules ? this.game.world.roadrules.cams : [];
+    const present = new Set(['atm', ...(cams.length ? ['cam'] : []), ...md.doors.filter((d) => d.active !== false).map((d) => d.icon || d.type), ...(md.landmarks || []).map((l) => l.type)]);
     const entries = Object.entries(MAP_ICONS).filter(([k]) => present.has(k)).map(([k, v]) => ({
       name: LEGEND_NAMES[k] || (BUILDING_TYPES[k] ? BUILDING_TYPES[k].name : k),
       icon: `<i style="background:${v.color}">${esc(v.letter)}</i>`,
@@ -199,6 +200,7 @@ export class EscMenu {
     }
     for (const l of md.landmarks || []) out.push({ key: `lm:${l.type}:${Math.round(l.x)},${Math.round(l.z)}`, x: l.x, z: l.z, name: l.name || typeName(l.type), type: l.type, sub: typeName(l.type) });
     g.world.atms.forEach((a, i) => out.push({ key: `atm:${i}`, x: a.mx, z: a.mz, name: 'Bancomat', type: 'atm', sub: 'Prelievo contanti' }));
+    for (const c of g.world.roadrules ? g.world.roadrules.cams : []) out.push({ key: `cam:${c.id}`, x: c.x, z: c.z, name: 'Autovelox', type: 'cam', sub: `Limite ${c.lim} km/h` });
     for (const v of g.ownedVehicles()) if (!v.inGarage) out.push({ key: `veh:${v.uid}`, x: v.x, z: v.z, name: v.name, type: 'myveh', sub: v.rental ? 'Veicolo a noleggio' : 'Il tuo veicolo', kind: v.kind });
     for (const f of g.remotes ? g.remotes.friendDots() : []) {
       out.push({ key: `mp:${f.id}`, x: f.x, z: f.z, name: f.name, type: 'friend', sub: 'Amico (multiplayer)', color: f.color, friend: f.id });
@@ -713,6 +715,7 @@ const PHONE_APPS = [
   ['market', '🏷️', 'PassaMano', '#ff5a1f'],
   ['license', '🪪', 'Patente', '#3b5bdb'],
   ['wallet', '💳', 'Wallet', '#1a202c'],
+  ['post', '✉️', 'Poste', '#17366f'],
   ['taxi', '🚕', 'Taxi', '#f2c200'],
   ['trains', '🚆', 'Treni', '#c8102e'],
   ['flights', '✈️', 'Voli', '#12305e'],
@@ -725,7 +728,7 @@ const PHONE_APPS = [
 const PHONE_TITLES = {
   contacts: 'Telefono', garage: 'Garage', wallet: 'Wallet', taxi: 'Radio Taxi', aura: 'Aura', levels: 'Livelli Aura',
   mood: 'Umore', memories: 'Ricordi', notes: 'Note', call: 'Chiamata in corso', saint: 'Santi e Sante', trains: 'Treni e viaggi', flights: 'Voli',
-  license: 'Patente e documenti', tow: 'Soccorso stradale', ...MARKET_TITLES,
+  license: 'Patente e documenti', tow: 'Soccorso stradale', post: 'Poste Italiane', ...MARKET_TITLES,
 };
 
 /** Campo in scrittura (data-keep) e scorrimento della schermata: si rimettono a posto dopo aver ridisegnato il telefono. */
@@ -896,6 +899,7 @@ export class TabMenu {
     else if (ITEMS[it.id] && ITEMS[it.id].treat) actions = `<button class="btn-solid small" data-tb="use" data-id="${it.id}">${ITEMS[it.id].verb}</button>`;
     else if (ITEMS[it.id] && ITEMS[it.id].smoke) actions = `<button class="btn-solid small danger" data-tb="use" data-id="${it.id}">Fuma</button>`;
     else if (ITEMS[it.id] && ITEMS[it.id].helmet) actions = `<button class="btn-solid small" data-tb="helmet" data-id="${it.id}">${st.helmet === it.id ? 'Non usarlo più' : 'Usa in moto'}</button>`;
+    else if (it.id === 'multa') actions = '<button class="btn-solid small" data-tb="fine">Leggi</button>';
     else if (ITEMS[it.id] && ITEMS[it.id].hold) actions = `<button class="btn-solid small" data-tb="equip" data-id="${it.id}">${st.equipped === it.id ? 'Riponi' : 'Impugna'}</button>`;
     else if (ITEMS[it.id] && ITEMS[it.id].luggage) actions = `<button class="btn-solid small" data-tb="opencase">Apri la valigia</button>${this.game.luggageSpot() ? `<button class="btn-ghost small" data-tb="luggage" data-id="${it.id}">Posa la valigia</button>` : ''}`;
     const extra = this.game.itemExtraDesc ? this.game.itemExtraDesc(it.id) : '';
@@ -920,11 +924,13 @@ export class TabMenu {
       ]],
     ];
     const section = (title, inner) => `<div class="ph-sec">${esc(title)}</div>${inner}`;
-    const insText = (v) => { const t = g.insurance.phoneText(v); return t ? ` · 🛡️ ${t}` : ''; }; // assicurazione del veicolo
+    // Assicurazione e targa del veicolo, ognuna sulla sua riga
+    const more = (icon, text) => (text ? `<span class="ph-more">${icon} <span>${esc(text)}</span></span>` : '');
+    const insText = (v) => more('🛡️', g.insurance.phoneText(v)) + more('🔖', g.plates.phoneText(v));
     const row = (attrs, icon, title, sub, right = '') => `<button class="ph-row" ${attrs}><span class="ph-ri">${icon}</span><span class="ph-rt"><b>${esc(title)}</b>${sub ? `<small>${sub}</small>` : ''}</span>${right ? `<em>${right}</em>` : '<em>›</em>'}</button>`;
     let screen = '';
     if (this.phoneScreen === 'home') {
-      const badge = { levels: this.game.pendingRewards().length > 0, garage: false, market: g.market.unread() > 0 };
+      const badge = { levels: this.game.pendingRewards().length > 0, garage: false, market: g.market.unread() > 0, post: g.fines.known().length > 0 };
       screen = `<div class="ph-clock">${g.clockText()}<small>${esc(g.currentPlaceName())}</small></div>
         <div class="ph-apps">${PHONE_APPS.map(([id, ic, label, color]) => `<button data-tb="app" data-s="${id}" class="${badge[id] ? 'badge' : ''}"><span style="background:${color}">${ic}</span>${esc(label)}</button>`).join('')}</div>`;
     } else if (this.phoneScreen === 'levels') {
@@ -982,6 +988,9 @@ export class TabMenu {
     } else if (this.phoneScreen === 'license') {
       // Documenti: carta d'identità, patenti conseguite, esami prenotati in Motorizzazione (dmv.js)
       screen = licensePhoneHtml(g);
+    } else if (this.phoneScreen === 'post') {
+      // Poste Italiane: multe da pagare con le scadenze, orari dell'ufficio, autovelox (fines.js)
+      screen = g.fines.phoneHtml();
     } else if (this.phoneScreen === 'tow') {
       // Soccorso stradale: dialogo con l'operatore e stato del carro attrezzi (towtruck.js)
       screen = g.tow ? g.tow.phoneHtml() : '';
@@ -1114,6 +1123,12 @@ export class TabMenu {
         this.render();
         msg(st.helmet ? `${itemInfo(d.id).name}: lo indosserai ogni volta che sali in sella.` : 'Niente casco: attento alle cadute!');
         break;
+      case 'fine':
+        this.close();
+        g.fines.open();
+        break;
+      case 'fineread': this.closePhone(); g.fines.openId(+d.id); break;
+      case 'finego': g.fines.route(); this.closePhone(); break;
       case 'opencase': {
         const why = g.storage.whyNot();
         if (why) msg(why); else g.storage.open({ kind: 'case', at: 'hand' });

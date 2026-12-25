@@ -15,6 +15,7 @@
 // Le pattuglie (patrols.js) girano qui dentro con il loro Vehicle: addGuest / removeGuest.
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
+import { plateFor } from './licenses.js';
 import { Vehicle, SPECS, BLINK_PERIOD, paintTone } from './vehicle.js';
 import { VEHICLE_MODELS } from './items.js';
 import { makePerson, HumanAnimator, randomLook } from './characters.js';
@@ -132,7 +133,7 @@ export class TrafficManager {
       paint: paintTone(color), tint: new THREE.Color(JACKETS[Math.floor(rng() * JACKETS.length)]),
       cruise: two ? 9 + rng() * 3 : 10.5 + rng() * 2.5,
       x: 9000, z: 9000, heading: 0, speed: 0, yawRate: 0, lean: 0, steer: 0, spin: 0, sig: 0, blinkT: 0, brake: false,
-      pts: [], cum: [], s: 0, len: 0, node: null, dir: null, waitT: 0, stopDone: false, blockedT: 0, honkT: 0, flashT: 0, prevSpeed: 0,
+      pts: [], cum: [], s: 0, len: 0, node: null, dir: null, waitT: 0, stopDone: false, blockedT: 0, honkT: 0, lim: Infinity, flashT: 0, prevSpeed: 0,
       stuckT: 0, jamT: 0, ghostT: 0, shift: 0, passT: 0, pass: null, retry: 0, acc: 0, d: 1e9, v: null, unit: null, box: null, own: null,
     };
   }
@@ -189,6 +190,7 @@ export class TrafficManager {
     car.unit = P;
     car.v = v;
     if (v.color !== car.color) { v.color = car.color; v.applyTune(); }
+    v.setPlate(true, plateFor(car.model, `t${car.id}`)); // ogni mezzo del traffico ha la sua targa
     for (const m of P.rider.shirts) m.color.copy(car.tint);
     if (!v.mesh.parent) this.game.scene.add(v.mesh);
     if (!v.bodyInWorld) { this.game.physics.addBody(b); v.bodyInWorld = true; }
@@ -392,14 +394,19 @@ export class TrafficManager {
     return n;
   }
 
-  /** Sceglie la prossima direzione all'incrocio (dritto più probabile, niente inversioni se evitabili, meno dove c'è coda). */
-  chooseDir(i, j, din) {
-    const opts = [];
+  /**
+   * Sceglie la prossima direzione all'incrocio (dritto più probabile, niente inversioni se evitabili, meno dove c'è coda).
+   * beat = { x, z }: zona che la pattuglia tiene d'occhio, da lontano ci va incontro e da vicino ci resta attorno (fines.js).
+   */
+  chooseDir(i, j, din, beat = null) {
+    const opts = [], off = (a, b) => Math.hypot(lineAt(a) - beat.x, lineAt(b) - beat.z);
     for (const d of DIRS) {
       if (d[0] === -din[0] && d[1] === -din[1]) continue;
       if (!inRange(i + d[0], j + d[1])) continue;
       const straight = d[0] === din[0] && d[1] === din[1];
-      opts.push([d, (straight ? 0.56 : 0.22) * (this.load(i, j, d) > 2 ? 0.12 : 1)]);
+      let w = (straight ? 0.56 : 0.22) * (this.load(i, j, d) > 2 ? 0.12 : 1);
+      if (beat) { const a = off(i, j), b = off(i + d[0], j + d[1]); if (a > 70 || b > 105) w *= b < a ? 5 : 0.15; }
+      opts.push([d, w]);
     }
     if (!opts.length) return [-din[0], -din[1]];
     let r = this.rng() * opts.reduce((a, o) => a + o[1], 0);
@@ -417,7 +424,7 @@ export class TrafficManager {
   /** Decide la svolta al prossimo incrocio (le frecce si accendono prima). */
   nextTurn(car) {
     const [ni, nj] = car.node;
-    car.nextOut = this.chooseDir(ni, nj, car.dir);
+    car.nextOut = this.chooseDir(ni, nj, car.dir, car.beat);
     car.nextSig = isRoundabout(ni, nj) ? 0 : signalFor(car.dir, car.nextOut);
   }
 
@@ -425,7 +432,7 @@ export class TrafficManager {
   plan(car, i, j, din) {
     // Direzione già decisa (le frecce si accendono prima dell'incrocio), altrimenti si sceglie ora
     const pre = car.nextOut;
-    const dout = pre && inRange(i + pre[0], j + pre[1]) && !(pre[0] === -din[0] && pre[1] === -din[1]) ? pre : this.chooseDir(i, j, din);
+    const dout = pre && inRange(i + pre[0], j + pre[1]) && !(pre[0] === -din[0] && pre[1] === -din[1]) ? pre : this.chooseDir(i, j, din, car.beat);
     const entry = this.laneEntry(i, j, din);
     const exit = this.laneExit(i, j, dout);
     const [cx, cz] = this.center(i, j);
@@ -555,6 +562,17 @@ export class TrafficManager {
     }
     car.retry = this.t + 0.3 + this.rng() * 0.7;
     return false;
+  }
+
+  /** Un mezzo che continua il suo giro mentre il traffico è fermo (sei in un edificio): solo la posizione sulla corsia. */
+  glide(car, dt) {
+    if (!car.pts.length) return;
+    this.leaveJunction(car);
+    car.speed = car.cruise * 0.8; // con le soste agli incroci
+    car.s += car.speed * dt;
+    while (car.s >= car.len) { const rest = car.s - car.len; this.plan(car, car.node[0], car.node[1], car.dir); car.s = rest; }
+    const q = this.sample(car, car.s, this._q);
+    car.x = q.x; car.z = q.z; car.heading = q.h;
   }
 
   /* ---------- Regole della strada ---------- */
@@ -973,17 +991,21 @@ export class TrafficManager {
     // Corsia chiusa da un mezzo fermo: dopo qualche secondo lo supera
     if (obs.still && car.speed < 0.5 && !siren && !car.pass && (!light || light === 'green')) {
       car.passT += dt;
-      if (car.passT > 3) car.passT = this.overtake(car, ctx) ? 0 : 2.4;
+      if (car.passT > 3) {
+        const go = this.overtake(car, ctx);
+        car.passT = go ? 0 : 2.4;
+        if (go && obs.byPlayer) this.hoot(car, 0.5); // deve aggirarti: si fa sentire
+      }
     } else car.passT = Math.max(0, car.passT - dt);
-    // Bloccato da te: dopo un po' suona il clacson
+    // Bloccato da te: dopo un po' suona il clacson, e poi insiste
+    if (car.honkT > 0) car.honkT -= dt;
     if (obs.byPlayer && car.speed < 0.6) {
       car.blockedT += dt;
-      car.honkT -= dt;
-      if (car.blockedT > 2.5 && car.honkT <= 0) {
-        car.honkT = 4 + this.rng() * 3;
-        if (car.d < 60 && !car.own) audio.npcHorn(car.two ? 'scooter' : 'car', car.d);
-      }
+      if (car.blockedT > 2.5) this.hoot(car, 0, car.blockedT > 9 ? 'long' : 'double');
     } else car.blockedT = 0;
+    // Gli hai tagliato la strada: sei comparso di colpo davanti al muso e deve frenare
+    if (obs.byPlayer && !siren && car.speed > 3 && obs.limit < car.speed - 1.5 && car.lim - obs.limit > 3) this.hoot(car, 0.12, 'long');
+    car.lim = obs.limit;
     // Incastrato con un mezzo che va altrove o che a sua volta aspetta lui (non in coda e non fermo a uno STOP): dopo
     // qualche secondo passa accanto
     const J = obs.jam;
@@ -1135,14 +1157,20 @@ export class TrafficManager {
 
   /** Clacson del giocatore: chi ti sta davanti e vicino a volte risponde. */
   reactHorn(x, z) {
-    for (const car of this.cars) {
-      if (car.own) continue;
-      const d = Math.hypot(car.x - x, car.z - z);
-      if (d < 22 && this.rng() < 0.3 && car.honkT <= 0) {
-        car.honkT = 5;
-        setTimeout(() => audio.npcHorn(car.two ? 'scooter' : 'car', d), 600 + this.rng() * 500);
-      }
-    }
+    for (const car of this.cars) if (Math.hypot(car.x - x, car.z - z) < 22 && this.rng() < 0.3) this.hoot(car, 0.6 + this.rng() * 0.5);
+  }
+
+  /** Un automobilista protesta: clacson ('double', 'long' o 'short') dopo `delay` secondi e, a volte, un lampeggio. */
+  hoot(car, delay = 0, style = 'double') {
+    if (car.honkT > 0 || car.own || !car.pts.length || car.d > 60) return false;
+    car.honkT = 3.5 + this.rng() * 3;
+    const flash = this.night > 0.3 || this.rng() < 0.4;
+    setTimeout(() => {
+      if (this.game.disposed || !this.visible || !car.pts.length) return;
+      audio.npcHorn(car.two ? 'scooter' : 'car', car.d, style);
+      if (flash) car.flashT = Math.max(car.flashT, 0.9);
+    }, delay * 1000);
+    return true;
   }
 
   /** Mesh dei mezzi completi colpibili dai proiettili (gli altri: Fleet.refOf). */

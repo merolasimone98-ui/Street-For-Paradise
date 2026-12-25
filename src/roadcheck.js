@@ -1,13 +1,16 @@
-// Controllo su strada: l'agente (posto di blocco o pattuglia, roadofficers.js) viene al finestrino e chiede i documenti
-// uno alla volta. Carta d'identità e patente si prendono dal portafoglio [E], il certificato di assicurazione dal cruscotto
-// [O] (insurance.js fa i gesti); chi non ha un documento risponde [N]. Poi l'agente controlla al terminale e:
+// Controllo su strada: l'agente (posto di blocco o pattuglia, roadofficers.js) viene al finestrino, dice perché ti ha
+// fermato e chiede i documenti uno alla volta. Carta d'identità e patente si prendono dal portafoglio [E], il certificato di
+// assicurazione dal cruscotto [O] (insurance.js fa i gesti); chi non ha un documento risponde [N]. Senza targa, se stai
+// davvero andando a farla o a montarla (plates.bound), puoi spiegarlo con [E]: ti crede e ti lascia andare.
+// Poi l'agente controlla al terminale e:
 // - tutto in regola → buon viaggio;
-// - manca qualcosa → verbale con una multa per ogni documento, proporzionata a quello che manca, da pagare subito;
+// - infrazioni viste (roadwatch.js) o documenti che mancano → verbale con una multa per ogni voce, da pagare subito;
 // - patente non valida per quel mezzo → sequestro, multa, Aura e una notte in carcere;
 // - veicolo rubato → arresto.
 // Se riparti durante il controllo, o te ne vai a piedi, è una fuga (patrols.js fa partire l'inseguimento).
 import { PENALTIES, SERVICE_PRICES } from './items.js';
-import { licenseFor, LICENSES, plateFor } from './licenses.js';
+import { licenseFor, LICENSES } from './licenses.js';
+import { INFRACTIONS, fineOf, rowOf } from './roadwatch.js';
 import { formatMoney } from './birthdata.js';
 import { insurable } from './civicdata.js';
 import { clockOf } from './railway.js';
@@ -18,7 +21,9 @@ export const FORCE_NAME = { polizia: 'Polizia di Stato', carabinieri: 'Carabinie
 const LEAVE = 13; // m dall'agente alla guida: oltre te ne stai andando
 const LEAVE_FOOT = 24; // m dall'agente a piedi
 const LEAVE_SPEED = 4.5;
+const JOG = 15; // m: se ti sei fermato più lontano ti raggiunge di corsa
 const SCAN = 1.7; // secondi al terminale
+const TRUST = 4, SLIP = 12; // ore di gioco senza altre fermate per la targa: se ti hanno creduto, se hai già il verbale
 const BODY = 0.3, WALK = 0.52; // m attorno ai mezzi: spazio che non si attraversa e distanza a cui si gira
 
 /* ---------- Percorsi a piedi attorno ai mezzi fermi ---------- */
@@ -73,11 +78,12 @@ export class RoadCheck {
   get coming() { return !!this.cur && this.cur.state === 'come'; }
 
   /**
-   * L'agente parte verso il finestrino di v; cars = altri mezzi fermi da aggirare (la pattuglia).
+   * L'agente parte verso il finestrino di v; cars = altri mezzi fermi da aggirare (la pattuglia); why = infrazioni viste
+   * ([{ kind, kmh, lim }]); bound = sei senza targa e stavi andando a farla o a montarla.
    * onEnd(esito): 'ok' | 'fine' (multa pagata) | 'jail' | 'fled' (te ne sei andato) | 'hurt' (hai investito l'agente).
    */
-  begin(v, { force, officer, cars = [], onEnd }) {
-    this.cur = { v, force, officer, cars, onEnd, state: 'come', at: null, run: 0 };
+  begin(v, { force, officer, cars = [], why = [], bound = false, onEnd }) {
+    this.cur = { v, force, officer, cars, why, bound, onEnd, state: 'come', at: null, run: 0, trusted: false };
     officer.raise(false);
     this.approach();
   }
@@ -95,7 +101,7 @@ export class RoadCheck {
     c.lean = ride ? 0 : Math.min(0.72, Math.acos(Math.max(0, Math.min(1, (eye - 0.72) / 0.68))));
     const to = at(side * (half + Math.max(0.42, 0.62 * Math.sin(c.lean) + 0.1)), L ? L.ref.hip.z + 0.42 : 0.15);
     o.lean = 0;
-    o.go(footpath(o.pos, to, [v, ...c.cars]), Math.atan2(-side * cs, side * sn), () => { if (this.cur === c && c.state === 'come') { o.lean = c.lean; this.papers(c); } });
+    o.go(footpath(o.pos, to, [v, ...c.cars]), Math.atan2(-side * cs, side * sn), () => { if (this.cur === c && c.state === 'come') { o.lean = c.lean; this.papers(c); } }, Math.hypot(o.pos.x - to.x, o.pos.z - to.z) > JOG);
   }
 
   update() {
@@ -154,8 +160,25 @@ export class RoadCheck {
   async papers(c) {
     const g = this.game, st = g.state, ins = g.insurance, v = c.v, o = c.officer, run = c.run, on = () => this.cur === c && c.run === run && !g.disposed;
     c.state = 'ask';
-    const hello = g.hour >= 5 && g.hour < 17 ? 'Buongiorno' : 'Buonasera';
-    const id = await ins.askCard(v, o, 'id', `👮 «${hello}, ${FORCE_NAME[c.force]}. La carta d'identità, per favore.»`, st.has('carta_identita'));
+    const hello = [g.hour >= 5 && g.hour < 17 ? 'Buongiorno' : 'Buonasera', FORCE_NAME[c.force]], card = 'La carta d\'identità, per favore.';
+    const seen = c.why.filter((w) => w.kind !== 'plate').map((w) => INFRACTIONS[w.kind].say), bare = g.plates.missing(v) && !g.patrols.excused(v) && !c.trusted;
+    let ask = seen.length ? [hello, seen[0], card] : [hello, card];
+    if (bare && c.bound) {
+      // Sei davvero sulla strada giusta: puoi spiegarlo
+      const made = g.plates.made(v.uid), r = await ins.tell(v, o, [hello, INFRACTIONS.plate.say], [['yes', 'E', made ? 'Spiega: la porto in officina a montarla' : 'Spiega: sto andando a farla'], ['none', 'N', 'Non dire niente']]);
+      if (!on() || r === null) return;
+      if (r === 'yes') {
+        c.trusted = true;
+        g.patrols.excuse(v, TRUST);
+        audio.voice(o.female, 5);
+        ins.bar(seen.length ? ['Le credo: la strada è quella giusta.', 'Per la targa va bene così.'] : ['Le credo: la strada è quella giusta.', made ? 'La faccia montare subito. Buon viaggio!' : 'La faccia subito e poi la monti. Buon viaggio!']);
+        await new Promise((k) => setTimeout(k, 3200));
+        if (!on()) return;
+        if (!seen.length) { ins.bar(null); st.changeHappiness(1, 'L\'agente ti ha creduto'); this.end('ok'); return; }
+        ask = [seen[0], card];
+      } else ask = [...seen.slice(0, 1), card];
+    } else if (bare) ask = [hello, INFRACTIONS.plate.say, ...seen.slice(0, 1), card];
+    const id = await ins.askCard(v, o, 'id', seen.length || bare || c.trusted ? ask : `👮 «${hello[0]}, ${hello[1]}. ${card}»`, st.has('carta_identita'));
     if (!on() || id === null) return;
     const license = await ins.askCard(v, o, 'license', '👮 «Adesso la patente di guida.»', st.has('patente'));
     if (!on() || license === null) return;
@@ -179,6 +202,12 @@ export class RoadCheck {
     const g = this.game, st = g.state, v = c.v, ins = g.insurance, rows = [], notes = [];
     if (v.owner === 'stolen') { this.stolen(c); return; }
     const lic = licenseFor(st.licenses.held, v.model);
+    for (const w of c.why) if (w.kind !== 'plate') rows.push([rowOf(w), fineOf(w)]);
+    if (g.plates.missing(v) && !c.trusted && !g.patrols.excused(v)) {
+      rows.push([INFRACTIONS.plate.name, INFRACTIONS.plate.fine]);
+      notes.push(g.plates.made(v.uid) ? 'Porta la targa in officina: il meccanico la monta in un minuto.' : 'Fai la targa all\'Agenzia Assicurativa del Centro Civico e poi falla montare in officina.');
+      g.patrols.excuse(v, SLIP);
+    }
     if (got.id === 'none') rows.push(['Carta d\'identità non mostrata', PENALTIES.noIdFine]);
     else if (!st.docValid('id', g.day)) { rows.push(['Carta d\'identità scaduta', PENALTIES.oldIdFine]); notes.push('Rinnova la carta d\'identità in Comune, al Centro Civico.'); }
     if (lic.ok && got.license === 'none') rows.push(['Patente non mostrata', PENALTIES.noLicensePaperFine]);
@@ -207,9 +236,9 @@ export class RoadCheck {
 
   /** Verbale: veicolo, targa, data e una riga per ogni multa con il totale. */
   sheet(c, rows) {
-    const g = this.game, v = c.v, plate = plateFor(v.model, v.uid), total = rows.reduce((a, r) => a + r[1], 0), n = (g.state.licenses.checks * 37 + g.day * 11) % 9000 + 1000;
+    const g = this.game, v = c.v, plate = v.plated ? v.plateText : '', bare = g.plates.missing(v), total = rows.reduce((a, r) => a + r[1], 0), n = (g.state.licenses.checks * 37 + g.day * 11) % 9000 + 1000;
     return `<div class="verbale" data-force="${c.force}"><header><b>${FORCE_NAME[c.force]}</b><span>Verbale <u data-notr>${n}/${g.day}</u></span></header>
-      <dl><div><dt>Veicolo</dt><dd>${esc(v.name)}</dd></div>${plate ? `<div><dt>Targa</dt><dd class="plate" data-notr>${esc(plate)}</dd></div>` : ''}<div><dt>Data</dt><dd data-notr>${g.docDate(g.day)}, ${clockOf(Math.floor(g.hour * 60))}</dd></div></dl>
+      <dl><div><dt>Veicolo</dt><dd>${esc(v.name)}</dd></div>${plate ? `<div><dt>Targa</dt><dd class="plate" data-notr>${esc(plate)}</dd></div>` : bare ? '<div><dt>Targa</dt><dd>Assente</dd></div>' : ''}<div><dt>Data</dt><dd data-notr>${g.docDate(g.day)}, ${clockOf(Math.floor(g.hour * 60))}</dd></div></dl>
       <ul>${rows.map(([t, f]) => `<li><span>${esc(t)}</span><b data-notr>${formatMoney(f)}</b></li>`).join('')}<li class="tot"><span>Totale da pagare</span><b data-notr>${formatMoney(total)}</b></li></ul></div>`;
   }
 

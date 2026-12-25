@@ -14,6 +14,7 @@ import { buildStation, stationMask, stationBerm, STATION, Batch } from './railwa
 import { buildCircuit, circuitMask, CIRCUIT } from './circuit.js';
 import { buildFuelStations, fuelMask } from './fuel.js';
 import { buildDmvSite, dmvMask } from './dmv.js';
+import { dressPostFront } from './postoffice.js';
 import { airportMask, AIRPORT } from './airportdata.js';
 import { civicMask, CIVIC } from './civicdata.js';
 import { buildAirport } from './airport.js';
@@ -27,6 +28,7 @@ import { boxUv } from './pbrtex.js';
 import { SPECS } from './vehicle.js';
 import { VEHICLE_MODELS } from './items.js';
 import { buildRoundabouts, RB } from './roundabouts.js';
+import { buildRoadRules } from './roadrules.js';
 import { MP_HOME_SLOTS } from './multiplayer.js';
 
 export const BLOCK = 44;
@@ -251,6 +253,7 @@ export const BUILDING_TYPES = {
   // Rivenditori a più piani (showroom.js) e Motorizzazione (dmv.js)
   motodealer: { name: 'Moto & Vespe', sign: 'MOTO · VESPE', signColor: '#ffb347', signBg: 'rgba(30,16,6,0.95)', w: 14, d: 12 },
   bikeshop: { name: 'Bici & Monopattini', sign: 'BICI · MONOPATTINI', signColor: '#7dff9a', signBg: 'rgba(8,30,16,0.95)', w: 12, d: 10 },
+  post: { name: 'Poste Italiane', sign: '✉ POSTE ITALIANE', signColor: '#f0c22a', signBg: 'rgba(15,34,71,0.97)', w: 15, d: 12 },
   dmv: { name: 'Motorizzazione Civile', sign: 'MOTORIZZAZIONE', signColor: '#9fc4ff', signBg: 'rgba(10,22,56,0.96)', w: 36, d: 20 },
 };
 
@@ -272,7 +275,7 @@ export const MAP_ICONS = {
   fountain: { color: '#7fd0ff', letter: '≈' }, madonna: { color: '#9fc4ff', letter: 'M' }, crucifix: { color: '#ffe2b0', letter: '✝' },
   station: { color: '#ff8f6b', letter: '🚆' }, hotel: { color: '#ffd98a', letter: '🛏' },
   circuit: { color: '#e53935', letter: '🏁' }, fuel: { color: '#ffcf3f', letter: '⛽' },
-  motodealer: { color: '#ffb347', letter: '🛵' }, bikeshop: { color: '#7dff9a', letter: '🚲' }, dmv: { color: '#7fa8ff', letter: '🪪' },
+  motodealer: { color: '#ffb347', letter: '🛵' }, bikeshop: { color: '#7dff9a', letter: '🚲' }, post: { color: '#ffd83d', letter: '✉' }, cam: { color: '#ff8a5c', letter: '📸' }, dmv: { color: '#7fa8ff', letter: '🪪' },
   airport: { color: '#8fd0ff', letter: '✈' }, townhall: { color: '#e8d9b0', letter: '🏛' }, insurance: { color: '#7fe0c0', letter: '🛡' }, basilica: { color: '#fff3c4', letter: '✝' },
 };
 
@@ -913,6 +916,8 @@ export class CityWorld {
     // Rivenditori di moto/Vespe e di bici/monopattini (dopo tutti gli altri negozi: le loro porte non si spostano)
     this.buildShopFront('motodealer', 60);
     this.buildShopFront('bikeshop', 40);
+    // Poste Italiane: qui si pagano le multe (post.js)
+    this.buildShopFront('post', 50);
     // Facciate a più piani dei tre rivenditori (vetrate, solai, insegne): nessun generatore casuale
     this.buildDealerFacades();
     // Street food: furgoncini in piazza, fuori dallo stadio e sul lungomare (stazione e autodromo li aggiungono i loro piazzali)
@@ -938,6 +943,8 @@ export class CityWorld {
     this.civicDistrict = { ...DISTRICTS.civic };
     // Monumenti sacri visitabili: facciata, biglietteria e portale (porta 'basilica'), solo nelle città di BASILICAS
     this.basilicaGate = buildBasilicaGate(this, PLAZA);
+    // Divieti di sosta e autovelox (roadrules.js): dopo porte e auto in sosta, con un generatore proprio
+    this.roadrules = buildRoadRules(this, { spots: ROUNDABOUT_SPOTS });
     this.pickDealerSpots();
     this.buildSacredSites();
     // Case degli amici (multiplayer): facciate calcolate ora, a città finita; le porte nascono quando un amico ne riceve una
@@ -1137,11 +1144,11 @@ export class CityWorld {
    * Negozio su una facciata esistente del centro (deterministico, senza generatore): il palazzo più vicino
    * a casa oltre minDist metri, lontano dalle altre porte e dai bancomat. La porta va in coda all'elenco.
    */
-  buildShopFront(type, minDist) {
+  buildShopFront(type, minDist, wide = false) {
     const home = this.mapData.home || this.homeAnchor || { x: 0, z: 0 };
     let best = null, bestD = Infinity;
     for (const b of this.mapData.buildings) {
-      if (b.district !== 'middle' && b.district !== 'rich' && b.district !== 'worker') continue;
+      if (b.district !== 'middle' && b.district !== 'rich' && b.district !== 'worker' && !(wide && b.district === 'poor')) continue;
       if (b.w < 9 || b.d < 8) continue;
       const row = Math.floor((b.z + HALF) / CELL);
       const col = Math.floor((b.x + HALF) / CELL);
@@ -1149,16 +1156,17 @@ export class CityWorld {
       const edge = -HALF + row * CELL + CELL / 2 + BLOCK / 2;
       const face = b.z + b.d / 2;
       if (edge - face < 1 || edge - face > 7.5) continue; // facciata sul marciapiede sud
-      if (this.doors.some((d) => Math.hypot(d.x - b.x, d.z - face) < 14)) continue;
+      if (this.doors.some((d) => Math.hypot(d.x - b.x, d.z - face) < (wide ? 10 : 14))) continue;
       if (this.atms.some((a) => Math.hypot(a.mx - b.x, a.mz - face) < 4)) continue;
       // Napoli: niente negozi sulla facciata del murales (vale solo per i negozi aggiunti dopo il murales)
       if (this.mural && Math.hypot(this.mural.x - b.x, this.mural.z - 2.6 - face) < 16) continue;
       const dd = Math.hypot(b.x - home.x, face - home.z);
       if (dd > minDist && dd < bestD) { bestD = dd; best = { x: b.x, face, w: b.w, edge }; }
     }
-    if (!best) return null;
+    if (!best) return type === 'post' && !wide ? this.buildShopFront(type, 0, true) : null; // le Poste devono esserci in ogni città: si cerca anche più in là
     const door = this.addDoor(type, best.x, best.face, BUILDING_TYPES[type], 1.8, 1);
     if (type === 'music') this.decorateMusicFront(best.x, best.face, best.w);
+    if (type === 'post') dressPostFront(this, best.x, best.face, best.w, SIDEWALK_H);
     // Punto sulla strada davanti all'ingresso (veicoli consegnati dai rivenditori quando il garage è pieno o lontano)
     door.spot = { x: best.x + 4, z: best.edge + 2.8, heading: Math.PI / 2 };
     return door;
@@ -1954,9 +1962,9 @@ export class CityWorld {
     // Lampade: 3 per testa (rosso, giallo, verde); materiali per gruppo → si accendono a turno
     const bulbGeo = new THREE.CircleGeometry(0.085, 16);
     this.trafficMats = [0, 1].map(() => ({
-      red: new THREE.MeshStandardMaterial({ color: 0x220000, emissive: 0xff2a1a, emissiveIntensity: 0, roughness: 0.3 }),
-      yellow: new THREE.MeshStandardMaterial({ color: 0x221800, emissive: 0xffb21a, emissiveIntensity: 0, roughness: 0.3 }),
-      green: new THREE.MeshStandardMaterial({ color: 0x002210, emissive: 0x1aff7a, emissiveIntensity: 0, roughness: 0.3 }),
+      red: new THREE.MeshStandardMaterial({ color: 0x180000, emissive: 0xff1206, emissiveIntensity: 0, roughness: 0.85 }),
+      yellow: new THREE.MeshStandardMaterial({ color: 0x181000, emissive: 0xffa60c, emissiveIntensity: 0, roughness: 0.85 }),
+      green: new THREE.MeshStandardMaterial({ color: 0x00180b, emissive: 0x0cff62, emissiveIntensity: 0, roughness: 0.85 }),
     }));
     for (const axis of [0, 1]) {
       for (const [k, y] of [['red', 3.64], ['yellow', 3.36], ['green', 3.08]]) {
@@ -2060,7 +2068,7 @@ export class CityWorld {
     const half = LIGHT_GREEN + LIGHT_YELLOW;
     // 0: Z verde · 1: Z giallo · 2: X verde · 3: X giallo
     const phase = k < LIGHT_GREEN ? 0 : k < half ? 1 : k < half + LIGHT_GREEN ? 2 : 3;
-    const glow = 2.2 + night * 1.6;
+    const glow = this.bloom ? 2.2 + night * 1.6 : 1.2 + night * 0.2; // senza alone una luce troppo forte sbiadisce nel bianco
     if (phase === this.trafficPhase && Math.abs(glow - (this.trafficGlow || 0)) < 0.05) return;
     this.trafficPhase = phase;
     this.trafficGlow = glow;

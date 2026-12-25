@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { MOBILE } from './settings.js';
 import { PBR, PbrBatch, softBox, canvasTexture, pbrDetail, prng } from './pbrtex.js';
+import { heldPlate, heldPlateSize } from './plateart.js';
 import { tr, getLanguage } from './i18n.js';
 
 /** Misure di una tessera (mm) e di un'anta del portafoglio (m). */
@@ -786,6 +787,20 @@ export function slabGoal(out, m, a, q, P, R, s = 0) {
   return out;
 }
 
+/** Targa in lamiera tenuta per il bordo destro, con il pollice sul fronte (plateart.js). */
+function plateInHand(own) {
+  const g = new THREE.Group();
+  g.add(heldPlate(own));
+  tiltPlate(g, 0, own);
+  return g;
+}
+/** Quanto è girata attorno al pollice: 0 = dritta davanti agli occhi, 1 = di coltello, mentre la mano lavora nel cruscotto. */
+export function tiltPlate(held, k, own = true) {
+  const { w, h } = heldPlateSize(own), a = -k * Math.PI / 2, cx = w / 2 - 0.014, cy = h / 2 - 0.022, p = held.children[0];
+  p.rotation.z = a;
+  p.position.set(THUMB_AT.x - cx * Math.cos(a) + cy * Math.sin(a), THUMB_AT.y - cx * Math.sin(a) - cy * Math.cos(a), 0.0006);
+}
+
 /** Tessera o banconote nella mano destra (makeHeldItem): kind = 'card:<tipo>' o 'cash:<importo>'; own = del giocatore. */
 let localOwner = null;
 export const setLocalOwner = (o) => { localOwner = o; };
@@ -793,7 +808,8 @@ export function heldPaper(kind, own = false) {
   const [base, arg] = kind.split(':');
   if (base === 'cash') return buildCash(Number(arg) || 50);
   if (base === 'ticket') return buildTicket(own);
+  if (base === 'plate') return plateInHand(own);
   if (PAPERS[base]) return PAPERS[base](own, arg);
   return buildCard(CARD_TYPES.includes(arg) ? arg : 'id', own ? localOwner : null);
 }
-export const isPaper = (kind) => /^(card:|cash|ticket|boarding|passport|policy|cert|visit)/.test(kind || '');
+export const isPaper = (kind) => /^(card:|cash|ticket|boarding|passport|policy|cert|visit|plate|fine)/.test(kind || '');

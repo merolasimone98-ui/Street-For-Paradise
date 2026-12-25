@@ -129,6 +129,15 @@ export class PlayerState {
     // Assicurazione dei veicoli (insurance.js): polizze per uid, classe di merito, giorni di tolleranza, storico
     const ins = s.insurance && typeof s.insurance === 'object' ? s.insurance : {};
     this.insurance = { policies: { ...(ins.policies || {}) }, cls: ins.cls || 14, grace: { ...(ins.grace || {}) }, history: (ins.history || []).slice(0, 12), coffee: ins.coffee || 0 };
+    // Targhe non ancora montate (plates.js): { uid: 'none' | 'bag' | 'glove' }; chi non compare ha la targa sul veicolo
+    this.plates = {};
+    for (const [uid, w] of Object.entries(s.plates && typeof s.plates === 'object' ? s.plates : {})) if (['none', 'bag', 'glove'].includes(w)) this.plates[uid] = w;
+    // Multe da pagare (fines.js): where = 'car' (sul veicolo), 'bag' (con te), 'post' (alle Poste); done = posto dell'ultima
+    // multa di ogni veicolo { uid: [x, z] }, warned = quante volte ti ha avvisato del divieto
+    const fn = s.fines && typeof s.fines === 'object' ? s.fines : {};
+    this.fines = { seq: Number(fn.seq) || 0, warned: Number(fn.warned) || 0, done: { ...(fn.done || {}) }, list: (Array.isArray(fn.list) ? fn.list : []).filter((f) => f && f.id && f.amount > 0 && ['car', 'bag', 'post'].includes(f.where)).map((f) => ({ ...f })) };
+    const slips = this.fines.list.filter((f) => f.where === 'bag').length;
+    if (this.count('multa') !== slips) { this.inventory = this.inventory.filter((i) => i.id !== 'multa'); if (slips) this.inventory.push({ id: 'multa', qty: slips }); }
     this.docs = { id: dc.id || null, health: dc.health || null, passport: dc.passport || null, certs: { ...(dc.certs || {}) } };
     // Albergo: città, camera, prima notte, notti prenotate, ultima notte dormita (chiave nell'inventario)
     this.hotel = { city: null, room: null, from: -1, nights: 0, slept: -1, ...(s.hotel || {}) };
@@ -163,9 +172,10 @@ export class PlayerState {
       theory: { ...(lc.theory || {}) }, failed: { ...(lc.failed || {}) },
       exams: lc.exams || 0, passed: lc.passed || 0, checks: lc.checks || 0, seized: lc.seized || 0,
     };
-    // Controlli su strada (patrols.js): biglietti rimasti nel sacchetto da dieci (1 = ti fermano) e quante volte sei scappato
-    const pt = s.patrol || {};
-    this.patrol = { bag: Array.isArray(pt.bag) ? pt.bag.slice(0, 10).map((t) => (t ? 1 : 0)) : [], fled: pt.fled || 0 };
+    // Controlli su strada (patrols.js): biglietti rimasti nei sacchetti di posti di blocco e pattuglie (1 = ti fermano), quante
+    // volte sei scappato e fino a quando (in ore di gioco) non ti fermano più per la targa mancante di un veicolo: { uid: ora }
+    const pt = s.patrol || {}, bag = (list, n) => (Array.isArray(list) ? list.slice(0, n).map((t) => (t ? 1 : 0)) : []);
+    this.patrol = { post: bag(pt.post, 4), roam: bag(pt.roam || pt.bag, 10), fled: pt.fled || 0, slip: { ...(pt.slip || {}) } };
     // PassaMano: annunci, chat e vendite dell'usato (usedmarket.js); tra amici (marketnet.js, friendsale.js)
     // me = il tuo identificativo, hold = soldi messi da parte, sent = veicoli consegnati da confermare, got = acquisti conclusi
     const mk = s.market || {}, list = (x) => (Array.isArray(x) ? x : []);
@@ -240,7 +250,7 @@ export class PlayerState {
       blessing: this.blessing, location: this.location, ticket: this.ticket, hotel: this.hotel,
       racing: { ...this.racing, played: pruneKeys(this.racing.played) },
       licenses: this.licenses, patrol: this.patrol, market: this.market, starterBike: this.starterBike, luggage: this.luggage,
-      flight: this.flight, custody: this.custody, docs: this.docs, visit: this.visit, insurance: this.insurance,
+      flight: this.flight, custody: this.custody, docs: this.docs, visit: this.visit, insurance: this.insurance, plates: this.plates, fines: this.fines,
       drawers: Object.fromEntries(Object.entries(this.drawers).filter(([, d]) => d.some((x) => x.length))),
     };
   }

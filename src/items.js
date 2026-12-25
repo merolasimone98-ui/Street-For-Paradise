@@ -109,6 +109,8 @@ export const ITEMS = {
   cert_famiglia: { name: 'Stato di famiglia', cat: 'documenti', price: 0, icon: '👪', hold: 'cert:family', noGift: true, desc: 'Rilasciato dal Comune: la composizione della tua famiglia anagrafica.' },
   cert_nascita: { name: 'Estratto di nascita', cat: 'documenti', price: 0, icon: '👶', hold: 'cert:birth', noGift: true, desc: 'Rilasciato dal Comune: data, ora e luogo in cui sei venuto al mondo.' },
   polizza: { name: 'Certificato di assicurazione', cat: 'documenti', price: 0, icon: '🛡️', hold: 'policy', noGift: true, desc: 'La polizza del tuo veicolo su carta. In auto premi [O] per riporla nel cruscotto; su moto e scooter tienila con te.' },
+  targa: { name: 'Targa', cat: 'documenti', price: 0, icon: '🔖', hold: 'plate', noGift: true, desc: 'La targa del tuo veicolo, ancora da montare: portalo in officina e chiedi al meccanico. In auto premi [O] per riporla nel cruscotto.' },
+  multa: { name: 'Multa da pagare', cat: 'documenti', price: 0, icon: '🧾', hold: 'fine', noGift: true, desc: 'Il bigliettino lasciato dagli agenti sul tuo veicolo: si paga alle Poste Italiane.' },
   biglietto_visita: { name: 'Biglietto d\'ingresso', cat: 'documenti', price: 0, icon: '🎟️', hold: 'visit', noGift: true, desc: 'Apre il portale del monumento per tutta la giornata: puoi uscire e rientrare quando vuoi.' },
   passaporto: { name: 'Passaporto', cat: 'documenti', price: 0, icon: '📕', hold: 'passport', noGift: true, desc: 'Rilasciato dal Comune: serve per volare nei Paesi in cui la carta d\'identità non basta.' },
   // Patente di guida: compare dopo il primo esame superato in Motorizzazione (categorie nella scheda)
@@ -213,6 +215,9 @@ export const SERVICE_PRICES = {
   zeroAuraPenalty: 1000, // addebito giornaliero con Aura a zero
   fuelPerLiter: 1.89, // benzina al distributore (servito dal benzinaio), al litro
   towCall: 120, // uscita del carro attrezzi chiamato dal telefono (la riparazione si paga a parte in officina)
+  plateCar: 60, // targa di un'auto all'Agenzia Assicurativa (pratica compresa)
+  plateRide: 35, // targa di moto, scooter e quad
+  plateMount: 15, // il meccanico la monta in officina
   seizedRelease: 350, // dissequestro di un veicolo fermato al posto di blocco (ritiro in officina con la patente)
 };
 
@@ -243,6 +248,14 @@ export const PENALTIES = {
   noInsuranceAura: 3, // veicolo senza assicurazione (più € 866: NO_INSURANCE_FINE di civicdata.js)
   noPaperFine: 42, // certificato di assicurazione non mostrato, o mezzo ancora nei giorni per assicurarlo
   noLicensePaperFine: 42, // hai la patente giusta, ma non la mostri
+  // Infrazioni viste da un agente (roadwatch.js); la velocità va a scaglioni (speedFine)
+  parkingFine: 42, parkingFineRide: 25, parkingBadFine: 87, parkingBadRide: 41, // sosta vietata (auto, due ruote) e sosta pericolosa (fines.js)
+  noPlateFine: 87, // veicolo senza targa
+  overtakeFine: 167, // sorpasso azzardato, contromano
+  burnoutFine: 87, // sgommata in strada
+  brakeFine: 42, // frenata brusca senza motivo, passaggio bloccato
+  distanceFine: 42, // attaccato a chi precede
+  lightsFine: 42, // di notte a fari spenti
   oldIdFine: 52, // carta d'identità scaduta
   noIdFine: 105, // carta d'identità non mostrata
   noLicenseFine: 2000, // posto di blocco senza la patente giusta (più sequestro del veicolo e una notte in carcere)
@@ -400,7 +413,7 @@ const BASE = new Map(); // oggetto → { chiave: valore base }
 const REGISTERED = []; // [oggetto, chiavi, arrotondamento] dagli altri moduli
 const HOOKS = []; // funzioni (price) => void dagli altri moduli
 // Servizi con prezzo variabile; bustedFine, unpaidHospitalFine e zeroAuraPenalty sono multe e non cambiano
-const SERVICE_KEYS = ['hospital', 'faintBill', 'pizzaDelivery', 'candle', 'towCall', 'seizedRelease'];
+const SERVICE_KEYS = ['hospital', 'faintBill', 'pizzaDelivery', 'candle', 'towCall', 'seizedRelease', 'plateCar', 'plateRide', 'plateMount'];
 
 /** Prezzo arrotondato "da listino": euro interi sotto € 100, poi a 5, 50 e 100 euro. */
 export function roundPrice(v) {

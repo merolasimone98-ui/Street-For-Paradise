@@ -38,9 +38,9 @@ function edge(p, v) {
 }
 
 /** Il veicolo com'è adesso, per la rete (e la copia di sicurezza di chi vende). */
-export function record(v) {
+export function record(v, plates) {
   const p = v.body.position, r = (x, k) => Math.round(x * k) / k;
-  return { u: v.uid, m: v.model, c: v.color, h: r(v.health, 10), o: Math.round(v.odo || 0), f: v.usesFuel ? r(v.fuel, 10) : null, tu: { ...v.tune }, px: r(p.x, 100), pz: r(p.z, 100), r: r(v.heading, 1000) };
+  return { u: v.uid, m: v.model, c: v.color, h: r(v.health, 10), o: Math.round(v.odo || 0), f: v.usesFuel ? r(v.fuel, 10) : null, tu: { ...v.tune }, np: { none: 1, loose: 2 }[plates.travel(v.uid)] || 0, px: r(p.x, 100), pz: r(p.z, 100), r: r(v.heading, 1000) };
 }
 
 /** Dati di un veicolo arrivati da un amico: solo campi conosciuti e valori possibili. */
@@ -51,6 +51,7 @@ export function cleanRecord(d) {
   return {
     uid: d.u, model: d.m, name: def.name, color: rgb(d.c) ?? def.colors[0], health: num(d.h, 0, 100, 100), odo: Math.round(num(d.o, 0, 1e9, 0)), fuel: Number.isFinite(d.f) ? num(d.f, 0, 100, 50) : undefined,
     tune: { rims: rgb(t.rims), lowered: !!t.lowered, engine: Math.round(num(t.engine, 0, 3, 0)), brakes: !!t.brakes, neon: rgb(t.neon), tint: !!t.tint },
+    np: d.np === 1 ? 'none' : d.np === 2 ? 'loose' : 'on', // targa: mai fatta, ancora da montare, montata (plates.js)
     x: num(d.px, -9000, 9000, 0), z: num(d.pz, -9000, 9000, 0), heading: num(d.r, -100, 100, 0),
   };
 }
@@ -221,7 +222,7 @@ export class FriendSale {
     const fr = this.net.online(c.peer), v = this.car(c);
     if (!fr || !v || this.deal || this.ask) return;
     if (c.buy) { this.ask = { c, until: clock() + ANSWER }; this.tell(c.x, 'ask', fr); return; }
-    const rec = record(v);
+    const rec = record(v, this.g.plates);
     this.tell(c.x, 'open', fr);
     this.open(c, fr, cleanRecord(rec));
   }
@@ -358,7 +359,7 @@ export class FriendSale {
     if (this.data.sent[x]) { this.again(fr, x); return; }
     const D = this.deal, v = c && !c.buy ? this.m.vehicle(c.uid) : null;
     if (!D || D.c !== c || !D.me || D.over || d.p !== D.price || !v || v === this.g.driving) { this.tell(x, 'void', fr); return; }
-    const rec = record(v);
+    const rec = record(v, this.g.plates);
     this.data.sent[x] = { to: c.peer, p: D.price, b: d.b ? 1 : 0, rec, org: v.origin || null };
     this.m.handOver(v, D.price, c.who.n, { keep: true, chat: c, bank: !!d.b });
     this.lay();
@@ -384,6 +385,7 @@ export class FriendSale {
     c.st = 'done';
     g.state.changeHappiness(10, `Nuovo veicolo: ${v.name}`);
     g.insurance.bought(v);
+    g.plates.received(v, r.np);
     this.save();
     if (g.remotes) g.remotes.pkT = 0;
     this.tell(x, 'done', fr);
@@ -452,9 +454,11 @@ export class FriendSale {
       else {
         const v = g.vehicles.add({ ...r, owner: 'player' });
         g.insurance.bought(v);
+        g.plates.received(v, r.np);
         if (!g.garage.store(v)) { const P = this.place(), s = this.spot(P) || P.street; v.teleport(s.x, s.z, s.heading, 0); if (g.interior) v.mesh.visible = false; }
       }
-      const i = this.data.sold.findIndex((s) => s.price === S.p && s.plate === (plateFor(r.model, r.uid) || ''));
+      if (g.abroad) g.plates.received(r, r.np);
+      const i = this.data.sold.findIndex((s) => s.price === S.p && s.plate === (r.np === 'none' ? '' : plateFor(r.model, r.uid) || ''));
       if (i >= 0) this.data.sold.splice(i, 1);
       g.notify('PassaMano', `Vendita annullata: ${r.name} è di nuovo tuo.`, '🏷️');
     }
@@ -470,7 +474,7 @@ export class FriendSale {
       case 'ask': {
         const v = c && !c.buy && c.st === 'set' ? this.car(c) : null;
         if (!v) { this.tell(x, 'no', fr); return; }
-        this.tell(x, 'data', fr, record(v));
+        this.tell(x, 'data', fr, record(v, g.plates));
         if (!D) g.notify('PassaMano', `${fr.name} ti aspetta accanto al veicolo per firmare.`, '🏷️');
         return;
       }

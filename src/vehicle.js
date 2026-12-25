@@ -9,6 +9,8 @@ import { models } from './models.js';
 import { gripNode } from './hands.js';
 import { GloveBox } from './glovebox.js';
 import { dressPatrol, forceOf } from './policecar.js';
+import { PlateMesh, plainPlates, plateMount, plateStyle } from './plateart.js';
+import { plateFor } from './licenses.js';
 import { DetailBatch, radioCanvas, extrudeProfile, mergeGeometries, buildCarBody, fitDriver, driverPose, wheelHands, leverTarget, knobPosition, handbrakeGrip, HB_REST, HB_UP, drawCluster, fitDriverSeat, passengerFit, rearBench } from './carbody.js';
 
 export { DetailBatch };
@@ -49,6 +51,11 @@ export const blinkMaterial = () => new THREE.MeshStandardMaterial({ color: 0xffa
 const SHIFT_T = 0.5;
 /** Moto e motorini: secondi di sterzata tenuta per arrivare alla piega massima (in velocità). */
 export const LEAN_RAMP_S = 1.2;
+/** Sgommata (W + S): sotto questa velocità (m/s) le ruote posteriori girano a vuoto, più in alto W + S frena soltanto. */
+const BURN_FROM = 6;
+/** Giro a vuoto delle ruote posteriori (rad/s) e spinta in più nella ripartenza dopo una sgommata piena. */
+const BURN_SPIN = 46;
+const LAUNCH = 0.38;
 /** Velocità massima di ogni marcia come frazione della velocità massima del mezzo. */
 const gearTop = (gear, n) => (n ? Math.pow(gear / n, 0.85) : 1);
 
@@ -116,7 +123,18 @@ function barGrips(group, node, x, y, z, r, { tilt = [-1, 0, 0], out = 0.3, palm 
 }
 
 /** Vespa: scocca a "goccia" con cofani laterali, scudo, faro tondo sul manubrio e parafango anteriore. */
-function buildVespa(group, s, paint, black, chrome, headMat, tailMat, wheels, steerNodes) {
+/** Calotta del faro: chiude i lati e il dietro della lampada, così dalla sella non si vede la luce. */
+function lampCup(parent, r, depth, mat, x, y, z) {
+  const b = -depth / 2, P = (a, h) => new THREE.Vector2(a, h);
+  const g = new THREE.LatheGeometry([P(0.001, b - r * 0.8), P(r * 0.42, b - r * 0.74), P(r * 0.82, b - r * 0.42), P(r, b), P(r, depth / 2 - 0.004)], 20);
+  g.rotateX(Math.PI / 2);
+  const m = new THREE.Mesh(g, mat);
+  m.position.set(x, y, z);
+  m.castShadow = true;
+  parent.add(m);
+}
+
+function buildVespa(group, s, paint, black, chrome, headMat, tailMat, wheels, steerNodes, plate = 'moto') {
   const r = s.wheelR;
   const fw = twoWheel(r, 0.07);
   const rw = twoWheel(r, 0.08);
@@ -169,6 +187,7 @@ function buildVespa(group, s, paint, black, chrome, headMat, tailMat, wheels, st
   const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.05, 20), headMat);
   lamp.rotation.x = Math.PI / 2;
   lamp.position.set(0, 0.8, -0.1);
+  lampCup(col, 0.0725, 0.05, paint, 0, 0.8, -0.1);
   const rim = new THREE.Mesh(new THREE.TorusGeometry(0.072, 0.01, 8, 20), chrome);
   rim.position.set(0, 0.8, -0.075);
   col.add(lamp, rim);
@@ -194,10 +213,10 @@ function buildVespa(group, s, paint, black, chrome, headMat, tailMat, wheels, st
   crest.position.set(0, 0.17, 0.02);
   fHolder.add(crest);
   const D = new DetailBatch();
-  D.add(std(0xf2f2ee), new THREE.BoxGeometry(0.15, 0.1, 0.01), 0, 0.52, -0.85, -0.3, 0, 0);
+  const mount = plateMount(D, black, plate, { x: 0, y: 0.505, z: -0.965, rx: 0.1, ry: Math.PI }, [0, 0.56, -0.78]);
   D.add(chrome, new THREE.CylinderGeometry(0.038, 0.045, 0.36, 12), -0.2, 0.3, -0.42, Math.PI / 2 - 0.15, 0, 0);
   D.add(chrome, new THREE.BoxGeometry(0.34, 0.015, 0.015), 0, 0.33, 0.35);
-  D.build(group);
+  hangPlate(D.build(group), black, mount);
 }
 
 /**
@@ -428,7 +447,7 @@ function buildFormulaCar(group, s, paint, black, tailMat, wheels, steerNodes, ex
   return { cockpit, driver };
 }
 
-function buildSportBike(group, s, paint, black, chrome, headMat, tailMat, wheels, steerNodes, hyper, race = null) {
+function buildSportBike(group, s, paint, black, chrome, headMat, tailMat, wheels, steerNodes, hyper, race = null, plate = 'moto') {
   const r = s.wheelR;
   const fw = twoWheel(r, race ? 0.085 : 0.07);
   const rw = twoWheel(r, hyper || race ? 0.1 : 0.085);
@@ -467,13 +486,17 @@ function buildSportBike(group, s, paint, black, chrome, headMat, tailMat, wheels
   add(new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.12, 0.62), carbon), 0, 0.36, 0.05);
   const tank = add(new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.26, 6, 12), paint), 0, 0.9, 0.12, Math.PI / 2 - 0.25, 0, 0);
   tank.scale.set(1, 1, 0.85);
+  group.userData.tank = tank; // con i semimanubri bassi la multa si lascia qui (slip.js)
   add(new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.07, 0.36), black), 0, 0.87, -0.28, 0.1, 0, 0);
   add(new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.13, 0.55), paint), 0, 0.96, -0.62, -0.32, 0, 0);
   add(new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.32, 0.42), std(0x2a2c30, { metalness: 0.7, roughness: 0.35 })), 0, 0.5, 0.05);
   // Fari: due proiettori nel cupolino; fanale e targa
   for (const sx of [-1, 1]) add(new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.035, 0.03), headMat), sx * 0.07, 0.79, 0.8, 0.25, 0, 0);
   add(new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.035, 0.03), tailMat), 0, 1.0, -0.9, -0.3, 0, 0);
-  if (!race) add(new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.11, 0.01), std(0xf2f2ee)), 0, 0.72, -0.98, -0.6, 0, 0);
+  if (!race) {
+    const P = new DetailBatch(), mount = plateMount(P, black, plate, { x: 0, y: 0.7, z: -1.0, rx: 0.3, ry: Math.PI }, [0, 0.88, -0.84]);
+    hangPlate(P.build(group), black, mount);
+  }
   // Scarico: laterale e massiccio sulla H2R, corto sotto il codone sulla 1000, in titanio sul prototipo
   if (hyper) add(new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.09, 0.55, 16), chrome), 0.2, 0.52, -0.42, Math.PI / 2 - 0.35, 0, 0);
   else if (race) add(new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.42, 14), std(0x8a8f96, { metalness: 0.9, roughness: 0.3 })), 0.12, 0.62, -0.72, Math.PI / 2 - 0.35, 0, 0);
@@ -617,7 +640,7 @@ function buildKickScooter(group, s, paint, black, chrome, headMat, tailMat, whee
  * Quad 125cc: telaio basso a quattro ruote larghe, parafanghi in tinta, portapacchi, sella a cavalcioni,
  * manubrio largo che gira con le ruote anteriori, doppio faro, frecce e marmitta laterale.
  */
-function buildQuad(group, s, paint, black, chrome, headMat, tailMat, wheels, steerNodes) {
+function buildQuad(group, s, paint, black, chrome, headMat, tailMat, wheels, steerNodes, plate = 'moto') {
   const r = s.wheelR;
   const hx = s.track / 2, hz = s.wheelBase / 2;
   for (const [sx, sz, isFront] of [[1, hz, true], [-1, hz, true], [1, -hz, false], [-1, -hz, false]]) {
@@ -646,8 +669,8 @@ function buildQuad(group, s, paint, black, chrome, headMat, tailMat, wheels, ste
   for (const z of [0.5, 0.66, 0.82]) D.add(black, new THREE.BoxGeometry(0.54, 0.02, 0.02), 0, 0.87, z);
   for (const z of [-0.5, -0.66, -0.82]) D.add(black, new THREE.BoxGeometry(0.54, 0.02, 0.02), 0, 0.83, z);
   // Targa posteriore
-  D.add(std(0xf2f2ee), new THREE.BoxGeometry(0.17, 0.11, 0.01), 0, 0.5, -0.93, -0.2, 0, 0);
-  D.build(group);
+  const mount = plateMount(D, black, plate, { x: 0, y: 0.49, z: -0.95, rx: 0.1, ry: Math.PI }, [0, 0.56, -0.8]);
+  hangPlate(D.build(group), black, mount);
   // Carrozzeria in tinta: parafanghi sulle quattro ruote, musetto e codino, serbatoio
   const body = [];
   for (const sx of [-1, 1]) {
@@ -713,6 +736,11 @@ function buildQuad(group, s, paint, black, chrome, headMat, tailMat, wheels, ste
   return { L, R };
 }
 
+/** Il portatarga sta nella minuteria nera appena unita: la targa si aggancia a quella mesh (plateart.js). */
+function hangPlate(meshes, mat, mount) {
+  meshes.find((m) => m.material === mat).userData.plateMounts = [mount];
+}
+
 /** Frecce di moto, Vespe e motorini: accanto ai fari (cupolino o manubrio, girano con lo sterzo) e al fanale. */
 function addRideBlinkers(group, headMat, tailMat) {
   const L = blinkMaterial(), R = blinkMaterial();
@@ -758,6 +786,7 @@ export function buildVehicleMesh(kind, color, style = null, extra = {}) {
   let cockpit = null;
   let driver = null;
   let shell = null, layout = null, rig = null, blink = null;
+  const plate = extra.plate || 'moto'; // formato del portatarga delle due ruote (i ciclomotori ce l'hanno più piccolo)
   // Vernice a due strati: base metallizzata + trasparente lucido (clearcoat) che riflette cielo e città
   const paint = new THREE.MeshPhysicalMaterial({ color: paintTone(color), metalness: 0.45, roughness: 0.38, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.25 });
   const black = std(0x16171a, { roughness: 0.5 });
@@ -786,7 +815,7 @@ export function buildVehicleMesh(kind, color, style = null, extra = {}) {
       if (isFront) steerNodes.push(holder);
     }
   } else if (kind === 'moto' && (style === 'sport' || style === 'hyper' || style === 'motogp')) {
-    buildSportBike(group, s, paint, black, chrome, headMat, tailMat, wheels, steerNodes, style === 'hyper', style === 'motogp' ? extra : null);
+    buildSportBike(group, s, paint, black, chrome, headMat, tailMat, wheels, steerNodes, style === 'hyper', style === 'motogp' ? extra : null, plate);
   } else if (kind === 'moto') {
     const r = s.wheelR;
     const fw = twoWheel(r, 0.065);
@@ -824,6 +853,7 @@ export function buildVehicleMesh(kind, color, style = null, extra = {}) {
     light.rotation.x = Math.PI / 2;
     light.position.set(0, 0.55, -0.1);
     fork.add(light);
+    lampCup(fork, 0.0835, 0.06, black, 0, 0.55, -0.1);
     tube(group, new THREE.Vector3(0, 0.75, 0.45), new THREE.Vector3(0, r, -s.wheelBase / 2), 0.035, black);
     const tl = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.05, 0.03), tailMat);
     tl.position.set(0, 0.84, -0.92);
@@ -836,8 +866,8 @@ export function buildVehicleMesh(kind, color, style = null, extra = {}) {
       D.add(black, new THREE.BoxGeometry(0.03, 0.05, 0.75), sx * 0.11, r + 0.02, -0.36, 0.08, 0, 0);
     }
     D.add(std(0x2b2b2e, { metalness: 0.7, roughness: 0.4 }), new THREE.BoxGeometry(0.02, 0.05, 0.8), 0.15, r + 0.04, -0.34);
-    D.add(std(0xf2f2ee), new THREE.BoxGeometry(0.18, 0.12, 0.01), 0, 0.7, -0.96, -0.5, 0, 0);
-    D.build(group);
+    const mount = plateMount(D, black, plate, { x: 0, y: 0.68, z: -0.99, rx: 0.28, ry: Math.PI }, [0, 0.78, -0.8]);
+    hangPlate(D.build(group), black, mount);
     for (const sx of [-1, 1]) {
       tube(fork, new THREE.Vector3(sx * 0.3, 0.73, -0.27), new THREE.Vector3(sx * 0.33, 0.9, -0.3), 0.007, black);
       const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.06, 0.02), black);
@@ -851,9 +881,9 @@ export function buildVehicleMesh(kind, color, style = null, extra = {}) {
   } else if (kind === 'kick') {
     buildKickScooter(group, s, paint, black, chrome, headMat, tailMat, wheels, steerNodes, !!extra.electric);
   } else if (kind === 'quad') {
-    blink = buildQuad(group, s, paint, black, chrome, headMat, tailMat, wheels, steerNodes);
+    blink = buildQuad(group, s, paint, black, chrome, headMat, tailMat, wheels, steerNodes, plate);
   } else if (kind === 'scooter' && style === 'vespa') {
-    buildVespa(group, s, paint, black, chrome, headMat, tailMat, wheels, steerNodes);
+    buildVespa(group, s, paint, black, chrome, headMat, tailMat, wheels, steerNodes, plate);
   } else if (kind === 'scooter') {
     const r = s.wheelR;
     const fw = twoWheel(r, 0.07);
@@ -885,6 +915,9 @@ export function buildVehicleMesh(kind, color, style = null, extra = {}) {
     const light = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.08, 0.04), headMat);
     light.position.set(0, 0.72, -0.08);
     col.add(light);
+    const cup = new THREE.Mesh(new THREE.BoxGeometry(0.174, 0.094, 0.05), black);
+    cup.position.set(0, 0.72, -0.093);
+    col.add(cup);
     const tl = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.05, 0.03), tailMat);
     tl.position.set(0, 0.6, -0.86);
     group.add(tl);
@@ -897,9 +930,9 @@ export function buildVehicleMesh(kind, color, style = null, extra = {}) {
     }
     const D = new DetailBatch();
     D.add(chrome, new THREE.CylinderGeometry(0.04, 0.05, 0.42, 12), 0.17, 0.3, -0.5, Math.PI / 2 - 0.1, 0, 0);
-    D.add(std(0xf2f2ee), new THREE.BoxGeometry(0.16, 0.1, 0.01), 0, 0.5, -0.9, -0.4, 0, 0);
+    const mount = plateMount(D, black, plate, { x: 0, y: 0.485, z: -0.93, rx: 0.15, ry: Math.PI }, [0, 0.55, -0.76]);
     D.add(black, new THREE.BoxGeometry(0.3, 0.025, 0.5), 0, 0.71, -0.32);
-    D.build(group);
+    hangPlate(D.build(group), black, mount);
   } else {
     // bicicletta
     const r = s.wheelR;
@@ -951,6 +984,7 @@ export function buildVehicleMesh(kind, color, style = null, extra = {}) {
     lamp.rotation.x = Math.PI / 2;
     lamp.position.set(0, 0.6, -0.05);
     fork.add(lamp);
+    lampCup(fork, 0.0375, 0.05, black, 0, 0.6, -0.05);
     const rear = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.04, 0.02), tailMat);
     rear.position.set(0, 0.8, -0.38);
     group.add(rear);
@@ -986,11 +1020,16 @@ export function buildVehicleMesh(kind, color, style = null, extra = {}) {
   return { group, wheels, steerNodes, lights: { head: headMat, tail: tailMat }, crank, cockpit, driver, shell, layout, rig, blink };
 }
 
-/** Mesh di un modello (esposizione nei concessionari): stessa carrozzeria dei mezzi veri, senza fisica. */
-export function buildModelMesh(model, color) {
+/**
+ * Mesh di un modello (esposizione nei concessionari, mezzi istanziati): stessa carrozzeria dei mezzi veri, senza fisica.
+ * plates = false: portatarga vuoto, come un mezzo ancora da immatricolare.
+ */
+export function buildModelMesh(model, color, { plates = true } = {}) {
   const def = VEHICLE_MODELS[model] || VEHICLE_MODELS.berlina;
   const spec = { ...SPECS[def.kind], ...(def.spec || {}) };
-  return buildVehicleMesh(def.kind, color ?? def.colors[0], def.style || null, { spec, electric: !!def.electric });
+  const built = buildVehicleMesh(def.kind, color ?? def.colors[0], def.style || null, { spec, electric: !!def.electric, plate: plateStyle(model) });
+  if (plates) plainPlates(built.group);
+  return built;
 }
 
 let UID = 1;
@@ -1026,7 +1065,7 @@ export class Vehicle {
     this.accent = o.accent ?? null;
     this.number = o.number ?? null;
     this.race = def.style === 'formula' || def.style === 'motogp';
-    const built = buildVehicleMesh(this.kind, this.color, def.style || null, { spec: this.baseSpec, accent: o.accent, number: o.number, helmet: o.helmet, electric: !!def.electric });
+    const built = buildVehicleMesh(this.kind, this.color, def.style || null, { spec: this.baseSpec, accent: o.accent, number: o.number, helmet: o.helmet, electric: !!def.electric, plate: plateStyle(this.model) });
     this.mesh = built.group;
     this.driverDummy = built.driver || null;
     this.wheels = built.wheels;
@@ -1097,6 +1136,12 @@ export class Vehicle {
         this.steerNodes = this.glb.steerNodes;
       }
     }
+    // Targa: testo dall'identificativo (bici, monopattini e mezzi da gara non ne hanno). plated = montata: quella che
+    // leggono agenti, semafori e autovelox. Le pattuglie portano le loro (policecar.js)
+    this.plateText = this.race ? '' : o.plate ?? plateFor(this.model, this.uid);
+    this.plated = !!this.plateText;
+    this.plate = this.glb || o.police ? null : PlateMesh.of(this.mesh);
+    if (this.plate) this.plate.set(this.plateText);
     this.mesh.userData.vehicle = this; // per il raycast dei proiettili
     this.police = !!o.police;
     this.force = this.police ? forceOf(o.model) || 'polizia' : null; // 'polizia' | 'carabinieri'
@@ -1167,6 +1212,10 @@ export class Vehicle {
     this.slip = 0; // velocità laterale della derapata (m/s, + verso la sinistra del mezzo)
     this.skid = 0; // gomme che strisciano (0..1): stridio e fumo
     this.rearSpin = 0; // rotazione delle ruote posteriori (ferme con il freno a mano tirato)
+    this.burnK = 0; // sgommata (0..1): giri alti, ruote posteriori a vuoto, fumo
+    this.burnT = 0; // da quanto dura (s)
+    this.launch = 0; // spinta in più appena riparti (0..1)
+    this.odoT = 0; // orologio delle vibrazioni
     this.hbLever = 0; // leva del freno a mano nell'abitacolo (0 giù, 1 tirata)
     this.hbHand = 0; // mano destra sulla leva (0 sul volante, 1 sulla leva)
     this.occupied = false;
@@ -1309,6 +1358,15 @@ export class Vehicle {
     this.lightLevel = key;
     this.lightMats.head.emissiveIntensity = [0.05, 2.0, 4.2][level] || 0.05;
     this.lightMats.tail.emissiveIntensity = brake ? 3.2 : level > 0 ? 1.1 : 0.06;
+    if (this.plate) this.plate.light(level > 0);
+    this.updateBlink(0);
+  }
+
+  /** Targa montata oppure portatarga vuoto; text = altra targa (mezzi del traffico e degli amici). */
+  setPlate(on, text = this.plateText) {
+    this.plateText = text;
+    this.plated = on && !!text;
+    if (this.plate) this.plate.set(this.plated ? text : '');
   }
 
   /** Display della radio nell'abitacolo. */
@@ -1663,6 +1721,7 @@ export class Vehicle {
     this.slip = 0;
     this.hbK = 0;
     this.skid = 0;
+    this.burnK = this.burnT = this.launch = 0;
   }
 
   /** Alla guida: corpo dinamico con la sua massa reale. */
@@ -1680,6 +1739,11 @@ export class Vehicle {
   /** Auto e quad (non i mezzi da gara): il freno a mano blocca le ruote posteriori e fa derapare. */
   get drifts() {
     return !this.race && (!this.spec.ride || !!this.spec.wide);
+  }
+
+  /** Può sgommare (W + S): auto, moto, scooter e quad; mai i mezzi da gara e d'esame. */
+  get burns() {
+    return this.owner !== 'exam' && (this.drifts || (this.motorTwoWheel && !this.race));
   }
 
   get heading() {
@@ -1769,7 +1833,19 @@ export class Vehicle {
     let slip = measuredL;
     // Motore danneggiato: meno potenza e velocità; in panne o a secco non accelera più.
     // Con le ruote posteriori bloccate dal freno a mano il motore spinge meno (le gomme strisciano).
-    const power = (this.broken || this.fuel === 0 ? 0 : this.health < 50 ? 0.45 + this.health / 100 : 1) * (drifts ? 1 - 0.55 * this.hbK : 1);
+    const power = (this.broken || this.fuel === 0 ? 0 : this.health < 50 ? 0.45 + this.health / 100 : 1) * (drifts ? 1 - 0.55 * this.hbK : 1) * (1 + LAUNCH * this.launch);
+    // Sgommata (W + S): il freno tiene l'anteriore e le ruote posteriori girano a vuoto. Più dura, più la ripartenza è svelta;
+    // in velocità W + S prima rallenta. In impennata il freno serve solo a rimettere giù la ruota.
+    const both = !!(ctl && this.burns && power > 0 && ctl.throttle && ctl.brake && !ctl.stoppie && speed > -0.6 && this.wheelie < 0.05);
+    const burning = both && speed < BURN_FROM;
+    if (burning) this.burnT = Math.min(1.2, this.burnT + dt);
+    else if (this.burnT > 0) {
+      if (ctl && ctl.throttle && !ctl.brake && this.burnT > 0.25) this.launch = this.burnT / 1.2;
+      this.burnT = 0;
+    }
+    this.launch = Math.max(0, this.launch - (ctl && ctl.throttle ? dt / 1.1 : dt * 4));
+    this.burnK += ((burning ? 1 : this.launch * 0.55) - this.burnK) * Math.min(1, dt * (burning ? 6 : 4));
+    if (this.burnK < 0.01) this.burnK = 0;
     const vmax = s.maxSpeed * (this.health < 50 ? 0.55 + this.health / 110 : 1);
 
     if (ctl) {
@@ -1828,10 +1904,12 @@ export class Vehicle {
       }
       // Pedali premuti (in retromarcia il gas è S, il freno W)
       this.pedalIn.gas = (!!ctl.throttle && speed >= -0.4) || (!!ctl.brake && speed <= 0.4 && !ctl.throttle);
-      this.pedalIn.brake = (!!ctl.brake && speed > 0.4) || (!!ctl.throttle && speed < -0.4) || !!ctl.handbrake;
+      this.pedalIn.brake = (!!ctl.brake && speed > 0.4) || (!!ctl.throttle && speed < -0.4) || !!ctl.handbrake || burning;
       const gTop = n ? gearTop(this.gear, n) * vmax : vmax;
       const gLow = n && this.gear > 1 ? gearTop(this.gear - 1, n) * vmax : 0;
       this.rpm = n ? THREE.MathUtils.clamp(Math.abs(speed) / Math.max(1, gTop), 0, 1) : Math.min(1, Math.abs(speed) / vmax);
+      // Sgommata: giri al limitatore, che «taglia» in fretta
+      if (this.burnK > 0.05) this.rpm += (0.88 + 0.08 * Math.sin(this.odoT * 46) - this.rpm) * this.burnK;
       // Monopattino a spinta: si avanza a colpi di piede (una spinta ogni ~0,9 s), tra una spinta e l'altra si scorre
       let kickMul = 1;
       this.kicking = !!(s.stand && !this.def.electric && ctl.throttle && speed >= -0.2 && speed < vmax * 0.97);
@@ -1839,7 +1917,9 @@ export class Vehicle {
         this.kickPhase = (this.kickPhase + dt * (Math.PI * 2) / 0.9) % (Math.PI * 2);
         kickMul = 0.2 + 2.1 * Math.max(0, Math.sin(this.kickPhase));
       } else this.kickPhase = 0;
-      if (ctl.throttle && power > 0) {
+      if (burning) speed += ((this.motorTwoWheel ? 0.2 : 0.6) - speed) * Math.min(1, dt * 2.6);
+      else if (both) speed -= s.brake * 0.75 * dt;
+      else if (ctl.throttle && power > 0) {
         if (speed < -0.4) speed += s.brake * dt;
         else if (s.stand) speed += s.accel * kickMul * dt * Math.max(0.12, 1 - speed / vmax);
         else if (n && this.manual) {
@@ -1877,7 +1957,7 @@ export class Vehicle {
     // Benzina: solo i tuoi mezzi consumano (strada percorsa, più con l'acceleratore premuto, un filo al minimo)
     if (ctl && this.fuel > 0 && (this.owner === 'player' || this.owner === 'stolen')) {
       const perMeter = (FUEL_USE[this.kind] || 5) / 1000;
-      this.fuel = Math.max(0, this.fuel - (Math.abs(speed) * dt * perMeter * (ctl.throttle ? 1.15 : 0.45) + dt * 0.003));
+      this.fuel = Math.max(0, this.fuel - (Math.abs(speed) * dt * perMeter * (ctl.throttle ? 1.15 : 0.45) + dt * (0.003 + 0.02 * this.burnK)));
     }
     // Moto e motorini sterzano di più alle alte velocità (piega): curva più reattiva e fluida
     // (i mezzi da gara hanno il proprio valore: più aderenza, curvano forte anche ad alta velocità)
@@ -1897,13 +1977,20 @@ export class Vehicle {
       if (speed > 0.5) yawRate += Math.atan2(slip, Math.max(2, speed)) * (1.6 - 0.9 * this.hbK);
     }
     this.slip = slip;
-    // Gomme che strisciano (stridio e fumo): ruote posteriori bloccate in movimento o forte scivolata laterale
-    const skidT = drifts && total > 2 ? THREE.MathUtils.clamp((total - 2) / 7, 0, 1) * Math.max(this.hbK, THREE.MathUtils.clamp((Math.abs(slip) - 0.8) / 4, 0, 1)) : 0;
+    // Sgommando con lo sterzo girato il retrotreno va via di lato e il mezzo ruota attorno alle ruote anteriori
+    let swing = 0;
+    if (this.burnK > 0.2 && burning) {
+      const w = this.steer * (this.motorTwoWheel ? 0.6 : 1.25) * this.burnK * (1 - THREE.MathUtils.clamp(speed / BURN_FROM, 0, 1));
+      yawRate += w;
+      swing = -w * (s.wheelBase ? s.wheelBase / 2 : s.len * 0.3);
+    }
+    // Gomme che strisciano (stridio e fumo): ruote posteriori bloccate in movimento, forte scivolata laterale o sgommata
+    const skidT = Math.max(this.burnK * 0.7, drifts && total > 2 ? THREE.MathUtils.clamp((total - 2) / 7, 0, 1) * Math.max(this.hbK, THREE.MathUtils.clamp((Math.abs(slip) - 0.8) / 4, 0, 1)) : 0);
     this.skid += (skidT - this.skid) * Math.min(1, dt * 10);
-    v.x = fx * speed + lx * slip;
-    v.z = fz * speed + lz * slip;
+    v.x = fx * speed + lx * (slip + swing);
+    v.z = fz * speed + lz * (slip + swing);
     if (v.y > 2) v.y = 2; // niente "salti" sui cordoli
-    const moving = Math.abs(speed) >= 0.05 || Math.abs(slip) >= 0.05;
+    const moving = Math.abs(speed) >= 0.05 || Math.abs(slip) >= 0.05 || burning;
     this.body.angularVelocity.set(0, moving ? yawRate : 0, 0);
     if (!ctl && !moving) { v.x = 0; v.z = 0; }
     this.speed = speed;
@@ -1960,6 +2047,7 @@ export class Vehicle {
     // Freno a mano dell'amico: ruote posteriori ferme, leva tirata, fumo delle gomme
     this.hbK = s.hb || 0;
     this.skid = s.sk || 0;
+    this.burnK = s.bu || 0; // sgommata: ruote posteriori che girano a vuoto
     this.mesh.position.set(s.x, s.y, s.z);
     this.mesh.quaternion.set(b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w);
     this.poseParts(dt);
@@ -1990,22 +2078,25 @@ export class Vehicle {
     const m = this.blinkMats;
     if (!m) return;
     const l = lit && (ind === -1 || ind === 2), r = lit && (ind === 1 || ind === 2);
-    if (l === this._blL && r === this._blR) return;
+    const rest = this.lightLevel > 1 ? 0.25 : 0.04; // spente: un filo di luce solo con i fari accesi
+    if (l === this._blL && r === this._blR && rest === this._blRest) return;
     this._blL = l;
     this._blR = r;
-    m.L.emissiveIntensity = l ? 3.4 : 0.25;
-    m.R.emissiveIntensity = r ? 3.4 : 0.25;
+    this._blRest = rest;
+    m.L.emissiveIntensity = l ? 3.4 : rest;
+    m.R.emissiveIntensity = r ? 3.4 : rest;
   }
 
   /** Piega, impennata/stoppie, pedali, ruote e sterzo sulla mesh già allineata al corpo. */
   poseParts(dt) {
+    this.odoT = (this.odoT + dt) % 1000; // orologio delle vibrazioni
     if (this.spec.ride) {
       if (this.fallen) {
         // A terra su un fianco dopo una caduta (finché non lo rialzi con F)
         this.mesh.rotateZ(1.32);
         this.mesh.position.y += 0.05;
       } else {
-        this.mesh.rotateZ(this.lean);
+        this.mesh.rotateZ(this.lean + (this.burnK > 0.05 ? Math.sin(this.odoT * 31) * 0.012 * this.burnK : 0)); // il retrotreno scodinzola
         const half = this.spec.wheelBase / 2;
         if (this.wheelie > 0.005) {
           // Impennata attorno all'asse posteriore
@@ -2028,7 +2119,7 @@ export class Vehicle {
     const roll = (this.speed / this.spec.wheelR) * dt;
     this.wheelSpin += roll;
     // Freno a mano tirato: le ruote posteriori si fermano (al rilascio riprendono a girare)
-    this.rearSpin += roll * (this.hbK > 0 && this.drifts ? 1 - THREE.MathUtils.smoothstep(this.hbK, 0.15, 0.6) : 1);
+    this.rearSpin += roll * (this.hbK > 0 && this.drifts ? 1 - THREE.MathUtils.smoothstep(this.hbK, 0.15, 0.6) : 1) + this.burnK * BURN_SPIN * dt;
     for (const w of this.wheels) w.node.rotation.x = w.front === false ? this.rearSpin : this.wheelSpin;
     for (const n of this.steerNodes) n.rotation.y = this.steer * 0.45;
     if (this.shell) {
@@ -2048,7 +2139,9 @@ export class Vehicle {
         this.suspPitch += (tp - this.suspPitch) * ks;
         this.suspRoll += (tr - this.suspRoll) * ks;
       }
-      this.shell.rotation.set(this.suspPitch, 0, this.suspRoll);
+      // Sgommando la coda si siede e la scocca vibra
+      const bk = this.burnK, shake = bk > 0.05 ? Math.sin(this.odoT * 57) * 0.0024 * bk : 0;
+      this.shell.rotation.set(this.suspPitch - 0.011 * bk, 0, this.suspRoll + shake);
     }
     if (this.carRig) this.poseCabin(dt);
   }
@@ -2180,6 +2273,7 @@ export class VehicleManager {
     this.offsite = [];
     // Multiplayer: ospite nella città di un amico (i propri mezzi restano dove sono, quelli presi qui vanno nel garage di casa)
     this.guestMode = false;
+    this.plates = {}; // state.plates: veicoli tuoi senza la targa montata
   }
 
   /** Emette fumo/fuoco dai veicoli danneggiati vicini al punto di vista e il fumo delle gomme che strisciano. */
@@ -2219,6 +2313,7 @@ export class VehicleManager {
   add(opts) {
     const v = new Vehicle(this.scene, this.physics, opts);
     if (!v.city && v.owner !== 'npc') v.city = this.city;
+    if (v.owner === 'player' && !v.rental && this.plates[v.uid]) v.setPlate(false); // targa ancora da montare (plates.js)
     this.list.push(v);
     return v;
   }

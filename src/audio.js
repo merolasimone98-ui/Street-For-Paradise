@@ -1213,13 +1213,15 @@ class AudioEngine {
   }
 
   /** Clacson di un automobilista NPC (doppio colpo, volume in base alla distanza). */
-  npcHorn(kind, distance = 10) {
+  npcHorn(kind, distance = 10, style = 'double') {
     if (!this.ready) return;
     const k = Math.max(0.05, 1 - distance / 70);
     const moto = kind === 'scooter' || kind === 'moto';
-    for (let i = 0; i < 2; i++) {
+    // Due colpi (di serie), uno lungo di protesta o uno breve: ogni clacson è un po' diverso dagli altri
+    const beats = style === 'long' ? [[0, rand(0.75, 1.15)]] : style === 'short' ? [[0, 0.16]] : [[0, 0.2], [0.26, rand(0.18, 0.34)]], pitch = rand(0.94, 1.06);
+    for (const [start, dur] of beats) {
       for (const f of moto ? [520, 650] : [370, 466]) {
-        this.tone({ type: moto ? 'square' : 'sawtooth', freq: f, start: i * 0.26, dur: 0.2, gain: (moto ? 0.03 : 0.05) * k, attack: 0.01 });
+        this.tone({ type: moto ? 'square' : 'sawtooth', freq: f * pitch, start, dur, gain: (moto ? 0.03 : 0.05) * k, attack: 0.01 });
       }
     }
   }

@@ -43,11 +43,12 @@ Su schermi touch compaiono da soli i comandi a sfioramento (su PC restano nascos
 | 🎒 · ⏸ | Inventario/Telefono (TAB) · Mappa e pausa (ESC) |
 | 💬 | Chat con gli amici (solo in una stanza multiplayer) |
 | GAS · FRENO | Accelera · frena/retromarcia |
-| 📯 · 💡 | Clacson · abbaglianti |
+| 📯 · 💡 · 👁 | Clacson · fari (spenti, anabbaglianti, abbaglianti) · prima persona |
+| GAS + FRENO insieme | Sgommata |
 | ⬅ · ⚠ · ➡ (alla guida) | Freccia sinistra · quattro frecce · freccia destra (bici e monopattini: solo ⬅ ➡) |
 | IMPENNA · STOPPIE | Solo su moto, motorini e bici |
 | M− · M+ | Marcia giù/su con il cambio manuale |
-| 🗂️ (in auto) | Vano nel cruscotto con il certificato di assicurazione |
+| 🗂️ (in auto) | Vano nel cruscotto con il certificato di assicurazione e la targa da montare |
 | Pulsanti della barra (al controllo dei documenti) | Porgi il documento · apri il cruscotto · «Non ce l'ho» |
 | ○ · − · + · ✕ (fotocamera del telefono) | Scatta · zoom · torna all'annuncio |
 | MIRA · SPARA (pistola in mano) | Mira (tocca di nuovo per smettere) · spara |
@@ -69,13 +70,15 @@ Su schermi touch compaiono da soli i comandi a sfioramento (su PC restano nascos
 | Shift sinistro (auto e quad) | Freno a mano: blocca le ruote posteriori, in curva parte la derapata |
 | Ctrl sinistro + S | Stoppie (ruota posteriore sollevata) |
 | H | Clacson (tocco breve o tenuto premuto) |
-| T | Abbaglianti |
+| T | Fari: spenti → anabbaglianti → abbaglianti |
+| V (alla guida) | Prima persona, e di nuovo la visuale di prima |
+| W + S (auto, moto, scooter, quad) | Sgommata: lascia la S e riparti più svelto |
 | Z · X · C (alla guida) | Freccia sinistra · quattro frecce · freccia destra (si spengono da sole dopo la svolta) |
 | R (in auto) | Radio: cambia stazione / spegni |
-| O (in auto) | Apri il vano nel cruscotto: riponi, leggi o prendi il certificato di assicurazione |
+| O (in auto) | Apri il vano nel cruscotto: riponi, leggi o prendi il certificato di assicurazione e la targa |
 | E · O · N (al controllo dei documenti) | Porgi il documento · apri il cruscotto · «Non ce l'ho» |
 | Clic o Spazio · rotella · F (fotocamera del telefono) | Scatta · zoom · torna all'annuncio |
-| Rotella avanti (in auto) | Prima persona con abitacolo |
+| Rotella avanti | Prima persona (alla guida anche con V) |
 | ESC | Mappa (zoom, ricerca dei luoghi, navigatore) · Impostazioni · Statistiche (Aura) · Pausa con l'elenco completo dei comandi |
 | C (a piedi) | Scheda personaggio |
 | V (tenuto premuto) | Salta il viaggio dall'universo e la panoramica 0-18 anni |
@@ -89,11 +92,19 @@ Su schermi touch compaiono da soli i comandi a sfioramento (su PC restano nascos
 
 ## Novità
 
+- **Infrazioni davanti agli agenti**: se Polizia o Carabinieri ti vedono correre troppo, sorpassare in modo pericoloso, andare contromano, sgommare, frenare di colpo, bloccare chi hai dietro, stare attaccato a chi precede, passare con il rosso, girare senza targa o di notte a fari spenti, accendono subito lampeggianti e sirena. Hai 10 secondi per fermarti: se ti fermi c'è il controllo con la multa giusta per quello che hai fatto, se non ti fermi scattano le stelle e l'inseguimento.
+- **Targhe vere**: un veicolo nuovo esce dal concessionario senza targa. La fai all'Agenzia Assicurativa (circa € 60 le auto, € 35 moto e scooter, secondo la città), te la danno subito: la tieni nell'inventario o nel cruscotto, e in officina il meccanico la monta (circa € 15). Solo allora si vede sul veicolo. Senza targa semafori e autovelox non possono multarti, ma gli agenti sì; se stai davvero andando a farla puoi spiegarlo, ti credono e ti lasciano andare.
+- **Autovelox e divieto di sosta**: colonnine con preavviso e flash (limite 50 in città), tratti con cartelli di divieto e cordolo giallo e nero. Se lasci il veicolo dove non si può e una pattuglia passa davvero di lì, un agente scende, scrive e lascia un bigliettino rosa sotto il tergicristallo, o sul manubrio di moto e bici. Se torni in tempo e lo sposti, niente multa.
+- **Poste Italiane**: nuovo ufficio con tre sportelli, distributore dei numeri e totem. Leggi le multe, scegli quali pagare, in contanti o con la carta, e ricevi la ricevuta timbrata. Entro 5 giorni paghi il 30% in meno, dopo 15 l'importo aumenta. Nel telefono la nuova app «Poste» le elenca e ti porta all'ufficio.
+- **Fari, prima persona e sgommata**: T passa da fari spenti ad anabbaglianti ad abbaglianti, con un fascio che parte dai fanali veri e una spia accanto al tachimetro. V porta subito in prima persona su auto, moto e bici, e di nuovo alla visuale di prima. W + S insieme fa sgommare auto, moto, scooter e quad, con fumo leggero e una ripartenza un po' più svelta.
+- **Clacson degli altri**: se tagli la strada, ostacoli o commetti un'infrazione davanti a un automobilista, protesta con il clacson.
+- **Dopo un arresto** il veicolo che stavi usando ti aspetta parcheggiato fuori dalla stazione di Polizia.
+
 - **Tedesco e russo completi**: tradotti circa 1.200 testi che prima comparivano in inglese (negozi, banca, tuning, officina, Messa e confessione, racconto dell'infanzia, Paradiso, passanti, tornei), e i dialoghi con i passanti si traducono frase per frase.
 
 - **PassaMano, vendi il tuo usato dal telefono**: nuova app del telefono. Scegli un tuo veicolo, gli cammini attorno e lo fotografi davvero con la fotocamera del telefono (fino a 3 foto), decidi il prezzo e pubblichi l'annuncio con modello, chilometri, condizioni e targa. Dopo un po' un acquirente ti scrive: arriva la notifica, chattate, trattate il prezzo e fissate un orario. All'ora stabilita arriva a piedi al tuo garage, controlla il veicolo, firma con te il passaggio di proprietà, paga (in contanti, o con un bonifico sopra i € 5.000 se hai il conto) e se ne va guidandolo. Se lo fai aspettare troppo se ne va; se gli hai scritto «nessun danno» e non è vero, perdi 2 Aura.
 - **Compravendita tra amici**: in una stanza multiplayer la stessa app mostra gli annunci degli amici. Gli scrivi, vi accordate su prezzo e orario e vi trovate davanti al garage: due firme sullo stesso atto, poi soldi e chiavi cambiano mano. Se la connessione cade a metà, i soldi tornano a chi comprava e il veicolo resta a chi vendeva.
-- **Pattuglie e posti di blocco**: poche auto di Polizia e Carabinieri, con livree diverse e lampeggianti a LED che di sera brillano, girano nel traffico; tre posti di blocco presidiano i punti strategici della città e cambiano ogni tre ore. Una volta su dieci ti fanno segno di fermarti: l'agente viene al finestrino e chiede carta d'identità e patente (E, dal portafoglio) e l'assicurazione (O, dal cruscotto). Ogni documento che manca ha la sua multa: € 42 per la patente o il certificato non mostrati, € 105 per la carta d'identità (€ 52 se è scaduta), € 866 se il veicolo non è assicurato. Senza la patente giusta: sequestro del veicolo, € 2.000, −10 Aura e una notte in carcere. Con un veicolo rubato vieni arrestato. Bici e monopattini non vengono fermati.
+- **Pattuglie e posti di blocco**: poche auto di Polizia e Carabinieri, con livree diverse e lampeggianti a LED che di sera brillano, girano nel traffico; cinque posti di blocco presidiano i punti strategici della città e cambiano ogni due ore. L'auto è accostata a bordo strada, fuori dalla corsia e dal marciapiede, e l'agente in piedi alza la paletta mentre arrivi (una volta su quattro; le pattuglie di passaggio una su dieci): accosti nella piazzola, viene al finestrino e chiede carta d'identità e patente (E, dal portafoglio) e l'assicurazione (O, dal cruscotto). Ogni documento che manca ha la sua multa: € 42 per la patente o il certificato non mostrati, € 105 per la carta d'identità (€ 52 se è scaduta), € 866 se il veicolo non è assicurato. Senza la patente giusta: sequestro del veicolo, € 2.000, −10 Aura e una notte in carcere. Con un veicolo rubato vieni arrestato. Bici e monopattini non vengono fermati.
 - **Se non ti fermi**: parte l'inseguimento. Le volanti ti stanno dietro, si fanno largo nel traffico e una prova a bloccarti davanti. Se ti prendono: 3 giorni in prigione e € 5.000 di multa.
 - **Città più piene**: molte più auto e persone per strada, fino a circa 60 mezzi e 240 passanti su un PC potente (prima 13 e 52), con numeri più bassi sul telefono. Da vicino sono completi, più lontano versioni leggere disegnate tutte insieme. La quantità segue il preset grafico o la tua scelta in «Traffico e passanti», e se il dispositivo rallenta si riduce da sola. Le auto accostano quando sentono una sirena e superano chi è fermo sulla corsia.
 - **Dettagli**: l'orologio del telefono cammina mentre lo guardi; ESC apre la mappa anche quando il mouse è libero; le persone tengono il telefono davanti agli occhi; la processione del Venerdì Santo entra in Cattedrale e libera la strada; motore fisico più leggero e memoria liberata a ogni viaggio.
@@ -215,7 +226,7 @@ Su schermi touch compaiono da soli i comandi a sfioramento (su PC restano nascos
 Casa con garage, Ospedale, Minimarket, Concessionario, Armeria, Boutique, 2 Farmacie, Banca con ATM, Trattoria, Pizzeria,
 Chiesa, Stazione di Polizia, Locale, Officina, case in vendita (interni diversi), Piazza del Monumento, bancomat sui marciapiedi,
 Scuola di Danza, Laboratorio Musicale, Cittadella dello Sport (Stadio e Centro Polisportivo), Autodromo, Stazione internazionale e Aeroporto con autonoleggio,
-Municipio e Agenzia Assicurativa (Centro Civico), Cimitero, monumenti da visitare in 18 città,
+Municipio e Agenzia Assicurativa (Centro Civico), Poste Italiane, Cimitero, monumenti da visitare in 18 città, autovelox e zone con divieto di sosta,
 furgoncini dello street food, traffico, passanti, senzatetto, veicoli parcheggiati, pattuglie e posti di blocco di Polizia e Carabinieri. Nelle città lontane da casa: Grand Hotel.
 
 ## Struttura

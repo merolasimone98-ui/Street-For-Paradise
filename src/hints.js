@@ -21,6 +21,10 @@ const btn = (...labels) => labels.map((l) => `<span class="hh-btn">${l}</span>`)
 const row = (...pairs) => `<div class="hh-row">${pairs.map(([keys, text]) => `<span class="hh-pair">${keys}<span class="hh-t">${text}</span></span>`).join('')}</div>`;
 const note = (text) => `<div class="hh-note">${text}</div>`;
 
+// Sgommata: gas e freno insieme
+const BURN = [`${kbd('W')}+${kbd('S')}`, 'Sgommata'];
+const BURN_TOUCH = [`${btn('GAS')}+${btn('FRENO')}`, 'Sgommata'];
+
 const onFoot = (g) => !g.driving;
 const riding = (test) => (g) => !!g.driving && test(g.driving);
 const isKick = (v) => v.kind === 'kick';
@@ -52,12 +56,12 @@ const HINTS = {
     times: 3, dur: 9, when: riding(isCar),
     // Le monoposto da gara non hanno il freno a mano su SHIFT (resta SPAZIO) e non derapano
     kb: (g) => row([kbd('W'), 'Accelera'], [kbd('S'), 'Frena e retromarcia'], [kbd('A', 'D'), 'Sterza'])
-      + row([kbd(g.driving && g.driving.race ? 'SPAZIO' : 'SHIFT SX'), 'Freno a mano'], [kbd('H'), 'Clacson'], [kbd('T'), 'Abbaglianti'])
-      + row([kbd('R'), 'Radio'], [kbd('Z', 'C'), 'Frecce'], [kbd('F'), 'Scendi'])
+      + row([kbd(g.driving && g.driving.race ? 'SPAZIO' : 'SHIFT SX'), 'Freno a mano'], ...(g.driving && g.driving.race ? [] : [BURN]), [kbd('H'), 'Clacson'])
+      + row([kbd('T'), 'Fari'], [kbd('V'), 'Prima persona'], [kbd('R'), 'Radio'], [kbd('Z', 'C'), 'Frecce'], [kbd('F'), 'Scendi'])
       + (g.driving && g.driving.race ? '' : note('Freno a mano in curva: il retrotreno scivola, controsterza per tenere la derapata.')),
     touch: (g) => row([btn('GAS', 'FRENO'), 'Pedali'], [btn('◀', '▶'), 'Sterzo'])
-      + (g.driving && g.driving.race ? row([btn('📯'), 'Clacson'], [btn('💡'), 'Abbaglianti'])
-        : row([btn('FRENO A MANO'), 'Derapata'], [btn('📯'), 'Clacson'], [btn('💡'), 'Abbaglianti'])),
+      + (g.driving && g.driving.race ? row([btn('📯'), 'Clacson'], [btn('💡'), 'Fari'], [btn('👁'), 'Prima persona'])
+        : row([btn('FRENO A MANO'), 'Derapata'], BURN_TOUCH) + row([btn('📯'), 'Clacson'], [btn('💡'), 'Fari'], [btn('👁'), 'Prima persona'])),
   },
   glove: { // hai con te il certificato dell'auto che stai guidando: si ripone nel cruscotto
     times: 3, dur: 9, when: (g) => { const v = g.driving, p = v && !v.spec.ride && g.insurance.policy(v.uid); return !!p && p.where === 'bag' && Math.abs(v.speed) < 2; },
@@ -67,30 +71,31 @@ const HINTS = {
   quad: {
     times: 2, dur: 9, when: riding(isQuad),
     kb: () => row([kbd('W'), 'Accelera'], [kbd('S'), 'Frena e retromarcia'], [kbd('A', 'D'), 'Sterza'])
-      + row([kbd('SHIFT SX'), 'Freno a mano'], [kbd('H'), 'Clacson'], [kbd('T'), 'Abbaglianti'])
-      + row([kbd('Z', 'C'), 'Frecce'], [kbd('F'), 'Scendi']),
+      + row([kbd('SHIFT SX'), 'Freno a mano'], BURN, [kbd('H'), 'Clacson'])
+      + row([kbd('T'), 'Fari'], [kbd('V'), 'Prima persona'], [kbd('Z', 'C'), 'Frecce'], [kbd('F'), 'Scendi']),
     touch: () => row([btn('GAS', 'FRENO'), 'Pedali'], [btn('◀', '▶'), 'Sterzo'])
-      + row([btn('FRENO A MANO'), 'Derapata'], [btn('📯'), 'Clacson'], [btn('💡'), 'Abbaglianti']),
+      + row([btn('FRENO A MANO'), 'Derapata'], BURN_TOUCH) + row([btn('📯'), 'Clacson'], [btn('💡'), 'Fari'], [btn('👁'), 'Prima persona']),
   },
   moto: {
     times: 3, dur: 10, when: riding(isMoto),
-    kb: () => row([kbd('SHIFT'), 'Impennata'], [`${kbd('CTRL')}+${kbd('S')}`, 'Stoppie'])
-      + row([kbd('H'), 'Clacson'], [kbd('T'), 'Abbaglianti'], [kbd('Z', 'C'), 'Frecce'], [kbd('F'), 'Scendi'])
+    kb: () => row([kbd('SHIFT'), 'Impennata'], [`${kbd('CTRL')}+${kbd('S')}`, 'Stoppie'], BURN)
+      + row([kbd('T'), 'Fari'], [kbd('V'), 'Prima persona'], [kbd('H'), 'Clacson'], [kbd('Z', 'C'), 'Frecce'], [kbd('F'), 'Scendi'])
       + note("Dosa l'equilibrio: oltre il limite cadi. Il casco dimezza i danni."),
-    touch: () => row([btn('IMPENNA'), 'Impennata'], [btn('STOPPIE'), 'Stoppie'])
+    touch: () => row([btn('IMPENNA'), 'Impennata'], [btn('STOPPIE'), 'Stoppie'], BURN_TOUCH)
+      + row([btn('💡'), 'Fari'], [btn('👁'), 'Prima persona'])
       + note("Dosa l'equilibrio: oltre il limite cadi."),
   },
   bike: {
     times: 2, dur: 9, when: riding(isBike),
     kb: () => row([kbd('W'), 'Pedala'], [kbd('S'), 'Frena'], [kbd('SHIFT'), 'Impenna'])
-      + row([kbd('Z', 'C'), 'Segnala la svolta con il braccio'], [kbd('F'), 'Scendi']),
-    touch: () => row([btn('GAS'), 'Pedala'], [btn('IMPENNA'), 'Impenna'])
+      + row([kbd('T'), 'Fari'], [kbd('V'), 'Prima persona'], [kbd('Z', 'C'), 'Segnala la svolta con il braccio'], [kbd('F'), 'Scendi']),
+    touch: () => row([btn('GAS'), 'Pedala'], [btn('IMPENNA'), 'Impenna'], [btn('👁'), 'Prima persona'])
       + row([btn('⬅', '➡'), 'Segnala la svolta con il braccio']),
   },
   kick: {
     times: 2, dur: 9, when: riding(isKick),
     kb: (g) => row([kbd('W'), g.driving && g.driving.def.electric ? 'Accelera' : 'Spingi con il piede (tieni premuto)'], [kbd('S'), 'Frena'])
-      + row([kbd('Z', 'C'), 'Segnala la svolta con il braccio'], [kbd('F'), 'Scendi']),
+      + row([kbd('T'), 'Fari'], [kbd('V'), 'Prima persona'], [kbd('Z', 'C'), 'Segnala la svolta con il braccio'], [kbd('F'), 'Scendi']),
     touch: (g) => row([btn('GAS'), g.driving && g.driving.def.electric ? 'Accelera' : 'Spingi con il piede (tieni premuto)'])
       + row([btn('⬅', '➡'), 'Segnala la svolta con il braccio']),
   },
@@ -296,7 +301,8 @@ const CONTROLS_KB = [
     [kbd('W'), 'Accelera'], [kbd('S'), 'Frena e retromarcia'], [kbd('A', 'D'), 'Sterza'],
     [kbd('SHIFT SX', 'SPAZIO'), 'Freno a mano (auto e quad: derapata)'],
     [kbd('E', 'Q'), 'Marcia su / giù (cambio manuale)'], [kbd('SHIFT'), 'Impennata'], [`${kbd('CTRL')}+${kbd('S')}`, 'Stoppie'],
-    [kbd('H'), 'Clacson'], [kbd('T'), 'Abbaglianti'], [kbd('R'), 'Radio'], [kbd('Z', 'C'), 'Frecce'], [kbd('X'), 'Quattro frecce'],
+    [`${kbd('W')}+${kbd('S')}`, 'Sgommata, poi riparti più svelto (auto, moto, scooter, quad)'],
+    [kbd('H'), 'Clacson'], [kbd('T'), 'Fari: spenti, anabbaglianti, abbaglianti'], [kbd('V'), 'Prima persona'], [kbd('R'), 'Radio'], [kbd('Z', 'C'), 'Frecce'], [kbd('X'), 'Quattro frecce'],
     [kbd('O'), 'Cruscotto: certificato di assicurazione (in auto)'],
     [kbd('E', 'N'), 'Al controllo: porgi il documento / non ce l\'hai'],
   ]],
@@ -314,7 +320,9 @@ const CONTROLS_TOUCH = [
   ['Alla guida', [
     [btn('GAS', 'FRENO'), 'Pedali'], [btn('◀', '▶'), 'Sterzo'], [btn('M+', 'M−'), 'Marcia su / giù (cambio manuale)'],
     [btn('FRENO A MANO'), 'Freno a mano: derapata (auto e quad)'],
-    [btn('IMPENNA'), 'Impennata'], [btn('STOPPIE'), 'Stoppie'], [btn('📯'), 'Clacson'], [btn('💡'), 'Abbaglianti'],
+    [btn('IMPENNA'), 'Impennata'], [btn('STOPPIE'), 'Stoppie'], [btn('📯'), 'Clacson'],
+    [`${btn('GAS')}+${btn('FRENO')}`, 'Sgommata, poi riparti più svelto (auto, moto, scooter, quad)'],
+    [btn('💡'), 'Fari: spenti, anabbaglianti, abbaglianti'], [btn('👁'), 'Prima persona'],
     [btn('⬅', '➡'), 'Frecce'], [btn('⚠'), 'Quattro frecce'],
     [btn('🗂️'), 'Cruscotto: certificato di assicurazione (in auto)'],
   ]],

@@ -44,6 +44,7 @@ const BTN = {
   brake: ['KeyS', 'FRENO', 'tc-pedal tc-brake'],
   horn: ['KeyH', '📯', 'tc-small'],
   lights: ['KeyT', '💡', 'tc-small'],
+  view: ['KeyV', '👁', 'tc-small'], // prima persona e ritorno
   wheelie: ['ShiftLeft', 'IMPENNA', 'tc-small tc-wide'],
   handbrake: ['ShiftLeft', 'FRENO A MANO', 'tc-small tc-wide tc-hb'],
   stoppie: ['stoppie', 'STOPPIE', 'tc-small tc-wide'],
@@ -218,7 +219,7 @@ export class TouchControls {
     const extra = [];
     if (kind === 'foot' && sub === 'pistol') extra.push('aim', 'fire');
     if (kind !== 'foot') {
-      extra.push('exit', 'horn', 'lights');
+      extra.push('exit', 'horn', 'lights', 'view');
       if (sub === 'moto') extra.push('wheelie', 'stoppie');
       else if (sub === 'bike') extra.push('wheelie');
       else if (sub === 'car' || sub === 'quad') extra.push('handbrake'); // SHIFT sinistro: derapata

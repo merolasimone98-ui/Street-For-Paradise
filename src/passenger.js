@@ -171,6 +171,7 @@ export class PassengerService {
     g.rig.targetDist = v.spec.ride ? 4.8 : 7.5;
     g.rig.height = v.spec.ride ? 1.6 : 1.3;
     g.rig.yaw = v.heading + Math.PI;
+    g.viewBack = null;
     this.place();
     audio.door();
     g.toast(`Sei salito sul mezzo di ${this.ride.name}: F per scendere.`, 3000);
@@ -296,6 +297,8 @@ export class PassengerService {
     g.rig.targetDist = Math.min(g.rig.targetDist, 5);
     if (!wasSeated) return; // un'altra scena (ospedale, prigione, Inferno…) ha già spostato il giocatore
     const v = car ? car.v : null;
+    if (v) v.updateCockpit(false);
+    g.rig.firstPerson = false;
     const ex = v ? this.exitPoint(v, r.s) : { x: seatPos.x, z: seatPos.z, facing: pl.facing };
     const y = Math.max(0.35, (v ? v.body.position.y : seatPos.y) - 0.3);
     if (reason === 'crash') {

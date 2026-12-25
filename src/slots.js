@@ -4,7 +4,7 @@
 // p14, posto 1). Prima di sederti il gioco sceglie un posto che nessun amico occupa; se due giocatori prendono lo
 // stesso posto nello stesso istante resta a chi ha la priorità (l'host, poi gli ospiti in ordine di arrivo) e l'altro
 // passa al posto libero più vicino. Altri prefissi: "or:0" consolle dell'organo a canne (la suona uno alla volta), "sp:<n>"
-// sportelli del Municipio, "ag:<n>" consulenti dell'agenzia assicurativa, "gr:"/"gn:" tombe dei genitori e dei nonni.
+// sportelli del Municipio, "po:<n>" sportelli delle Poste, "ag:<n>" consulenti dell'agenzia assicurativa, "gr:"/"gn:" tombe dei genitori e dei nonni.
 // Qui anche i campi di rete delle attività condivise, sempre ripuliti:
 // `sg` (gara o allenamento in corso), `tr` (seduto in un taxi), `tx` (il tuo taxi), `rb`/`rd` (conto e piatto al ristorante).
 import * as THREE from 'three';

@@ -1033,6 +1033,7 @@ const _mp = new THREE.Vector3();
 // Avambracci a riposo delle mani articolate: pollice in avanti, palmo verso la coscia (non all'indietro)
 const REST_TWIST = 1.12;
 const TWIST_STATES = new Set(['auto', 'sit', 'lie', 'phone', 'jump', 'give', 'call', 'shield', 'startle', 'tumble', 'sprawl', 'rise', 'smoke', 'stoop']);
+const HALT_WRIST = 0.46; // «Alt»: il polso si piega di lato, così la paletta alzata resta dritta
 const AIM_REACH = 0.54; // dal collo all'impugnatura della pistola puntata
 const ARM_REACH = 0.52; // dalla spalla al polso con il gomito appena piegato
 const _gi = new THREE.Matrix4(), _gm = new THREE.Matrix4(), _gp = new THREE.Vector3(), _gs = new THREE.Vector3();
@@ -1094,7 +1095,7 @@ export class HumanAnimator {
     this.gripW = { L: 0, R: 0 };
     this.gripAt = { L: null, R: null };
     this.aimW = 0; this.aimP = 0; // pistola a due mani: peso e inclinazione della mira
-    this.toolGrips = null; // mani su uno strumento musicale: { L: { a: nodo }, R: { a: nodo }, pose(tempo) } (HeldInstrument)
+    this.toolGrips = null; // mani su uno strumento o sul blocchetto dei verbali: { L: { a: nodo }, R: { a: nodo }, pose(tempo) } (HeldInstrument, roadofficers.js)
     this.jaw = 0;
     this.pucker = 0;
     /** Presa delle dita degli oggetti in mano: { L, R } (vedi mountHeld), null = a riposo. */
@@ -1615,8 +1616,9 @@ export class HumanAnimator {
     } else if (state === 'halt') {
       // «Alt»: paletta tenuta alta davanti a sé, l'altro braccio indica dove accostare (roadofficers.js)
       const w = Math.sin(this.time * 3.4);
-      t.armLx = -1.62 + w * 0.03; t.armLz = -0.44;
-      t.foreL = -0.2; t.foreLy = -1.5;
+      t.armLx = -2.08 + w * 0.04; t.armLz = -0.36;
+      t.foreL = -0.16; t.foreLy = -1.5;
+      t.handL = 0.42;
       t.armRx = -0.42; t.armRz = 1.08 + w * 0.1; t.foreR = -0.14;
       t.spineY = 0.06;
       rate = 9;
@@ -1627,6 +1629,21 @@ export class HumanAnimator {
       t.foreL = -0.72 - w * 0.34; t.foreLy = -1.1;
       t.spineY = -0.05 + w * 0.05;
       rate = 10;
+    } else if (state === 'write') {
+      // Verbale: blocchetto nella sinistra davanti al petto, la destra scrive e ogni tanto lo sguardo va al veicolo (roadofficers.js)
+      const up = Math.max(0, Math.sin(this.time * 0.9) - 0.8) * 5;
+      t.armLx = -0.6; t.armLz = 0.05; t.foreL = -1.5;
+      t.armRx = -0.55; t.armRz = -0.02; t.foreR = -1.5;
+      t.headX = 0.5 - up * 0.32; t.headY = 0.05 + up * 0.16;
+      t.spineX = 0.04;
+      rate = 8;
+    } else if (state === 'place') {
+      // Allunga la destra e lascia il foglio sul parabrezza o sul manubrio: il busto si china quanto serve
+      t.armLx = -1.15; t.foreL = -0.3;
+      t.armRx = 0.1; t.armRz = 0.16; t.foreR = -0.35;
+      t.spineX = this.toolGrips ? this.reachLean(this.toolGrips, t, 'R') : 0.25;
+      t.headX = 0.12;
+      rate = 6;
     } else if (state === 'shoot') {
       // Tiro a canestro: palla sopra la testa, gomiti piegati
       t.armLx = t.armRx = -2.5;
@@ -1682,7 +1699,7 @@ export class HumanAnimator {
     this.jaw += (fc.jaw - this.jaw) * jk;
     this.pucker += (fc.pucker - this.pucker) * jk;
     // Mani salde su volante, leva e manopole; quella col telefono o tesa per segnalare la svolta resta libera
-    const ride = state === 'ride', playing = state && state.startsWith('play_') ? this.toolGrips : null;
+    const ride = state === 'ride', playing = state && (state === 'write' || state === 'place' || state.startsWith('play_')) ? this.toolGrips : null;
     if (playing) playing.pose(this.time);
     const aiming = state === 'aim' && !!rigs;
     this.aimW = THREE.MathUtils.clamp(this.aimW + (aiming ? dt / 0.22 : -dt / 0.25), 0, 1);
@@ -1699,7 +1716,7 @@ export class HumanAnimator {
       rigs.R.grasp((eat && eat.rig.two && eat.rig.offGrasp) || (playing && gripGrasp(GA.R)) || (g.R && (luggage || g.R.id !== 'suitcase') ? g.R : null) || gripGrasp(GA.R) || open);
       rigs.L.update(dt, playing ? 12 : 5); // dita svelte sullo strumento
       rigs.R.update(dt, playing ? 12 : 5);
-      for (const side of ['L', 'R']) this.drop[side] += (((TWIST_STATES.has(state) && !eat && g[side] && g[side].drop) || 0) - this.drop[side]) * (1 - Math.exp(-8 * dt));
+      for (const side of ['L', 'R']) this.drop[side] += (((TWIST_STATES.has(state) && !eat && g[side] && g[side].drop) || (state === 'halt' && side === 'L' ? HALT_WRIST : 0) || 0) - this.drop[side]) * (1 - Math.exp(-8 * dt));
       const join = eat || !JOIN[state] ? null : state;
       if (join) this.join = join;
       this.joinW = THREE.MathUtils.clamp(this.joinW + (join ? dt / 0.45 : -dt / 0.35), 0, 1);

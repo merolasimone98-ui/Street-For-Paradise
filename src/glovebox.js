@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { gripNode } from './hands.js';
 import { heldPaper } from './walletart.js';
+import { heldPlate, heldPlateSize } from './plateart.js';
 import { PBR, canvasTexture, softBox } from './pbrtex.js';
 import { disposeObject3D } from './ui.js';
 
@@ -64,6 +65,12 @@ export class GloveBox {
     this.slot.rotation.set(-Math.PI / 2 + 0.03, 0, Math.PI - 0.08); // si legge dal sedile
     this.group.add(this.slot);
     this.paper = null;
+    // La targa ancora da montare sta appoggiata sopra il libretto, inclinata verso il sedile
+    this.rack = new THREE.Group();
+    this.rack.position.set(cx, B.y0 + 0.06, B.z + 0.072);
+    this.rack.rotation.set(-Math.PI / 2 - 0.34, 0, Math.PI);
+    this.group.add(this.rack);
+    this.plate = null;
     // Prese della mano destra: maniglia, dentro il vano, finestrini
     this.latchGrip = gripNode(door, 'L', [lx, ly, -0.024], [1, 0.2, 0.3], [0.12, -0.72, 0.68], 0.0085, { out: 0.35 });
     this.inGrip = gripNode(cabin, 'L', [bx + 0.01, B.y0 + 0.06, B.z + 0.045], [1, 0.12, 0.1], [0.08, -0.95, 0.3], 0.011, { out: 0.35 });
@@ -91,6 +98,18 @@ export class GloveBox {
     this.paper = heldPaper('policy', true);
     this.paper.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.userData.noDeform = true; } });
     this.slot.add(this.paper);
+  }
+
+  /** Targa sciolta dentro il vano (mostrata con lo sportello aperto), a misura del vano. */
+  setPlate(on) {
+    if (on === !!this.plate) return;
+    if (this.plate) { this.plate.removeFromParent(); disposeObject3D(this.plate); this.plate = null; }
+    if (!on) return;
+    const B = this.B, k = Math.min(1, (B.x1 - B.x0 - 0.02) / heldPlateSize(true).w);
+    this.plate = heldPlate(true);
+    this.plate.scale.setScalar(k);
+    this.plate.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.userData.noDeform = true; } });
+    this.rack.add(this.plate);
   }
 
   /** Centro del vano nel mondo (inquadratura del gesto). */

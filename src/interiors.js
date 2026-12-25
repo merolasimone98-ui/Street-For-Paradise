@@ -21,6 +21,7 @@ import { buildAirCabin } from './aircabin.js';
 import { buildHotel } from './hotel.js';
 import { buildShowroom } from './showroom.js';
 import { buildDmvInterior } from './dmv.js';
+import { buildPostOffice } from './postoffice.js';
 import { PBR, softBox, pillowGeometry } from './pbrtex.js';
 import { ChestOfDrawers, CHEST } from './storageart.js';
 import { officerLook } from './uniforms.js';
@@ -696,6 +697,8 @@ const BUILDERS = {
   bikeshop: (I, ctx) => buildShowroom(I, 'bikeshop', ctx),
   /* ---------------- MOTORIZZAZIONE CIVILE (dmv.js) ---------------- */
   dmv: (I, ctx) => buildDmvInterior(I, ctx, { std, TEX }),
+  /* ---------------- POSTE ITALIANE (postoffice.js, servizio in post.js) ---------------- */
+  post: (I) => buildPostOffice(I),
   /* ---------------- CASA DI UN AMICO (multiplayer): la casa di famiglia del suo salvataggio ---------------- */
   mphome: (I, ctx) => BUILDERS.home(I, { ...ctx, familyId: I.door.familyId || ctx.familyId, blessed: false }),
   /* ---------------- CASA / APPARTAMENTO ---------------- */

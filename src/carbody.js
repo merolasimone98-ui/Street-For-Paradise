@@ -4,6 +4,7 @@
 // Coordinate locali dell'auto: muso verso +Z, guida a sinistra = +X, suolo a y = 0.
 import * as THREE from 'three';
 import { gripNode } from './hands.js';
+import { plateMount } from './plateart.js';
 
 const lerp = THREE.MathUtils.lerp;
 const clamp = THREE.MathUtils.clamp;
@@ -622,11 +623,6 @@ export function buildCarBody(group, kind, s, m) {
     handle.position.set(sx * (W / 2 - 0.02), 0.82 * k, 0.1);
     shell.add(hl, tl, mirror, handle);
   }
-  for (const z of [front + 0.105, rear - 0.105]) {
-    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.1, 0.01), std(0xf2f2ee));
-    plate.position.set(0, 0.36, z);
-    shell.add(plate);
-  }
 
   // ---- Dettagli esterni (uniti per materiale) ----
   const D = new DetailBatch();
@@ -673,7 +669,9 @@ export function buildCarBody(group, kind, s, m) {
   if (kind === 'sport') D.add(plastic, new THREE.BoxGeometry(W * 0.8, 0.06, 0.2), 0, 0.22, rear - 0.05, -0.25, 0, 0);
   if (kind === 'suv') for (const sx of [-1, 1]) D.add(m.chrome, new THREE.BoxGeometry(0.04, 0.05, roofLen * 0.95), sx * (W / 2 - 0.25), roofY + 0.04, roof.position.z);
   if (kind === 'sport') D.add(m.paint, new THREE.BoxGeometry(W * 0.75, 0.03, 0.22), 0, 0.97 * k + 0.08, rear + 0.12, 0.12, 0, 0); // spoiler
-  D.build(shell);
+  // Portatarga davanti e dietro: la targa (plateart.js) si aggancia alla plastica dei paraurti e la segue
+  const plates = [[front + 0.105, 0], [rear - 0.105, Math.PI]].map(([z, ry]) => plateMount(D, plastic, 'car', { x: 0, y: 0.36, z, rx: 0, ry }));
+  D.build(shell).find((q) => q.material === plastic).userData.plateMounts = plates;
 
   // ---- Interni (scuri, non si deformano) ----
   const I = new DetailBatch();

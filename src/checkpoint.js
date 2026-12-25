@@ -1,8 +1,9 @@
 // Posti di blocco di Polizia e Carabinieri nei punti strategici della città: l'ultimo isolato prima dei viali che portano
-// a piazza, stazione, aeroporto, Centro Civico, stadio, autodromo, cimitero e lungomare, più le strade d'ingresso al centro.
-// Ogni posto ha la vettura accostata con i lampeggianti lenti, una fila di birilli, il cavalletto con la scritta e due
-// agenti in gilet ad alta visibilità (roadofficers.js), uno con la paletta. Chi c'è e dove lo decide patrols.js; il
-// controllo dei documenti è in roadcheck.js.
+// a piazza, stazione, aeroporto, Centro Civico, stadio, autodromo, cimitero e lungomare, le strade d'ingresso al centro e i
+// quartieri. Tutto sta nella fascia di sosta tra la corsia e il marciapiede, mai sull'una o sull'altro: prima il cavalletto con
+// la scritta, poi la piazzola libera in cui ti fanno accostare (segnata a terra), l'agente in piedi con la paletta sul bordo
+// della corsia, il collega e infine la vettura con i lampeggianti lenti, protetta dai birilli. Birilli e cavalletto volano via
+// se li urti. Chi c'è e dove lo decide patrols.js; il controllo dei documenti è in roadcheck.js.
 import * as THREE from 'three';
 import { showCrew } from './officers.js';
 import { RoadOfficer } from './roadofficers.js';
@@ -14,10 +15,15 @@ import { AIRPORT } from './airportdata.js';
 import { CIVIC } from './civicdata.js';
 import { STATION } from './railway.js';
 import { CIRCUIT } from './circuit.js';
+import { audio } from './audio.js';
 
-const CURB = 5.95; // m dalla mezzeria: vettura accostata al marciapiede, fuori dalla corsia
-export const HAND = 4.9; // agente con la paletta, sul bordo della corsia
-const CONES = 5;
+const CURB = 5.95; // m dalla mezzeria: vettura accostata al marciapiede, tutta fuori dalla corsia
+export const HAND = 5.2; // agente con la paletta: nella fascia di sosta, a un passo dalla corsia
+const CAR = 6.3; // m dopo il centro del posto di blocco
+const BAY = { from: -16, to: -3.6, in: 4.72, out: 6.86 }; // piazzola dove ti fanno accostare
+/** Birilli attorno alla vettura: lungo la corsia e poi a chiudere verso il marciapiede. */
+const CONES = [[2.7, 4.84], [4.8, 4.76], [6.9, 4.76], [9, 4.82], [10.4, 5.5], [11.3, 6.4]];
+const SIGN = [-19.4, 6.34];
 
 const snap = (v) => Math.round((v + HALF) / CELL) * CELL - HALF;
 
@@ -43,6 +49,13 @@ export function strategicSites(world) {
   out.push(
     { id: 'nord', x: mid - CELL, z: -edge, d: [0, 1] }, { id: 'sud', x: mid + CELL, z: edge, d: [0, -1] },
     { id: 'ovest', x: -edge, z: mid + CELL, d: [1, 0] }, { id: 'est', x: edge, z: mid - CELL, d: [-1, 0] },
+  );
+  // Quartieri e corsi del centro: a metà isolato, uno per lato della città
+  const L = (k) => k * CELL - HALF, M = (k) => L(k) + CELL / 2;
+  out.push(
+    { id: 'levante', x: L(9), z: M(4), d: [0, 1] }, { id: 'ponente', x: L(-2), z: M(2), d: [0, -1] },
+    { id: 'mezzogiorno', x: M(1), z: L(9), d: [1, 0] }, { id: 'settentrione', x: M(5), z: L(-2), d: [-1, 0] },
+    { id: 'corso', x: L(5), z: M(4), d: [0, 1] }, { id: 'viale', x: M(1), z: L(4), d: [-1, 0] },
   );
   return out;
 }
@@ -77,6 +90,87 @@ function parts() {
   SHARED.panel = own(new THREE.PlaneGeometry(0.7, 0.74));
   SHARED.tube = keep(PBR.metal(0xaab0b6));
   return SHARED;
+}
+
+/* ---------- Piazzola segnata a terra ---------- */
+function bayMaterial() {
+  if (SHARED.bay) return SHARED.bay;
+  // Angoli e tratteggio di nastro bianco, un po' consumato: il resto dell'asfalto resta com'è
+  const map = canvasTexture('piazzola', 512, (g, w, h, rnd) => {
+    g.clearRect(0, 0, w, h);
+    g.fillStyle = '#d9dcd6';
+    const t = 9, L = 58;
+    for (const [x, sx] of [[4, 1], [w - 4, -1]]) for (const [y, sy] of [[4, 1], [h - 4, -1]]) { g.fillRect(x, y, sx * L, sy * t); g.fillRect(x, y, sx * t, sy * L * 0.62); }
+    for (let x = L + 26; x < w - L - 20; x += 44) for (const y of [4, h - 4 - t]) g.fillRect(x, y, 22, t);
+    g.globalCompositeOperation = 'destination-out';
+    for (let i = 0; i < 260; i++) { g.globalAlpha = 0.25 + rnd() * 0.5; g.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 3, 1 + rnd() * 2); }
+  }, { srgb: true, w: 512, h: 90 });
+  SHARED.bay = new THREE.MeshStandardMaterial({ map, transparent: true, roughness: 0.62, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, depthWrite: false });
+  SHARED.bay.userData.sharedAsset = true;
+  SHARED.bayGeo = new THREE.PlaneGeometry(BAY.to - BAY.from, BAY.out - BAY.in).rotateX(-Math.PI / 2);
+  SHARED.bayGeo.userData.shared = true;
+  return SHARED.bay;
+}
+
+/* ---------- Birilli e cavalletto: chi li urta li fa volare ---------- */
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _y = new THREE.Quaternion(), _p = new THREE.Vector3(), _a = new THREE.Vector3(), _one = new THREE.Vector3(1, 1, 1), UP = new THREE.Vector3(0, 1, 0);
+class Loose {
+  /** Un oggetto appoggiato in (x, z): r = raggio della base, lie = inclinazione da sdraiato, place(matrice) lo disegna. */
+  constructor(x, z, turn, r, lie, place) {
+    Object.assign(this, { home: { x, z, turn }, r, lie, place });
+    this.reset();
+  }
+
+  reset() {
+    Object.assign(this, { x: this.home.x, z: this.home.z, turn: this.home.turn, y: 0, vx: 0, vy: 0, vz: 0, tilt: 0, spin: 0, ax: 1, az: 0, loose: false, still: true });
+    this.draw();
+  }
+
+  draw() {
+    _q.setFromAxisAngle(_a.set(this.ax, 0, this.az), this.tilt).multiply(_y.setFromAxisAngle(UP, this.turn));
+    this.place(_m.compose(_p.set(this.x, this.y + this.r * Math.abs(Math.sin(this.tilt)), this.z), _q, _one));
+  }
+
+  /** Il mezzo v (rettangolo orientato) lo tocca mentre si muove? Parte nella sua direzione, un po' di lato. */
+  hit(v) {
+    const s = v.speed, p = v.body.position, h = v.heading;
+    if (Math.abs(s) < 0.5) return false;
+    const fx = Math.sin(h), fz = Math.cos(h), dx = this.x - p.x, dz = this.z - p.z, along = dx * fx + dz * fz, side = dx * fz - dz * fx, hl = v.spec.len / 2, hw = v.spec.ride ? 0.36 : v.spec.wid / 2;
+    if (Math.hypot(along - THREE.MathUtils.clamp(along, -hl, hl), side - THREE.MathUtils.clamp(side, -hw, hw)) > this.r) return false;
+    const push = 0.8 + Math.abs(s) * 0.12, w = side < 0 ? -1 : 1;
+    this.vx = fx * s * 0.85 + fz * w * push;
+    this.vz = fz * s * 0.85 - fx * w * push;
+    this.vy = 1 + Math.min(3, Math.abs(s) * 0.16);
+    const k = Math.hypot(this.vx, this.vz) || 1;
+    this.ax = this.vz / k;
+    this.az = -this.vx / k;
+    this.spin = 3 + Math.abs(s) * 0.7;
+    const fresh = this.still;
+    this.loose = true;
+    this.still = false;
+    return fresh;
+  }
+
+  update(dt) {
+    if (this.still) return;
+    this.x += this.vx * dt;
+    this.z += this.vz * dt;
+    this.vy -= 9.8 * dt;
+    this.y += this.vy * dt;
+    this.tilt += this.spin * dt;
+    if (this.y <= 0) {
+      this.y = 0;
+      this.vy = this.vy < -1.6 ? -this.vy * 0.32 : 0;
+      const drag = Math.exp(-4.2 * dt), near = Math.round(this.tilt / Math.PI) * Math.PI, rest = near + (this.tilt >= near ? 1 : -1) * this.lie;
+      this.vx *= drag;
+      this.vz *= drag;
+      this.spin *= Math.exp(-6 * dt);
+      // A terra si corica su un fianco
+      this.tilt += (rest - this.tilt) * Math.min(1, dt * 9);
+      if (Math.hypot(this.vx, this.vz) < 0.06 && Math.abs(rest - this.tilt) < 0.01 && !this.vy) this.still = true;
+    }
+    this.draw();
+  }
 }
 
 /** Pannello del cavalletto: ALT e il nome della forza. */
@@ -118,7 +212,7 @@ export class Checkpoint {
     this.group = new THREE.Group();
     game.scene.add(this.group);
     // Vettura accostata, motore spento, lampeggianti lenti
-    const c = at(4.2, CURB);
+    const c = at(CAR, CURB);
     car.teleport(c.x, c.z, this.heading);
     car.body.position.y = car.body.interpolatedPosition.y = 0;
     car.isStatic = false;
@@ -126,14 +220,18 @@ export class Checkpoint {
     showCrew(car, false, false);
     car.sirenOn = true;
     if (car.lightBar) car.lightBar.slow = true;
-    // Birilli a imbuto prima della vettura
-    this.cones = new THREE.InstancedMesh(P.cone, P.coneMat, CONES);
-    const m = new THREE.Matrix4();
-    for (let k = 0; k < CONES; k++) { const q = at(-6.5 - k * 3.2, CURB - 0.2 - k * 0.24); m.makeRotationY(k * 1.3).setPosition(q.x, 0, q.z); this.cones.setMatrixAt(k, m); }
+    // Piazzola dove ti fanno accostare
+    const bay = new THREE.Mesh((bayMaterial(), P.bayGeo), P.bay), mid = at((BAY.from + BAY.to) / 2, (BAY.in + BAY.out) / 2);
+    bay.position.set(mid.x, 0.026, mid.z);
+    bay.rotation.y = this.heading + Math.PI / 2;
+    bay.receiveShadow = true;
+    // Birilli attorno alla vettura
+    this.cones = new THREE.InstancedMesh(P.cone, P.coneMat, CONES.length);
+    this.loose = CONES.map(([a, l], k) => { const q = at(a, l); return new Loose(q.x, q.z, k * 1.3, 0.2, 1.33, (m) => { this.cones.setMatrixAt(k, m); this.cones.instanceMatrix.needsUpdate = true; }); });
     this.cones.computeBoundingSphere();
     this.cones.castShadow = this.cones.receiveShadow = true;
     // Cavalletto con la scritta, verso chi arriva
-    const s = at(-3.6, CURB + 0.25), sign = new THREE.Group(), mat = signMaterial(force);
+    const s = at(...SIGN), sign = new THREE.Group(), mat = signMaterial(force);
     const frame = new THREE.Mesh(P.frame, P.tube);
     for (const f of [1, -1]) {
       const p = new THREE.Mesh(P.panel, mat);
@@ -144,11 +242,11 @@ export class Checkpoint {
     }
     frame.castShadow = true;
     sign.add(frame);
-    sign.position.set(s.x, 0, s.z);
-    sign.rotation.y = this.heading + Math.PI;
-    this.group.add(this.cones, sign);
-    // Due agenti: quello con la paletta sul bordo della corsia, l'altro accanto alla vettura
-    const a = at(-1.2, HAND), b = at(1.3, CURB + 1.5);
+    sign.matrixAutoUpdate = false;
+    this.loose.push(new Loose(s.x, s.z, this.heading + Math.PI, 0.3, 1.3, (m) => { sign.matrix.copy(m); sign.matrixWorldNeedsUpdate = true; }));
+    this.group.add(bay, this.cones, sign);
+    // Due agenti in piedi fuori dall'auto: quello con la paletta a un passo dalla corsia, l'altro dietro alla vettura
+    const a = at(-1, HAND), b = at(2.1, 6.25);
     this.x = a.x;
     this.z = a.z;
     this.officers = [
@@ -161,7 +259,19 @@ export class Checkpoint {
     this.left = false; // vettura partita
     this.busy = false; // controllo in corso
     this.met = false; // ti ha già notato in questo passaggio
+    this.order = null; // che cosa ha deciso l'agente mentre arrivi ('halt' | 'wave'), finché non sei davanti a lui
+    this.why = null; // infrazioni che ti ha visto fare: [{ kind, kmh, lim }]
     this.signal = null; // 'halt' | 'wave' | null: cosa fa l'agente con la paletta mentre arrivi
+  }
+
+  /** Birilli e cavalletto contro i mezzi in movimento; quando nessuno guarda tornano al loro posto. */
+  knock(dt, d) {
+    if (d > 60) { if (d > 95 && !this.gone && this.loose.some((o) => o.loose)) for (const o of this.loose) o.reset(); return; }
+    const g = this.game, list = g.driving ? [g.driving, ...g.police.cars] : g.police.cars;
+    for (const o of this.loose) {
+      for (const v of list) if (o.hit(v)) { audio.coneHit(); this.cones.frustumCulled = false; }
+      o.update(dt);
+    }
   }
 
   /** L'agente che ferma e controlla. */
@@ -183,6 +293,7 @@ export class Checkpoint {
       // Mentre aspettano si guardano attorno; se sei vicino ti tengono d'occhio
       o.tick(dt, Math.hypot(p.x - o.pos.x, p.z - o.pos.z), own || d < 22 ? o.eyes(p.x, p.z) : Math.sin(this.t * 0.55 + i * 2.2) * 0.45);
     });
+    this.knock(dt, d);
     if (this.gone && !this.left) this.leave();
   }
 

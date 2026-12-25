@@ -15,6 +15,7 @@ import { friendWallet, dropFriendWallet } from './wallet.js';
 import { storeState, cleanStore, blendStore, stoopOf, friendHands, friendCase, friendDrawers } from './storage.js';
 import { Vehicle, DEFAULT_TUNE } from './vehicle.js';
 import { VEHICLE_MODELS, HELMETS, RACE_HELMET } from './items.js';
+import { plateFor } from './licenses.js';
 import { GROUPS } from './playerstate.js';
 import { audio } from './audio.js';
 import { tr, getLanguage } from './i18n.js';
@@ -25,6 +26,7 @@ import { multiplayer, MP_PARKED_MAX } from './multiplayer.js';
 import { passengerSeats, cleanPs, seatPerson } from './passenger.js';
 import { cleanSlot, cleanSport, cleanRide, cleanTaxi } from './slots.js';
 import { dressTaxi, animateTaxiDriver } from './taxi.js';
+import { putSlip, dropSlip } from './slip.js';
 
 const EXTRAP_MAX = 200; // ms di estrapolazione se un pacchetto tarda
 const SNAP_DIST = 15; // salto più lungo (teletrasporto, ospedale, prigione): niente interpolazione
@@ -44,7 +46,7 @@ export const MP_COLORS = ['#f0b43c', '#4fd1c5', '#b794f4', '#68d391', '#fc8181',
 // Stati dell'animatore ammessi dalla rete (più 'play_<strumento>' delle lezioni di musica)
 const ANIM_STATES = new Set(['auto', 'sit', 'lie', 'ride', 'drive', 'stow', 'under', 'tinker', 'hood', 'give', 'pray', 'jump', 'phone', 'aim',
   'smoke', 'cheer', 'trophy', 'clap', 'shoot', 'dance', 'shield', 'startle', 'agony', 'type', 'tumble', 'sprawl', 'rise', 'stoop']);
-const HELD_KINDS = new Set(['cigarette', 'phone', 'screwdriver', 'knife', 'bat', 'pistol', 'chainsaw', 'keys', 'wrench', 'cash', 'flashlight', 'hotelkey', 'ticket', 'boarding', 'passport', 'policy', 'cert', 'visit']);
+const HELD_KINDS = new Set(['cigarette', 'phone', 'screwdriver', 'knife', 'bat', 'pistol', 'chainsaw', 'keys', 'wrench', 'cash', 'flashlight', 'hotelkey', 'ticket', 'boarding', 'passport', 'policy', 'cert', 'plate', 'fine', 'visit']);
 /** Oggetto in mano ricevuto dalla rete: uno di quelli noti, una tessera o i contanti del portafoglio, o un cibo di handfood.js ('hf:<id>'). */
 const cleanHeld = (k) => (HELD_KINDS.has(k) || (typeof k === 'string' && /^(card:(id|license|health|bank)|cash:\d{1,6})$/.test(k)) || (isFoodKind(k) && /^hf:[a-z0-9_]{1,24}$/.test(k) && hasHandFood(k.slice(3))) ? k : null);
 /** Pasto in corso: [boccone, fase del gesto (−1 = fermo, 0 → 1)]. */
@@ -117,8 +119,10 @@ function cleanVehicle(v) {
     // Freno a mano tirato e gomme che strisciano (0..1): ruote posteriori ferme e fumo
     hb: clamp(num(v.hb, 10) ?? 0, 0, 1),
     sk: clamp(num(v.sk, 10) ?? 0, 0, 1),
+    bu: clamp(num(v.bu, 10) ?? 0, 0, 1),
     kk: v.kk ? 1 : 0,
     np: v.np ? 1 : 0, // niente passeggeri (mezzo da gara o d'esame)
+    nt: v.nt ? 1 : 0, // senza targa montata
   };
 }
 
@@ -165,7 +169,7 @@ function cleanParked(p) {
   if (!v) return null;
   const x = num(p.x, 9000), y = num(p.y, 600), z = num(p.z, 9000);
   if (x == null || y == null || z == null) return null;
-  return { ...v, x, y, z, h: num(p.h, 100) ?? 0 };
+  return { ...v, x, y, z, h: num(p.h, 100) ?? 0, mu: p.mu === 1 || p.mu === -1 ? p.mu : 0 }; // mu = multa sul veicolo (lato)
 }
 
 /** Pacchetto del buffer già ripulito (una volta sola). */
@@ -664,13 +668,14 @@ class RemoteAvatar {
     if (this.carKey && this.carKey !== car.key) this.leaveCar();
     this.carKey = car.key;
     car.driven = true;
+    dropSlip(car.v);
     car.world = s.w;
     car.np = !!s.v.np;
     car.seen = nowMs();
     rp.updateCarLook(car, s.v);
     rp.syncHealth(car, s.v.hp);
     const v = car.v;
-    car.pose = { x: s.x, y: s.y, z: s.z, h: s.f, sp: s.v.sp, st: s.v.st, ln: s.v.ln, wh: s.v.wh, so: s.v.so, fa: s.v.fa, bl: s.v.bl || 0, hb: s.v.hb || 0, sk: s.v.sk || 0 };
+    car.pose = { x: s.x, y: s.y, z: s.z, h: s.f, sp: s.v.sp, st: s.v.st, ln: s.v.ln, wh: s.v.wh, so: s.v.so, fa: s.v.fa, bl: s.v.bl || 0, hb: s.v.hb || 0, sk: s.v.sk || 0, bu: s.v.bu || 0 };
     v.applyRemotePose(car.pose, dt);
     v.setLights(Math.floor(s.v.li / 2), s.v.li % 2 === 1);
     v.mesh.visible = true;
@@ -917,7 +922,7 @@ export class RemotePlayers {
     if (mine.length >= MP_PARKED_MAX) this.removeCar(mine.sort((a, b) => a.seen - b.seen)[0].key);
     const v = new Vehicle(this.scene, this.physics, {
       model: sv.m, color: sv.c, x, z, heading: h, owner: 'remote', uid: `mp_${key.replace(/[^A-Za-z0-9_]/g, '_')}`,
-      accent: sv.ac, number: sv.n, tune: sv.tu, health: sv.hp,
+      accent: sv.ac, number: sv.n, tune: sv.tu, health: sv.hp, plate: plateFor(sv.m, sv.u),
     });
     v.setKinematic();
     v.remote = true;
@@ -935,13 +940,14 @@ export class RemotePlayers {
 
   /** Vernice e tuning visibile; vetri più chiari per vedere l'amico al volante (tranne quelli oscurati). */
   updateCarLook(car, sv) {
-    const key = `${sv.c}|${JSON.stringify(sv.tu)}`;
+    const key = `${sv.c}|${sv.nt}|${JSON.stringify(sv.tu)}`;
     if (key === car.look) return;
     car.look = key;
     const v = car.v;
     v.color = sv.c;
     v.tune = { ...DEFAULT_TUNE, ...sv.tu };
     v.applyTune();
+    v.setPlate(!sv.nt);
     if (!v.tune.tint) {
       v.mesh.traverse((o) => {
         if (o.isMesh && o.material && o.material.userData && o.material.userData.glass) o.material.opacity = 0.55;
@@ -994,6 +1000,7 @@ export class RemotePlayers {
         car.pose = { x: p.x, y: p.y, z: p.z, h: p.h, sp: 0, st: 0, ln: 0, wh: 0, so: 0, fa: p.fa };
         car.v.applyRemotePose(car.pose, 0);
         car.v.setLights(0, false);
+        if (!p.mu) dropSlip(car.v); else if (!car.v.fineSheet) putSlip(car.v, null, p.mu);
       }
     }
     for (const [key, car] of [...this.cars]) if (car.id === id && !car.driven && !keep.has(key)) this.removeCar(key);
@@ -1059,7 +1066,9 @@ export class RemotePlayers {
       if (v.indicator) st.v.bl = v.indicator;
       if (v.hbK > 0.02) st.v.hb = r2(v.hbK);
       if (v.skid > 0.05) st.v.sk = r2(v.skid);
+      if (v.burnK > 0.05) st.v.bu = r2(v.burnK);
       if (v.kicking) st.v.kk = 1;
+      if (v.plateText && !v.plated) st.v.nt = 1; // targa ancora da montare
       if (v.accent != null) st.v.ac = v.accent;
       if (v.number != null) st.v.n = v.number;
       if (v.parkedOrigin) st.v.o = [r2(v.parkedOrigin.x), r2(v.parkedOrigin.z)];
@@ -1100,6 +1109,8 @@ export class RemotePlayers {
         hp: Math.round(v.health), fa: v.fallen ? 1 : 0, tu: tuneVisual(v.tune),
       };
       if (v.parkedOrigin) o.o = [r2(v.parkedOrigin.x), r2(v.parkedOrigin.z)];
+      if (v.plateText && !v.plated) o.nt = 1;
+      if (v.fineSheet) o.mu = v.fineSheet.side < 0 ? -1 : 1; // gli amici vedono il foglio, non che cosa c'è scritto
       out.push(o);
       if (out.length >= MP_PARKED_MAX) break;
     }
@@ -1242,7 +1253,8 @@ export class RemotePlayers {
       const sp = Math.abs(car.v.speed);
       const throttle = sp > car.prevSp + 0.01 || (sp > 1 && sp < car.v.spec.maxSpeed * 0.95 && Math.abs(sp - car.prevSp) <= 0.01);
       car.prevSp = sp;
-      audio.engineUpdate(id, sp, car.v.spec.maxSpeed, throttle, null, Math.max(0, 1 - d / ENGINE_RANGE) * 0.8);
+      const burn = car.v.burnK > 0.05; // sgommata dell'amico: motore su di giri anche da fermo
+      audio.engineUpdate(id, sp, car.v.spec.maxSpeed, throttle || burn, burn ? 0.4 + 0.5 * car.v.burnK : null, Math.max(0, 1 - d / ENGINE_RANGE) * 0.8);
     }
   }
 

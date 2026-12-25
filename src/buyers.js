@@ -327,7 +327,7 @@ export const deedHtml = (say, label) => `<div class="deed-sheet"><p class="dlg-q
 
 /** Dati del foglio «Passaggio di proprietà» (papers.js, tipo 'deed'): signed = firma di chi vende, buyerSigned = di chi compra. */
 export function deedData(g, v, { seller, buyer, price, bank, photo = null, signed = false, buyerSigned = true }) {
-  const plate = plateFor(v.model, v.uid) || '';
+  const plate = v.np === 'none' ? '' : v.owner === 'player' ? g.plates.text(v) : plateFor(v.model, v.uid) || ''; // np: veicolo di un amico (friendsale.js)
   return {
     key: `${v.uid}|${buyer}|${seller}|${price}|${bank ? 1 : 0}|${signed ? 1 : 0}${buyerSigned ? 1 : 0}${photo ? 1 : 0}|${g.day}`, no: `${String(hash(v.uid + buyer) % 900000 + 100000)}/${String(g.day).padStart(3, '0')}`, date: g.docDate(g.day),
     photo, plate, seller, buyer, vehicle: v.name, km: kmText(v.odo), cond: condText(v.health), price: formatMoney(price), pay: bank ? 'Bonifico' : 'Contanti', signed, buyerSigned,

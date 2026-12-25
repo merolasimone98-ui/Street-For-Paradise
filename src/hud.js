@@ -122,6 +122,7 @@ export class HUD {
       g.fillText(ic.letter, tx(x), tx(z) + 1);
     };
     for (const a of this.world.atms) icon(a.mx, a.mz, 'atm', 6);
+    for (const c of this.world.roadrules ? this.world.roadrules.cams : []) icon(c.x, c.z, 'cam', 6);
     for (const d of this.world.mapData.doors) if (d.active !== false) icon(d.x, d.z + d.nz * 3, d.icon || d.type, (d.icon || d.type) === 'home' ? 11 : 9);
     for (const l of this.world.mapData.landmarks || []) icon(l.x, l.z, l.type, 14);
     this.mapImage = c;
@@ -300,7 +301,11 @@ export class HUD {
       this.el.balanceNeedle.style.left = `${(k * 100).toFixed(1)}%`;
       this.el.balance.classList.toggle('danger', k > 0.82);
     }
-    this.el.beam.classList.toggle('hidden', !s.highBeam);
+    // Spia dei fari: verde con gli anabbaglianti, blu con gli abbaglianti, niente a fari spenti
+    if (s.lights !== this.last.lights) {
+      this.last.lights = s.lights;
+      this.el.beam.className = `hud-beam ${['hidden', 'low', 'high'][s.lights] || 'hidden'}`;
+    }
     // Frecce: spie verdi lampeggianti accanto al tachimetro (quattro frecce = entrambe)
     const bk = s.blink;
     const bkKey = bk ? `${bk.mode}:${bk.l ? 1 : 0}${bk.r ? 1 : 0}` : '';

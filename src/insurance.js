@@ -14,6 +14,7 @@ import { paperHtml, setPaper } from './papers.js';
 import { holdItem, releaseHeld } from './meal.js';
 import { slotHolder } from './slots.js';
 import { multiplayer } from './multiplayer.js';
+import { tiltPlate } from './walletart.js';
 import { audio } from './audio.js';
 import { getLanguage } from './i18n.js';
 import { keepName } from './names.js';
@@ -78,7 +79,8 @@ export class InsuranceService {
     const g = this.game, out = [], put = (uid, model, place) => {
       const M = VEHICLE_MODELS[model];
       if (!M || out.some((q) => q.uid === uid)) return;
-      out.push({ uid, model, name: M.name, kind: M.kind, value: M.price, plate: plateFor(model, uid), place });
+      const at = g.plates.where(uid);
+      out.push({ uid, model, name: M.name, kind: M.kind, value: M.price, plate: at === 'none' ? '' : plateFor(model, uid), at, place });
     };
     for (const v of g.vehicles.list) if (v.owner === 'player' && !v.rental) put(v.uid, v.model, v === g.driving ? 'con te' : v.inGarage ? 'nel garage di casa' : 'parcheggiato in città');
     for (const t of g.state.impound) put(t.uid, t.model, 'in deposito all\'officina');
@@ -132,6 +134,8 @@ export class InsuranceService {
   /** Mezzo venduto: la polizza si chiude e torna indietro il premio non goduto. */
   sold(v) {
     const p = this.policy(v.uid), g = this.game;
+    g.plates.sold(v);
+    g.fines.sold(v);
     delete this.data.grace[v.uid];
     if (!p) return;
     const back = this.residual(p);
@@ -227,15 +231,17 @@ export class InsuranceService {
   hoursDialog() {
     this.game.dialogs.message(`🛡️ ${this.A.name}`, `<p class="dlg-msg">${this.isOpen ? 'Aperto adesso.' : 'Chiuso adesso.'}</p>
       <div class="queue-notes"><div><i>🕗</i><p>Tutti i giorni, ${this.hours()}<small>Consulenti e Ufficio Sinistri, senza appuntamento</small></p></div>
+      <div><i>🔖</i><p>Targhe<small>Immatricolazione dei veicoli nuovi: la targa si ritira subito e la monta l'officina</small></p></div>
       <div><i>📄</i><p>Porta solo i dati del veicolo<small>Con il certificato di residenza del Comune hai lo sconto del 5%</small></p></div></div>`);
   }
 
   reception() {
-    const g = this.game, own = this.owned().filter((m) => insurable(m.kind)), out = own.filter((m) => !this.valid(m.uid));
+    const g = this.game, own = this.owned().filter((m) => insurable(m.kind)), out = own.filter((m) => !this.valid(m.uid)), bare = own.some((m) => m.at === 'none');
     this.A.reception.staff.act('give', 1.6);
     audio.voice(true, 4);
-    g.dialogs.message(`🛡️ ${this.A.name}`, `<p class="dlg-quote">«Benvenuto! ${!own.length ? 'Quando avrà un veicolo con un motore saremo felici di assicurarlo.' : out.length ? 'Si accomodi da un consulente libero: vedo che ha ancora un veicolo da assicurare.' : 'I suoi veicoli sono tutti in regola. Un consulente può rinnovare in anticipo o passare alla Kasko.'}»</p>
+    g.dialogs.message(`🛡️ ${this.A.name}`, `<p class="dlg-quote">«Benvenuto! ${!own.length ? 'Quando avrà un veicolo con un motore saremo felici di assicurarlo.' : bare ? 'Vedo un veicolo ancora senza targa: un consulente la prepara subito, e se vuole lo assicura anche.' : out.length ? 'Si accomodi da un consulente libero: vedo che ha ancora un veicolo da assicurare.' : 'I suoi veicoli sono tutti in regola. Un consulente può rinnovare in anticipo o passare alla Kasko.'}»</p>
       <div class="queue-notes"><div><i>🪑</i><p>Consulenti<small>In fondo alla hall: preventivo, firma e certificato in pochi minuti</small></p></div>
+      <div><i>🔖</i><p>Targa dei veicoli nuovi<small>Dai consulenti: te la consegnano subito, poi la monta l'officina</small></p></div>
       <div><i>📈</i><p>Ufficio Sinistri<small>Primo piano: storico e classe di merito</small></p></div>
       <div><i>☕</i><p>Caffè<small>Nel salotto d'attesa, offerto da noi</small></p></div></div>`);
   }
@@ -303,41 +309,113 @@ export class InsuranceService {
 
   closeDesk(d) { return () => { if (this.serving === d && !this.working) this.leaveDesk(d); }; }
 
-  /** Elenco dei tuoi veicoli. */
-  desk(d, say, doc = false) {
+  /** Elenco dei tuoi veicoli. doc = quello che ti ha appena dato: { policy: true, plate: veicolo }. */
+  desk(d, say, doc = null) {
     const g = this.game, D = g.dialogs, own = this.owned();
     this.sel = null;
     D.show({
       title: `🛡️ Consulente ${d.i + 1}`, subtitle: `<span>${esc(this.A.name)}</span> · <span>ore ${g.clockText()}</span>`,
-      body: `<p class="dlg-quote">«${esc(say)}»</p>${doc ? `<div class="queue-doc">${paperHtml('policy')}</div>` : ''}
+      body: `<p class="dlg-quote">«${esc(say)}»</p>${doc && doc.plate ? `<div class="plate-tray">${g.plates.image(doc.plate.model, doc.plate.uid)}</div>` : ''}${doc && doc.policy ? `<div class="queue-doc">${paperHtml('policy')}</div>` : ''}
         ${own.length ? `<div class="shop-list">${own.map((m) => {
     const s = this.status(m.uid, m.kind);
     return `<div class="shop-row"><div class="shop-icon">${kindIcon(m.kind)}</div>
-          <div class="shop-info"><b>${esc(m.name)}</b><span class="ins-where">${m.plate ? `<i class="ins-plate" data-notr>${esc(m.plate)}</i>` : ''}<span>${esc(m.place)}</span></span><span class="${s.ok || s.free ? 'doc-ok' : 'doc-late'}">${esc(s.text)}</span></div>
-          ${s.free ? '' : `<button class="btn-solid small" data-act="pick" data-id="${esc(m.uid)}">${s.ok ? 'Rinnova' : 'Preventivo'}</button>`}</div>`;
+          <div class="shop-info"><b>${esc(m.name)}</b><span class="ins-where">${this.plateTag(m)}<span>${esc(m.place)}</span></span><span class="${s.ok || s.free ? 'doc-ok' : 'doc-late'}">${esc(s.text)}</span></div>
+          ${s.free ? '' : `<div class="ins-acts">${m.at === 'none' ? `<button class="btn-solid small" data-act="plate" data-id="${esc(m.uid)}">Fai la targa · ${formatMoney(g.plates.cost(m.kind))}</button>` : ''}<button class="${m.at === 'none' ? 'btn-ghost' : 'btn-solid'} small" data-act="pick" data-id="${esc(m.uid)}">${s.ok ? 'Rinnova' : 'Preventivo'}</button></div>`}</div>`;
   }).join('')}</div>` : '<p class="muted">Non hai ancora un veicolo: li trovi nei concessionari della città.</p>'}
         <button class="btn-ghost" data-act="bye">Grazie, arrivederci</button>`,
       onClose: this.closeDesk(d),
       handlers: {
         pick: (x) => { const m = this.owned().find((q) => q.uid === x.id); if (m) this.offer(d, m); },
+        plate: (x) => { const m = this.owned().find((q) => q.uid === x.id); if (m) this.plateOffer(d, m); },
         bye: () => D.close(),
       },
     });
   }
 
+  /** Targa accanto al nome di un veicolo: numero, oppure «Senza targa» e «da montare». */
+  plateTag(m) {
+    if (!insurable(m.kind)) return '';
+    if (m.at === 'none') return '<i class="ins-plate none">Senza targa</i>';
+    return `<i class="ins-plate" data-notr>${esc(m.plate)}</i>${m.at === 'on' ? '' : '<span class="warn">targa da montare</span>'}`;
+  }
+
+  /** Immatricolazione di un veicolo nuovo: prezzo, pagamento e consegna della targa. */
+  plateOffer(d, m, msg = '') {
+    const g = this.game, D = g.dialogs, cost = g.plates.cost(m.kind);
+    D.show({
+      title: '🔖 Nuova targa', subtitle: `<span>${esc(m.name)}</span>`,
+      body: `<p class="dlg-quote">«Registro il veicolo a suo nome e le consegno subito la targa. Poi la porta in officina: il meccanico la monta in un minuto.»</p>
+        ${msg ? `<p class="warn">${esc(msg)}</p>` : ''}
+        <div class="ins-sum"><div class="tot"><span>Immatricolazione e targa</span><b>${formatMoney(cost)}</b></div></div>
+        ${D.payToggleHtml()}
+        <div class="chips"><button class="btn-solid" data-act="make">Paga ${formatMoney(cost)} e ritira la targa</button><button class="btn-ghost" data-act="back">Altri veicoli</button></div>`,
+      onClose: this.closeDesk(d),
+      handlers: {
+        pay: (x) => { D.payMethod = x.m; this.plateOffer(d, m); },
+        back: () => this.desk(d, 'Certo: di quale veicolo parliamo?'),
+        make: () => {
+          if (!g.state.payWith(cost, D.payMethod)) { audio.error(); this.plateOffer(d, m, D.payMethod === 'card' ? 'Il saldo del conto non basta.' : 'I contanti non bastano: prova con la carta.'); return; }
+          audio.cash();
+          this.working = true;
+          D.close();
+          this.pressPlate(d, m).finally(() => { this.working = false; });
+        },
+      },
+    });
+  }
+
+  /** Dati al terminale, due colpi di pressa sulla lamiera e la targa è tua: subito nell'inventario. */
+  async pressPlate(d, m) {
+    const g = this.game;
+    g.openUi('civic');
+    g.plates.make(m.uid);
+    g.toast('Registro il veicolo e preparo la targa: un momento.', 2600);
+    if (!await this.typing(d, 6)) return;
+    if (!await this.stampPlate()) return;
+    d.staff.act('give', 2);
+    audio.itemUp();
+    await this.delay(1);
+    if (g.disposed) return;
+    g.closeUi('civic');
+    g.state.changeHappiness(1, 'Targa del veicolo ritirata');
+    g.autosaver.saveNow();
+    this.working = false;
+    this.desk(d, m.kind === 'scooter' || m.kind === 'moto' || m.kind === 'quad' ? 'Ecco la targa: è già tra le sue cose. La porti in officina e il meccanico la monta in un minuto.'
+      : 'Ecco la targa: è già tra le sue cose. Se vuole la riponga nel cruscotto con [O]; in officina il meccanico la monta in un minuto.', { plate: m });
+  }
+
+  /** Il consulente scrive al computer (n tasti). false se nel frattempo la partita si è chiusa. */
+  async typing(d, n) {
+    d.staff.act('type', n * 0.35);
+    for (let i = 0; i < n; i++) { audio.keyClick(0.05, 0); await this.delay(0.16 + Math.random() * 0.16); if (this.game.disposed) return false; }
+    return true;
+  }
+
+  /** Pressa delle targhe nell'ufficio dietro: due colpi sordi e la lamiera che vibra. */
+  async stampPlate() {
+    for (let i = 0; i < 2; i++) {
+      audio.burst({ dur: 0.16, gain: 0.16, type: 'lowpass', freq: 240, freqEnd: 90, q: 0.9, attack: 0.004 });
+      audio.burst({ dur: 0.42, gain: 0.035, type: 'bandpass', freq: 2600, freqEnd: 1900, q: 7, attack: 0.004 });
+      await this.delay(0.5);
+      if (this.game.disposed) return false;
+    }
+    return true;
+  }
+
   /** Preventivo: copertura, durata, sconti e firma. */
   offer(d, m, msg = '') {
     const g = this.game, D = g.dialogs, s = (this.sel ||= { plan: 'rc', term: 1 }), q = this.quote(m, s.plan, s.term);
+    const tag = m.at === 'none' ? g.plates.cost(m.kind) : 0, sum = q.price + tag; // veicolo nuovo: la targa si fa insieme
     const again = (o) => { Object.assign(s, o); audio.click(); this.offer(d, m); };
     D.show({
       title: '🛡️ Preventivo', subtitle: `<span>${esc(m.name)}</span>`,
-      body: `<div class="ins-car"><div class="shop-icon">${kindIcon(m.kind)}</div><div><b>${esc(m.name)}</b><span class="ins-where"><i class="ins-plate" data-notr>${esc(m.plate || '')}</i><span>Valore ${formatMoney(m.value)}</span><span>Classe CU ${this.data.cls}</span></span></div></div>
+      body: `<div class="ins-car"><div class="shop-icon">${kindIcon(m.kind)}</div><div><b>${esc(m.name)}</b><span class="ins-where">${this.plateTag(m)}<span>Valore ${formatMoney(m.value)}</span><span>Classe CU ${this.data.cls}</span></span></div></div>
         ${msg ? `<p class="warn">${esc(msg)}</p>` : ''}
         <div class="ins-plans">${Object.entries(POLICY_PLANS).map(([id, P]) => `<button data-act="plan" data-id="${id}" class="${s.plan === id ? 'on' : ''}" aria-pressed="${s.plan === id}"><b>${P.name}</b><em>${formatMoney(this.quote(m, id, s.term).full)}</em><span>${P.desc}</span></button>`).join('')}</div>
         <div class="ins-terms">${POLICY_TERMS.map((T, i) => { const f = this.quote(m, s.plan, i).full; return `<button data-act="term" data-i="${i}" class="${s.term === i ? 'on' : ''}" aria-pressed="${s.term === i}"><b>${T.name}</b><em>${formatMoney(f)}</em><small>${perDay(f / T.days)} al giorno</small></button>`; }).join('')}</div>
-        <div class="ins-sum"><div><span>Premio</span><b>${formatMoney(q.full)}</b></div>${q.off ? `<div><span>Sconto residenti</span><b>−${formatMoney(q.off)}</b></div>` : ''}${q.rest ? `<div><span>Residuo della polizza in corso</span><b>−${formatMoney(q.rest)}</b></div>` : ''}<div class="tot"><span>Valida da oggi fino al ${g.docDate(q.to)}</span><b>${formatMoney(q.price)}</b></div></div>
+        <div class="ins-sum"><div><span>Premio</span><b>${formatMoney(q.full)}</b></div>${q.off ? `<div><span>Sconto residenti</span><b>−${formatMoney(q.off)}</b></div>` : ''}${q.rest ? `<div><span>Residuo della polizza in corso</span><b>−${formatMoney(q.rest)}</b></div>` : ''}${tag ? `<div><span>Immatricolazione e targa</span><b>${formatMoney(tag)}</b></div>` : ''}<div class="tot"><span>Valida da oggi fino al ${g.docDate(q.to)}</span><b>${formatMoney(sum)}</b></div></div>
         ${D.payToggleHtml()}
-        <div class="chips"><button class="btn-solid" data-act="sign">Firma e paga ${formatMoney(q.price)}</button><button class="btn-ghost" data-act="back">Altri veicoli</button></div>`,
+        <div class="chips"><button class="btn-solid" data-act="sign">Firma e paga ${formatMoney(sum)}</button><button class="btn-ghost" data-act="back">Altri veicoli</button></div>`,
       onClose: this.closeDesk(d),
       handlers: {
         plan: (x) => again({ plan: x.id }),
@@ -345,8 +423,8 @@ export class InsuranceService {
         pay: (x) => { D.payMethod = x.m; this.offer(d, m); },
         back: () => this.desk(d, 'Certo: di quale veicolo parliamo?'),
         sign: () => {
-          if (q.price && !g.state.payWith(q.price, D.payMethod)) { audio.error(); this.offer(d, m, D.payMethod === 'card' ? 'Il saldo del conto non basta.' : 'I contanti non bastano: prova con la carta.'); return; }
-          if (q.price) audio.cash();
+          if (sum && !g.state.payWith(sum, D.payMethod)) { audio.error(); this.offer(d, m, D.payMethod === 'card' ? 'Il saldo del conto non basta.' : 'I contanti non bastano: prova con la carta.'); return; }
+          if (sum) audio.cash();
           this.working = true;
           D.close();
           this.issue(d, m, s.plan, s.term, q).finally(() => { this.working = false; });
@@ -359,11 +437,12 @@ export class InsuranceService {
   async issue(d, m, plan, term, q) {
     const g = this.game;
     g.openUi('civic');
+    const fresh = g.plates.make(m.uid);
     this.sign(m, plan, term, q);
     g.toast('Una firma qui… e una qui. Stampo il certificato.', 2600);
     audio.paper();
-    d.staff.act('type', 2.8);
-    for (let i = 0; i < 8; i++) { audio.keyClick(0.05, 0); await this.delay(0.16 + Math.random() * 0.16); if (g.disposed) return; }
+    if (!await this.typing(d, 8)) return;
+    if (fresh && !await this.stampPlate()) return;
     audio.burst({ dur: 1.4, gain: 0.045, type: 'bandpass', freq: 900, freqEnd: 1300, q: 1.6, attack: 0.1 });
     await this.delay(1.5);
     if (g.disposed) return;
@@ -376,42 +455,62 @@ export class InsuranceService {
     g.autosaver.saveNow();
     this.working = false;
     const car = !['scooter', 'moto', 'quad'].includes(m.kind);
-    this.desk(d, car ? 'Ecco il certificato. In auto prema [O] e lo riponga nel cruscotto: lo mostrerà agli agenti.' : 'Ecco il certificato. Lo tenga con sé: ai controlli lo mostrerà agli agenti.', true);
+    this.desk(d, fresh ? (car ? 'Ecco il certificato e la targa. In auto prema [O] e li riponga nel cruscotto; la targa gliela monta l\'officina.' : 'Ecco il certificato e la targa: li tenga con sé. La targa gliela monta l\'officina.')
+      : car ? 'Ecco il certificato. In auto prema [O] e lo riponga nel cruscotto: lo mostrerà agli agenti.' : 'Ecco il certificato. Lo tenga con sé: ai controlli lo mostrerà agli agenti.', { policy: true, plate: fresh ? m : null });
   }
 
   /* ---------- Vano nel cruscotto [O] ---------- */
   get busy() { return !!this.act || this.mode === 'read' || !!this.car; }
 
-  /** Tasto O alla guida: riponi il certificato che hai con te, oppure prendilo dal cruscotto e leggilo. */
+  /** Dove sta la targa sciolta di quest'auto ('bag' | 'glove'), altrimenti null. */
+  tagOf(v) { const w = v.owner === 'player' && !v.rental ? this.game.plates.where(v.uid) : 'on'; return w === 'bag' || w === 'glove' ? w : null; }
+
+  /** Tasto O alla guida: riponi quello che hai con te (certificato, targa), oppure prendilo dal cruscotto e guardalo. */
   pressO() {
     const g = this.game, v = g.driving;
     if (this.mode === 'ask') { this.command('show'); return; }
     if (this.mode === 'read') { this.command('put'); return; }
     if (this.busy || !v || !g.player) return;
     if (v.owner === 'race' || v.owner === 'exam') return;
-    if (v.spec.ride) { g.toast(insurable(v.kind) ? 'Su due ruote non c\'è il cruscotto: il certificato resta con te, nell\'inventario.' : 'Qui non c\'è un cruscotto da aprire.', 2800); return; }
+    if (v.spec.ride) { g.toast(insurable(v.kind) ? 'Su due ruote non c\'è il cruscotto: certificato e targa restano con te, nell\'inventario.' : 'Qui non c\'è un cruscotto da aprire.', 2800); return; }
     if (Math.abs(v.speed) > SLOW) { g.toast('Fermati prima di aprire il cruscotto.', 2000); return; }
     if (g.meal.active) { g.toast('Hai le mani occupate: finisci prima di mangiare.', 2000); return; }
     if (g.openUis.size && ![...g.openUis].every((k) => k === 'tab' || k === 'phone')) return;
     g.closeTabMenu();
-    const p = this.policy(v.uid), has = v.rental || p;
-    if (has) { this.last = v.uid; setPaper('policy', this.paperOf(v)); }
-    if (!v.glovebox) { this.plain(v, p); return; } // auto da un file glTF: niente vano in 3D
-    if (v.rental || (p && p.where === 'glove')) this.openAndRead(v);
-    else if (p) this.stash(v);
+    const p = this.policy(v.uid), tag = this.tagOf(v);
+    if (v.rental || p) { this.last = v.uid; setPaper('policy', this.paperOf(v)); }
+    if (tag) g.plates.show(v.uid);
+    const bag = [], inside = [];
+    if (v.rental || p) (v.rental || p.where === 'glove' ? inside : bag).push('policy');
+    if (tag) (tag === 'glove' ? inside : bag).push('plate');
+    if (!v.glovebox) this.plain(v, bag, inside); // auto da un file glTF: niente vano in 3D
+    else if (bag.length) this.stash(v, bag);
+    else if (inside.length) this.openAndRead(v, inside[0]);
     else this.emptyLook(v);
   }
 
+  /** Certificato o targa di v passano nel cruscotto ('glove') o con te ('bag'). */
+  place(v, doc, to) {
+    if (doc === 'plate') { this.game.plates.put(v.uid, to); return; }
+    const p = this.policy(v.uid);
+    if (p) { p.where = to; this.syncItem(); }
+  }
+
+  /** Avviso dopo aver riposto qualcosa nel cruscotto. */
+  stowedText(docs) { return docs.length > 1 ? 'Certificato e targa riposti nel cruscotto: premi [O] per riprenderli.' : docs[0] === 'plate' ? 'Targa riposta nel cruscotto: premi [O] per riprenderla.' : 'Certificato riposto nel cruscotto: premi [O] per riprenderlo.'; }
+
   /** Senza il vano in 3D: stessa cosa con una finestra. */
-  plain(v, p) {
+  plain(v, bag, inside) {
     const g = this.game;
-    if (!v.rental && !p) { g.toast(this.emptyText(v), 3600); return; }
-    if (p && p.where === 'bag') { p.where = 'glove'; this.syncItem(); audio.drawer(true); g.toast('Certificato riposto nel cruscotto.', 2200); return; }
     audio.drawer(true);
+    if (bag.length) { for (const k of bag) this.place(v, k, 'glove'); g.toast(this.stowedText(bag), 2800); return; }
+    if (!inside.length) { g.toast(this.emptyText(v), 3600); return; }
+    const tag = inside.includes('plate'), paper = inside.includes('policy');
     g.dialogs.show({
-      title: '🛡️ Nel cruscotto', subtitle: esc(v.name), body: `<div class="queue-doc">${paperHtml('policy')}</div>${p ? '<button class="btn-ghost" data-act="keep">Tienilo con te</button>' : ''}`,
+      title: '🛡️ Nel cruscotto', subtitle: esc(v.name),
+      body: `${paper ? `<div class="queue-doc">${paperHtml('policy')}</div>` : ''}${tag ? `<div class="plate-tray">${g.plates.image(v.model, v.uid)}</div>` : ''}<div class="chips">${paper && !v.rental ? '<button class="btn-ghost" data-act="policy">Prendi il certificato</button>' : ''}${tag ? '<button class="btn-ghost" data-act="plate">Prendi la targa</button>' : ''}</div>`,
       onClose: () => audio.drawer(false),
-      handlers: { keep: () => { p.where = 'bag'; this.syncItem(); g.dialogs.close(); } },
+      handlers: { policy: () => { this.place(v, 'policy', 'bag'); g.dialogs.close(); }, plate: () => { this.place(v, 'plate', 'bag'); g.dialogs.close(); } },
     });
   }
 
@@ -437,7 +536,7 @@ export class InsuranceService {
     }
   }
 
-  /** Cosa tieni nella destra durante il gesto ('policy', null) e se lo stai leggendo. */
+  /** Cosa tieni nella destra durante il gesto ('policy', 'plate', null) e se lo stai leggendo. */
   inHand(kind, read = false) {
     const pl = this.game.player;
     pl.forcedHeld = kind;
@@ -452,12 +551,14 @@ export class InsuranceService {
     g.openUi('glove');
     v.setCabinReveal(1);
     this.inHand(null);
+    this.tilt = 0; // targa in mano: 0 = da leggere, 1 = di coltello, lontana dal cruscotto
     if (v.glovebox) {
       this.look = look;
       this.eye = null;
       this._cam.fov = 62;
       g.cameraOverride = this._cam;
       v.glovebox.setPaper(!!v.rental || !!(this.policy(v.uid) && this.policy(v.uid).where === 'glove'));
+      v.glovebox.setPlate(this.tagOf(v) === 'glove');
     }
   }
 
@@ -490,47 +591,62 @@ export class InsuranceService {
   hand(v, a, b, w) { v.glovebox.hand = { a, b, w: sm(w) }; }
 
   reach(v) { const G = v.glovebox; return [0.6, (k) => { G.lean.k = sm(k); this.hand(v, null, G.latchGrip, k * 1.15); }]; }
-  open(v) { const G = v.glovebox; return [0.38, (k) => { this.hand(v, G.latchGrip, null, 0); G.setOpen(k); }, () => audio.drawer(true)]; }
+  open(v) { const G = v.glovebox; return [0.38, (k) => { this.hand(v, G.latchGrip, null, 0); G.setOpen(k); this.tilt = 1 - sm(k); }, () => audio.drawer(true)]; }
   into(v) { const G = v.glovebox; return [0.3, (k) => this.hand(v, G.latchGrip, G.inGrip, k)]; }
   out(v) { const G = v.glovebox; return [0.28, (k) => this.hand(v, G.inGrip, G.latchGrip, k)]; }
-  shut(v) { const G = v.glovebox; return [0.32, (k) => { this.hand(v, G.latchGrip, null, 0); G.setOpen(1 - k); }, null, () => audio.drawer(false)]; }
+  shut(v) { const G = v.glovebox; return [0.32, (k) => { this.hand(v, G.latchGrip, null, 0); G.setOpen(1 - k); this.tilt = sm(k); }, null, () => audio.drawer(false)]; }
   back(v) { const G = v.glovebox; return [0.55, (k) => { G.lean.k = sm(1 - k); this.hand(v, null, G.latchGrip, 1 - k); }, null, () => { G.hand = null; }]; }
 
-  /** Prende il certificato dal vano: alla fine è nella mano destra, davanti agli occhi. */
-  take(v) {
+  /** Rumore di quello che si prende in mano: carta o lamiera. */
+  rustle(doc) { if (doc === 'plate') audio.itemUp(); else audio.paper(); }
+  /** Dentro (on) o fuori dal vano. */
+  inside(v, doc, on) { if (doc === 'plate') v.glovebox.setPlate(on); else v.glovebox.setPaper(on); }
+
+  /** Prende il certificato (o la targa) dal vano: alla fine è nella mano destra, davanti agli occhi. */
+  take(v, doc = 'policy') {
     const G = v.glovebox;
     return this.play([this.reach(v), this.open(v), this.into(v),
-      [0.14, null, null, () => { G.setPaper(false); this.inHand('policy'); audio.paper(); }], this.out(v), this.shut(v),
-      [0.55, (k) => { G.lean.k = sm(1 - k); }, () => { G.hand = null; this.inHand('policy', true); this.look = 'paper'; }]]);
+      [0.14, null, null, () => { this.inside(v, doc, false); this.inHand(doc); this.tilt = 0; this.rustle(doc); }], this.out(v), this.shut(v),
+      [0.55, (k) => { G.lean.k = this.tilt = sm(1 - k); }, () => { G.hand = null; this.inHand(doc, true); this.look = 'paper'; }]]);
   }
 
-  /** Rimette nel vano il certificato che hai in mano. */
-  put(v) {
-    const G = v.glovebox;
-    return this.play([[0.6, (k) => { G.lean.k = sm(k); this.hand(v, G.latchGrip, null, 0); }, () => { this.inHand('policy'); this.look = 'glove'; }], this.open(v), this.into(v),
-      [0.14, null, null, () => { G.setPaper(true); this.inHand(null); audio.paper(); }], this.out(v), this.shut(v), this.back(v)]);
+  /** Mette nel vano quello che hai in mano; più cose: una dopo l'altra, con lo sportello aperto. */
+  put(v, docs = ['policy']) {
+    const G = v.glovebox, drop = (k) => [0.14, null, null, () => { this.inside(v, k, true); this.inHand(null); this.rustle(k); }];
+    const steps = [[0.6, (k) => { G.lean.k = sm(k); this.tilt = sm(k * 1.8); this.hand(v, G.latchGrip, null, 0); }, () => { this.inHand(docs[0]); this.look = 'glove'; }], this.open(v), this.into(v), drop(docs[0])];
+    for (const k of docs.slice(1)) steps.push(this.out(v), [0.3, null, () => { this.inHand(k); this.rustle(k); }], this.into(v), drop(k));
+    return this.play([...steps, this.out(v), this.shut(v), this.back(v)]);
   }
 
-  async openAndRead(v) {
+  async openAndRead(v, doc = 'policy') {
     this.begin(v);
-    if (!await this.take(v) || this.car !== v) return;
+    if (!await this.take(v, doc) || this.car !== v) return;
+    this.reading(v, doc);
+  }
+
+  /** In mano, davanti agli occhi: la barra dice che cos'è e che cosa puoi farne. */
+  reading(v, doc) {
     const p = this.policy(v.uid), late = p && !v.rental && this.game.day > p.to;
     this.mode = 'read';
+    this.doc = doc;
+    if (doc === 'plate') {
+      this.bar('Targa da montare: porta il veicolo in officina e chiedi al meccanico.', [['put', 'O', 'Riponila nel cruscotto'], ['keep', 'E', 'Tienila con te']]);
+      return;
+    }
     this.bar(late ? `Il certificato è scaduto il ${this.game.docDate(p.to)}: rinnovalo in agenzia.` : v.rental ? 'Assicurazione inclusa nel noleggio.' : `Valido fino al ${this.game.docDate(p.to)}.`,
-      [['put', 'O', 'Riponilo nel cruscotto'], v.rental ? null : ['keep', 'E', 'Tienilo con te']]);
+      [['put', 'O', 'Riponilo nel cruscotto'], v.rental ? null : ['keep', 'E', 'Tienilo con te'], this.tagOf(v) === 'glove' ? ['plate', 'P', 'Prendi la targa'] : null]);
   }
 
-  /** Il certificato che hai con te finisce nel cruscotto. */
-  async stash(v) {
-    const p = this.policy(v.uid);
+  /** Quello che hai con te (certificato, targa) finisce nel cruscotto. */
+  async stash(v, docs) {
     this.begin(v, 'paper');
-    this.inHand('policy', true);
-    audio.paper();
-    if (!await this.play([[0.9, null]]) || !await this.put(v)) return;
-    p.where = 'glove';
-    this.syncItem();
+    this.doc = docs[0];
+    this.inHand(docs[0], true);
+    this.rustle(docs[0]);
+    if (!await this.play([[0.9, null]]) || !await this.put(v, docs)) return;
+    for (const k of docs) this.place(v, k, 'glove');
     this.end();
-    this.game.toast('Certificato riposto nel cruscotto: premi [O] per riprenderlo.', 2800);
+    this.game.toast(this.stowedText(docs), 2800);
   }
 
   /** Vano aperto e richiuso: dentro non c'è il certificato. Ritorna false se interrotto. */
@@ -546,21 +662,25 @@ export class InsuranceService {
   command(cmd) {
     if (this.act) return;
     if (this.mode === 'read') {
-      const v = this.car, p = this.policy(v.uid);
+      const v = this.car, doc = this.doc;
       this.mode = null;
       this.bar(null);
-      if (cmd === 'keep' && p) {
-        p.where = 'bag';
-        this.syncItem();
+      if (cmd === 'keep' && (doc === 'plate' || this.policy(v.uid))) {
+        this.place(v, doc, 'bag');
         audio.itemUp();
         this.end();
-        this.game.toast('Certificato con te: lo trovi nell\'inventario.', 2200);
+        this.game.toast(doc === 'plate' ? 'Targa con te: la trovi nell\'inventario.' : 'Certificato con te: lo trovi nell\'inventario.', 2200);
         return;
       }
-      this.put(v).then((ok) => { if (ok) this.end(); });
+      this.put(v, [doc]).then(async (ok) => {
+        if (!ok) return;
+        if (cmd !== 'plate') { this.end(); return; }
+        if (await this.take(v, 'plate') && this.car === v) this.reading(v, 'plate');
+      });
     } else if (this.mode === 'ask') {
       const a = this.asking;
-      if (cmd === 'none') { audio.click(); this.answer('none'); return; }
+      if (cmd === 'none' || (a.say && cmd === 'yes')) { audio.click(); this.answer(cmd); return; }
+      if (a.say) return;
       if (cmd === 'bag' && !a.inBag) return;
       if (cmd === 'show' && !a.car) return;
       this.mode = null;
@@ -571,19 +691,23 @@ export class InsuranceService {
 
   onKey(e) {
     if (!this.mode || e.repeat || isTypingTarget(e.target)) return;
-    const map = this.mode === 'read' ? { KeyO: 'put', Escape: 'put', KeyE: 'keep' } : { KeyO: 'show', KeyE: 'bag', KeyN: 'none' }, cmd = map[e.code];
+    const map = this.mode === 'read' ? { KeyO: 'put', Escape: 'put', KeyE: 'keep', KeyP: 'plate' } : { KeyO: 'show', KeyE: this.asking && this.asking.say ? 'yes' : 'bag', KeyN: 'none' }, cmd = map[e.code];
     if (!cmd || !this.el.querySelector(`[data-gv="${cmd}"]`)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     this.command(cmd);
   }
 
-  /** Barra in basso: testo e comandi [comando, tasto, etichetta]. */
+  /**
+   * Barra in basso: testo e comandi [comando, tasto, etichetta]. Un elenco di frasi è una battuta dell'agente: ogni frase sta
+   * nel suo elemento, così si traduce intera; [a, b] diventa «a, b.».
+   */
   bar(text, acts = []) {
     this.el.classList.toggle('hidden', !text);
     if (!text) return;
     if (acts.length) hideToast(); // l'avviso di prima non copre la richiesta
-    this.el.innerHTML = `<p>${esc(text)}</p><div>${acts.filter(Boolean).map(([cmd, key, label]) => `<button data-gv="${cmd}"><kbd class="kb-only">${key}</kbd><span>${esc(label)}</span></button>`).join('')}</div>`;
+    const span = (t) => `<span>${esc(t)}</span>`, html = Array.isArray(text) ? `👮 «${text.map((t) => (Array.isArray(t) ? `${t.map(span).join(', ')}.` : span(t))).join(' ')}»` : esc(text);
+    this.el.innerHTML = `<p>${html}</p><div>${acts.filter(Boolean).map(([cmd, key, label]) => `<button data-gv="${cmd}"><kbd class="kb-only">${key}</kbd><span>${esc(label)}</span></button>`).join('')}</div>`;
   }
 
   /* ---------- Controllo su strada (roadcheck.js) ---------- */
@@ -596,6 +720,15 @@ export class InsuranceService {
     this.mode = 'ask';
     audio.voice(cop.female, 3);
     this.bar(text, [has ? ['bag', 'E', type === 'id' ? 'Dai la carta d\'identità' : 'Dai la patente'] : null, ['none', 'N', 'Non ce l\'ho']]);
+    return new Promise((ok) => { this.asking.ok = ok; });
+  }
+
+  /** L'agente dice qualcosa e aspetta una risposta: ritorna il comando scelto ('yes' [E] o 'none' [N]), null se te ne vai. */
+  tell(v, cop, text, acts) {
+    this.asking = { v, cop, say: true, ok: null };
+    this.mode = 'ask';
+    audio.voice(cop.female, 4);
+    this.bar(text, acts);
     return new Promise((ok) => { this.asking.ok = ok; });
   }
 
@@ -681,11 +814,15 @@ export class InsuranceService {
     if (!this.eye) { this.eye = v.fitDriver(pl.mesh).eye.clone().sub(_h); k = 1; }
     camera.position.copy(v.cabin.localToWorld(_e.copy(_h).add(this.eye)));
     const L = this.look, cop = this.asking && this.asking.cop;
-    if (L === 'paper' && pl.heldMesh) { pl.heldMesh.getWorldPosition(_t); _t.y += 0.02; }
+    const tag = L === 'paper' && this.doc === 'plate' && pl.heldKind === 'plate';
+    if (L === 'paper' && pl.heldMesh) { (tag ? pl.heldMesh.children[0] : pl.heldMesh).getWorldPosition(_t); _t.y += 0.02; }
     else if (L === 'officer' && cop) { cop.mesh.userData.head.getWorldPosition(_t); _t.y = Math.min(_t.y - 0.1, camera.position.y + 0.04) - 0.05; }
     else v.glovebox.center(_t);
     this.at.lerp(_t, k);
     camera.lookAt(this.at);
-    this._cam.fov += ((L === 'paper' ? 38 : 62) - this._cam.fov) * k;
+    // La targa è larga mezzo metro: il campo si allarga sugli schermi stretti, così si legge tutta
+    if (pl.heldKind === 'plate' && pl.heldMesh) tiltPlate(pl.heldMesh, this.tilt);
+    const wide = tag ? THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan(0.84 / camera.aspect)), 46, 78) : L === 'paper' ? 38 : 62;
+    this._cam.fov += (wide - this._cam.fov) * k;
   }
 }

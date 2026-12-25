@@ -15,14 +15,10 @@
 // - wheels: "model" = usa le ruote del file (nodi con "wheel" nel nome), "procedural" = ruote del gioco (default)
 // - only: "player" = solo sui mezzi del giocatore (traffico e auto in sosta restano procedurali)
 // - fit: "length" (default) scala il modello alla lunghezza del corpo fisico
-//
-// Modelli solo per il proprio computer (es. licenza non chiara): stesso formato in assets/models/local/manifest.json.
-// La cartella è esclusa da git e dallo zip e si legge soltanto da localhost / 127.0.0.1.
 import * as THREE from 'three';
 
 const THREE_CDN = 'https://unpkg.com/three@0.160.0/examples/jsm/';
 const BASE = 'assets/models/';
-const ON_THIS_PC = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 
 class ModelLibrary {
   constructor() {
@@ -36,17 +32,14 @@ class ModelLibrary {
   /** Legge il manifest (se esiste) e carica i modelli elencati. Non lancia mai eccezioni. */
   load(renderer, manifestUrl = BASE + 'manifest.json') {
     this.ready = (async () => {
-      // I modelli locali per ultimi: a parità di chiave vincono su quelli del progetto
-      for (const url of ON_THIS_PC ? [manifestUrl, BASE + 'local/manifest.json'] : [manifestUrl]) {
-        let manifest = null;
-        try {
-          const res = await fetch(url, { cache: 'no-cache' });
-          if (res.ok) manifest = await res.json();
-        } catch (e) {
-          console.info('[modelli] manifest non leggibile, uso i modelli procedurali:', url);
-        }
-        if (manifest) await this.loadFromManifest(renderer, manifest, new URL(url, location.href).href);
+      let manifest = null;
+      try {
+        const res = await fetch(manifestUrl, { cache: 'no-cache' });
+        if (res.ok) manifest = await res.json();
+      } catch (e) {
+        console.info('[modelli] nessun manifest: uso i modelli procedurali.');
       }
+      if (manifest) await this.loadFromManifest(renderer, manifest, new URL(manifestUrl, location.href).href);
     })().catch((e) => console.warn('[modelli] caricamento interrotto:', e));
     return this.ready;
   }

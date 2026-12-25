@@ -1284,6 +1284,11 @@ export class Vehicle {
     return out.set(0, s.seatY - hipHeight + 0.07, s.seatZ - (s.wide ? 0.44 : 0.36));
   }
 
+  /** false = carrozzeria da file senza interni: chi sta a bordo non si disegna (spunterebbe dal tetto). */
+  get hasCabin() {
+    return !this.glb || !!this.cockpit;
+  }
+
   /** Regola il sedile del conducente (altezza della seduta, schienale) su chi guida. */
   seatDriver(fit) {
     if (!this.carRig || !fit || this._seated === fit) return;

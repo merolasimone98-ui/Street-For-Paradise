@@ -58,7 +58,7 @@ export function seatPerson(v, mesh, anim, seat, dt, phone = false) {
     mesh.rotation.set(0, 0, 0);
   }
   mesh.position.copy(fit.meshPos);
-  mesh.visible = true;
+  mesh.visible = v.hasCabin;
   anim.update(dt, { speed: 0, grounded: true, state: 'drive', look: 0, drive: fit.pose, phone });
   return true;
 }

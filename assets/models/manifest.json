@@ -1,3 +1,5 @@
 {
-  "vehicles": {}
+  "vehicles": {
+    "sportiva": { "file": "coupe_sportiva.glb", "rotateY": 0, "wheels": "model", "only": "player" }
+  }
 }

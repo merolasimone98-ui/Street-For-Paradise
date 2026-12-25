@@ -710,7 +710,7 @@ class RemoteAvatar {
         m.rotation.set(0, 0, 0);
       }
       if (fit) { v.seatDriver(fit); m.position.copy(fit.meshPos); }
-      m.visible = true;
+      m.visible = v.hasCabin;
       v.setCabinReveal(s.ph || s.ef ? 1 : 0); // con il telefono o il cibo in mano i vetri si schiariscono (come per il giocatore)
       this.anim.update(dt, {
         speed: 0, grounded: true, state: 'drive', look: clamp(-s.v.st * 0.5, -0.4, 0.4), steer: s.v.st, phone: s.ph, drive: v.driverPose(fit), grips: v.handGrips(), eat: friendMeal(this, s.ef, dt),

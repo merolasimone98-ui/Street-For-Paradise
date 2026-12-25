@@ -259,10 +259,10 @@ Tutto il gioco funziona senza file esterni. Per usare un modello `.glb` al posto
 - **wheels**: `"model"` usa le ruote del file (nodi con *Wheel* o *Ruota* nel nome), `"procedural"` tiene quelle del gioco.
 - **only**: `"player"` usa il modello solo sui tuoi veicoli; traffico e auto in sosta restano quelli generati.
 
-Modelli solo per il tuo computer: metti file e `manifest.json` (stesso formato) in `assets/models/local/`. La cartella non finisce su GitHub né nello zip e si legge soltanto aprendo il gioco da `localhost` o `127.0.0.1`.
+Già incluso: `coupe_sportiva.glb`, la carrozzeria delle tue Coupé sportive, da «CAR Model» di Ignition Labs (CC-BY, modificato: vedi `LICENSE`).
 
 
 Il modello viene scalato da solo alla lunghezza del veicolo (anche se esportato in centimetri) e appoggiato a terra.
 Nel traffico il tuo modello si vede da vicino; i mezzi lontani e le auto in sosta lungo i marciapiedi restano nella versione generata, più leggera.
 Se un file manca o è rotto, in console compare un avviso e resta il veicolo generato. Il file `manifest.json` deve esistere sempre, anche vuoto.
-Usa solo modelli con licenza libera (es. CC0).
+Usa solo modelli con licenza libera (es. CC0, oppure CC-BY citando l'autore in `LICENSE`) e senza marchi reali.

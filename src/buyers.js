@@ -161,6 +161,7 @@ export class Buyer extends Npc {
     v.seatDriver(fit);
     m.position.copy(fit.meshPos);
     v.cabin.add(m);
+    m.visible = v.hasCabin;
     v.setCabinReveal(0.52);
     return fit;
   }
